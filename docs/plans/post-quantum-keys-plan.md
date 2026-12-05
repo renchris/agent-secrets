@@ -45,6 +45,14 @@ age from Homebrew, so it is already red at `tests/headless.bats:198` until task 
 **Landing:** `/ship` per phase. A release (tag, GitHub release, version pins) is not part of this plan
 and stays operator-gated.
 
+**Baseline correction (2026-12-05).** The research and the task tables below cite line numbers read at
+commit `5266599`; trunk was 28 commits ahead (head `ec1adb5`). Every defect was re-confirmed on `ec1adb5`.
+Use the refreshed-site table at the top of `docs/research/post-quantum-readiness-2026-12-05.md`, and
+re-grep each site before editing. Two deltas change the work: a store lock now exists (`_store_lock`,
+`lib/store.sh:134`), so Phase 2 takes it for the swap; and task 1.5's restore strand (R§4.8) must be
+re-reproduced against the rewritten installer (`install.sh:1007`) before it is fixed. The Phase 1 worktree
+was branched from the stale base and was told to rebase onto `origin/main` before continuing.
+
 ## Phase 1 — do-now set (one release)
 
 Order matters: 1.0 and 1.1 are independent fixes and land first. 1.2 and 1.3 land in the same commit or

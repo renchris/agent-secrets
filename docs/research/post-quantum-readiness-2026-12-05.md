@@ -3,6 +3,32 @@
 Status: research complete; recommendations red-teamed and corrected (§7). Implementation plan:
 `docs/plans/post-quantum-keys-plan.md`.
 
+> **Baseline correction (2026-12-05).** The research read the code at commit `5266599`; trunk was 28
+> commits ahead (CLI-conventions remediation, head `ec1adb5`). Every defect below was re-confirmed on
+> `ec1adb5`, but **line numbers in §3-§5 and §7 are from the old base**. Refreshed sites:
+>
+> | Site in this document | On `ec1adb5` |
+> |---|---|
+> | `cmd/setup.sh:91` mint, `:108` recovery mint | `cmd/setup.sh:93` (`_keygen`), `:110` |
+> | `cmd/backup.sh:97` guard, `:106-108` README | `cmd/backup.sh:124`, `:132-137` |
+> | `lib/store.sh:107` encrypt, `:109` mv | `lib/store.sh:122` and following; `_store_recipients` still `:26` |
+> | `lib/restore.sh:25-28` tty read | `lib/restore.sh:21-36` (still a canonical `cat`, now with signal traps) |
+> | `lib/deps.sh:34,87` | unchanged |
+> | `cmd/doctor.sh:146-166` toolchain rows | `cmd/doctor.sh:155-170` |
+> | `cmd/share.sh:103-124` | `cmd/share.sh:115-136` |
+> | `lib/help.sh:157` "safe even if the repo leaks", `:12` verbs | `lib/help.sh:167`, `:14` |
+> | `SECURITY.md:174-175` rotation claim, `lib/common.sh:56` | `SECURITY.md:177`, `lib/common.sh:65` |
+> | `tests/headless.bats:198` | `tests/headless.bats:230` |
+> | `tests/test_helper.bash:36,38`, `tests/share.bats:16`, `tests/receive.bats:262`, `tests/wizard_interactive.bats:67` | `:40,42`, `:40`, `:313`, `:91` |
+> | `tests/help.bats:52-53` | `tests/help.bats:53-55` |
+> | `install.sh:384-385` runs `setup` | `install.sh:1007` |
+>
+> One claim is now wrong: "there is no store lock". A store lock exists (`_store_lock`,
+> `lib/store.sh:134`; `agsec_lock`, `lib/common.sh:392`), and `store_add` takes it. §4.8 (restore strand)
+> was reproduced on the old base and must be re-run on the new installer before it is fixed. The last CI
+> run (2026-11-09, on `ec1adb5`) was green; it pre-dates age 1.4.0, so the next run is the one expected to
+> fail at `tests/headless.bats:230`.
+
 ## 1. Verdict
 
 There is a small, high-value change set, and it is mostly not about adding cryptography.
@@ -194,7 +220,8 @@ form refuses in an agent session or without a tty. Verified design constraints:
   plaintext digest, fresh data key). Never `sops updatekeys`, and not `sops rotate` (§4.4).
 - Crash-safe order, relying on sops pooling the key-command and key-file identities: new identity into
   the `0600` file → new public keys and `.sops.yaml` → compare-and-swap the staged store against the live
-  store's digest (there is no store lock; a concurrent `add` must not be overwritten) → atomic `mv` →
+  store's digest under the store lock (`_store_lock`; the recovery gate runs before the lock is held, so
+  a concurrent `add` must be detected, not overwritten) → atomic `mv` →
   verify every stanza is hybrid → repopulate the Keychain (`kc_populate_stdin`) and verify it matches
   `age.pub` → backup.
 - Never keep the legacy identity in `age.key` beside the new one: `_store_recipients` joins lines without
