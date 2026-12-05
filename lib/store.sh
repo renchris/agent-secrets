@@ -36,6 +36,27 @@ _store_recipients() {
 # Variadic so a signal trap can shred every temp (decrypted store, filtered copy, new ciphertext).
 _store_shred() { local f; for f in "$@"; do [ -e "$f" ] && rm -f "$f"; done; return 0; }
 
+# Encrypt plaintext dotenv FILE to OUT for an exact recipient list. `--config /dev/null` stops sops from
+# searching the CALLER's cwd and its parents for a .sops.yaml: a foreign project's config either has no
+# matching rule (encrypt exits 1, so add/receive/setup fail inside that project) or carries a catch-all
+# `encrypted_regex` that matches no key, and then sops exits 0 with the values in PLAINTEXT. The
+# recipients are always passed explicitly, so no creation rule is ever needed here.
+_store_encrypt() {
+  sops --config /dev/null -e --input-type dotenv --output-type dotenv --age "$1" "$2" >"$3"
+}
+
+# 0 iff OUT (a sops dotenv) carries ciphertext for every entry: a sops MAC, no non-metadata line without
+# an ENC[ value, and each NAME in the plaintext FILE present as NAME=ENC[…]. Reads names only.
+_store_assert_ciphertext() {
+  local plain="$1" out="$2" n
+  grep -q '^sops_mac=ENC\[' "$out" 2>/dev/null || return 1
+  if grep -vE '^(#|$)|^sops_' "$out" | grep -vqE '^[A-Za-z_][A-Za-z0-9_]*=ENC\['; then return 1; fi
+  while IFS= read -r n; do
+    grep -q "^${n}=ENC\[" "$out" || return 1
+  done < <(sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' "$plain")
+  return 0
+}
+
 # Decrypt the whole store to a plaintext dotenv on stdout (VALUES present — internal use only,
 # never surfaced to a terminal; consumers are store_has/store_names/store_add which never echo).
 _store_decrypt() {
@@ -119,8 +140,12 @@ store_add() {
   unset value
   new="$(agsec_tmp_sibling "$store")" \
     || { _store_shred "$plain"; agsec_unlock "$lock"; agsec_die "store_add: cannot create a temp file next to $store"; }
-  sops -e --input-type dotenv --output-type dotenv --age "$recips" "$plain" >"$new" \
+  _store_encrypt "$recips" "$plain" "$new" \
     || { _store_shred "$plain" "$new"; agsec_unlock "$lock"; agsec_die "store_add: sops encrypt failed"; }
+  # Fail CLOSED unless every value really is ciphertext: the commit below is the only thing that can
+  # replace the live store, so an encrypt that "succeeded" with plaintext must never reach it.
+  _store_assert_ciphertext "$plain" "$new" \
+    || { _store_shred "$plain" "$new"; agsec_unlock "$lock"; agsec_die "store_add: sops output is not fully encrypted — refusing to replace the store (live store unchanged)"; }
   _store_shred "$plain"
   agsec_commit "$new" "$store" 600 || { agsec_unlock "$lock"; agsec_die "store_add: cannot replace $store"; }
   _store_manifest_upsert "$name"

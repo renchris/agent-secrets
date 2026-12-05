@@ -130,6 +130,46 @@ FAKE_VALUE=fakevalue_ROUNDTRIP_123
   [[ "$output" != *"EMPTY_TWO"* ]] || return 1     # never stored
 }
 
+# Task 1.0 (R§4.7): sops searched the CALLER's cwd for a .sops.yaml. A foreign project config must
+# neither break `add` nor make it write values unencrypted.
+_foreign_cfg_dir() { mkdir -p "$BATS_TEST_TMPDIR/proj/sub"; printf '%s' "$1" >"$BATS_TEST_TMPDIR/proj/.sops.yaml"; }
+
+@test "add succeeds from inside a project whose .sops.yaml has no matching creation rule" {
+  setup_store
+  _foreign_cfg_dir $'creation_rules:\n  - path_regex: nothing-matches-this$\n    age: age1qqqq\n'
+  run bash -c "cd '$BATS_TEST_TMPDIR/proj/sub' && printf '%s' '$FAKE_VALUE' | bash '$REPO_ROOT/bin/agent-secrets' add $FAKE_NAME"
+  [ "$status" -eq 0 ]
+  run agsec list
+  [[ "$output" == *"$FAKE_NAME"* ]] || return 1
+}
+
+@test "a foreign catch-all encrypted_regex rule cannot make add write plaintext" {
+  setup_store
+  _foreign_cfg_dir $'creation_rules:\n  - encrypted_regex: ^zzz_never$\n'
+  run bash -c "cd '$BATS_TEST_TMPDIR/proj/sub' && printf '%s' '$FAKE_VALUE' | bash '$REPO_ROOT/bin/agent-secrets' add $FAKE_NAME"
+  [ "$status" -eq 0 ]
+  run grep -c "$FAKE_VALUE" "$AGENT_SECRETS_HOME/.config/secrets/secrets.env"
+  [ "$output" -eq 0 ]
+  run grep -c "^${FAKE_NAME}=ENC\[" "$AGENT_SECRETS_HOME/.config/secrets/secrets.env"
+  [ "$output" -eq 1 ]
+}
+
+@test "add refuses an encrypt result that is not all ciphertext and leaves the live store unchanged" {
+  setup_store
+  local store="$AGENT_SECRETS_HOME/.config/secrets/secrets.env" before
+  before="$(shasum -a 256 "$store")"
+  # sops leaves a key ending in its default unencrypted_suffix in PLAINTEXT; the assertion must catch it.
+  run bash -c "printf '%s' '$FAKE_VALUE' | bash '$REPO_ROOT/bin/agent-secrets' add LEAK_unencrypted"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"not fully encrypted"* ]] || return 1
+  [[ "$output" != *"$FAKE_VALUE"* ]] || return 1
+  [ "$(shasum -a 256 "$store")" = "$before" ]
+  run grep -c "$FAKE_VALUE" "$store"
+  [ "$output" -eq 0 ]
+  run bash -c "ls -A '$AGENT_SECRETS_HOME/.config/secrets' | grep -c '^\.agsec\.\|^\.secrets\.env\.'"
+  [ "$output" -eq 0 ]
+}
+
 # ---- add / list stream and usage contract ----------------------------------------------------------
 
 # A key the store was never encrypted to: the store exists but cannot be decrypted.
