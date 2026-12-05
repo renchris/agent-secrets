@@ -81,7 +81,7 @@ load mode_matrix
 @test "doctor shows a ✗ store row when the store can't be decrypted" {
   setup_store
   # A different key in the custody file: the store is present but no longer decrypts.
-  age-keygen -o "$(agsec_age_key_file).new" 2>/dev/null
+  age-keygen -pq -o "$(agsec_age_key_file).new" 2>/dev/null
   mv -f "$(agsec_age_key_file).new" "$(agsec_age_key_file)"
   run agsec doctor
   [ "$status" -eq 1 ]
@@ -185,4 +185,25 @@ load mode_matrix
   jq -n --arg h "$bd/apiKeyHelper" '{apiKeyHelper:$h}' > "$AGENT_SECRETS_HOME/.claude/settings.json"
   run agsec doctor
   [[ "$output" == *"settings.json apiKeyHelper — wired"* ]] || return 1
+}
+
+# Task 1.3: the sops post-quantum floor is reported bad ONLY when the keys are post-quantum.
+_sops_reports() {  # VERSION → $shim holds a sops that reports VERSION and otherwise runs the real one
+  shim="$BATS_TEST_TMPDIR/sops$1"; mkdir -p "$shim"
+  printf '#!/bin/sh\ncase "$1" in --version) echo "sops %s (latest)"; exit 0;; esac\nexec "%s" "$@"\n' "$1" "$(command -v sops)" >"$shim/sops"
+  chmod +x "$shim/sops"
+}
+
+@test "doctor stays green for sops 3.11 on a CLASSICAL store" {
+  setup_store classical
+  _sops_reports 3.11.0
+  run env PATH="$shim:$PATH" bash "$REPO_ROOT/bin/agent-secrets" doctor --json
+  echo "$output" | tail -1 | jq -e '.checks | map(select(.category=="toolchain" and .check=="sops")) | .[0].status=="ok"' >/dev/null
+}
+
+@test "doctor flags sops 3.11 bad on a POST-QUANTUM store, naming the floor" {
+  setup_store
+  _sops_reports 3.11.0
+  run env PATH="$shim:$PATH" bash "$REPO_ROOT/bin/agent-secrets" doctor --json
+  echo "$output" | tail -1 | jq -e '.checks | map(select(.category=="toolchain" and .check=="sops")) | .[0] | .status=="bad" and (.detail | test("3.12.1"))' >/dev/null
 }

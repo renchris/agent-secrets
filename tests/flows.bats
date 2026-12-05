@@ -321,3 +321,34 @@ _wire_env() {
   [[ "$output" == *"could not back up your existing $bd/claude-agent"* ]] || return 1
   [ ! -L "$bd/claude-agent" ]; [ "$(cat "$bd/claude-agent")" = mine ]
 }
+
+# Task 1.2/1.3: the tool picks the key class (post-quantum), not whichever age is on PATH, and refuses to
+# mint with a toolchain that could not then read the store.
+@test "a fresh setup mints post-quantum keys for BOTH public keys" {
+  run bash -c "printf '%s' fakeseed_val | AGENT_SECRETS_UNATTENDED=1 bash '$REPO_ROOT/bin/agent-secrets' setup"
+  [ "$status" -eq 0 ]
+  local cfg="$AGENT_SECRETS_HOME/.config/secrets"
+  grep -q '^age1pq1' "$cfg/age.pub"
+  grep -q '^age1pq1' "$cfg/recovery.pub"
+  grep -q '^AGE-SECRET-KEY-PQ-1' "$cfg/age.key"
+}
+
+@test "setup refuses to mint when age-keygen cannot make post-quantum keys, and creates nothing" {
+  local shim="$BATS_TEST_TMPDIR/oldage" real; mkdir -p "$shim"; real="$(command -v age-keygen)"
+  printf '#!/bin/sh\ncase "$1" in --help|-h) echo "Usage: age-keygen [-o OUTPUT]" >&2; exit 0;; esac\nexec "%s" "$@"\n' "$real" >"$shim/age-keygen"
+  chmod +x "$shim/age-keygen"
+  run env PATH="$shim:$PATH" AGENT_SECRETS_UNATTENDED=1 bash "$REPO_ROOT/bin/agent-secrets" setup </dev/null
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"cannot make post-quantum keys"* ]] || return 1
+  [ ! -e "$AGENT_SECRETS_HOME/.config/secrets/age.key" ]
+}
+
+@test "setup refuses to mint with a sops below the post-quantum floor, and creates nothing" {
+  local shim="$BATS_TEST_TMPDIR/oldsops" real; mkdir -p "$shim"; real="$(command -v sops)"
+  printf '#!/bin/sh\ncase "$1" in --version) echo "sops 3.11.0 (latest)"; exit 0;; esac\nexec "%s" "$@"\n' "$real" >"$shim/sops"
+  chmod +x "$shim/sops"
+  run env PATH="$shim:$PATH" AGENT_SECRETS_UNATTENDED=1 bash "$REPO_ROOT/bin/agent-secrets" setup </dev/null
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"cannot read post-quantum keys"* ]] || return 1
+  [ ! -e "$AGENT_SECRETS_HOME/.config/secrets/age.key" ]
+}

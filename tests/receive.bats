@@ -310,7 +310,7 @@ EOF
   setup_store
   # Encrypt to a DIFFERENT (throwaway) recipient → our identity can't decrypt.
   local otherpub armor
-  age-keygen -o "$BATS_TEST_TMPDIR/other.key" 2>/dev/null
+  age-keygen -pq -o "$BATS_TEST_TMPDIR/other.key" 2>/dev/null
   otherpub="$(age-keygen -y "$BATS_TEST_TMPDIR/other.key")"
   armor="$(printf '%s' 'unreachable' | age -r "$otherpub" -a)"
   {

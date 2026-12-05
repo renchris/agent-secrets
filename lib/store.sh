@@ -15,9 +15,11 @@ _store_export_key() {
   # Belt-and-suspenders for an unexpectedly-OLD sops (SOPS_AGE_KEY_CMD landed in sops v3.10.0; the
   # feedback's BLOCKER #4 was a 3.9.4 that silently ignored KEY_CMD → the store looked "unreadable").
   # Also point at the 0600 key file: sops ≥3.11 pools every identity source and tolerates a failing
-  # KEY_CMD, while a pre-3.10 sops ignores the unknown KEY_CMD and decrypts via KEY_FILE — so the store
-  # stays readable across the whole sops version range. Our KEY_CMD selector always exits 0 (Keychain
-  # || file), which also covers the fragile 3.10.0–3.10.2 early-return window. Same key either way.
+  # KEY_CMD, while a pre-3.10 sops ignores the unknown KEY_CMD and decrypts via KEY_FILE. Our KEY_CMD
+  # selector always exits 0 (Keychain || file), which also covers the fragile 3.10.0–3.10.2 early-return
+  # window. Same key either way. This keeps a CLASSICAL (X25519) store readable across that whole sops
+  # range; a post-quantum (hybrid) store needs sops >= 3.12.1 whichever source supplies the key, because
+  # older sops links an age that cannot parse the hybrid identity or its stanza (DEPS_SOPS_PQ_MIN).
   local _kf; _kf="$(agsec_age_key_file)"
   if [ -s "$_kf" ]; then SOPS_AGE_KEY_FILE="$_kf"; export SOPS_AGE_KEY_FILE; fi
 }
@@ -30,6 +32,23 @@ _store_recipients() {
   out="$(tr -d '[:space:]' <"$pub")"
   [ -s "$rec" ] && out="$out,$(tr -d '[:space:]' <"$rec")"
   printf '%s\n' "$out"
+}
+
+# Key class of one age recipient string: pq (post-quantum hybrid) | classical | other.
+store_key_class() {
+  case "${1:-}" in
+    age1pq1*|age1tagpq1*) printf 'pq\n' ;;
+    age1*)                printf 'classical\n' ;;
+    *)                    printf 'other\n' ;;
+  esac
+}
+# 0 iff a local public key or a recipient recorded in the store is post-quantum. Reads public data only.
+store_any_hybrid() {
+  local f
+  for f in "$(agsec_age_pub_file)" "$(agsec_config_dir)/recovery.pub"; do
+    [ -s "$f" ] && grep -q '^age1pq1' "$f" 2>/dev/null && return 0
+  done
+  [ -s "$(agsec_store_file)" ] && grep -q '^sops_age__list_[0-9]*__map_recipient=age1pq1' "$(agsec_store_file)" 2>/dev/null
 }
 
 # Overwrite-and-remove staged plaintext temps (FileVault gives cryptographic erasure on rm).

@@ -32,14 +32,17 @@ agsec() { bash "$REPO_ROOT/bin/agent-secrets" "$@"; }
 
 # Stand up a REAL sops+age store under the synthetic HOME (throwaway keys, file custody, fake canary).
 # Used by suites that need an initialized store. Never touches the real Keychain (mock is on PATH).
+# Every test mint names its key class, because age 1.4.0 mints post-quantum keys by default and 1.3.x
+# mints X25519: post-quantum like `setup`, or `setup_store classical` for a pre-existing X25519 store.
 setup_store() {
+  local pq=-pq; [ "${1:-}" = classical ] && pq=-pq=false
   export AGENT_SECRETS_LIB="$REPO_ROOT/lib"
   # shellcheck source=/dev/null
   . "$REPO_ROOT/lib/common.sh"; . "$REPO_ROOT/lib/keychain.sh"; . "$REPO_ROOT/lib/store.sh"
   mkdir -p "$(agsec_config_dir)"
-  age-keygen -o "$(agsec_age_key_file)" 2>/dev/null; chmod 600 "$(agsec_age_key_file)"
+  age-keygen "$pq" -o "$(agsec_age_key_file)" 2>/dev/null; chmod 600 "$(agsec_age_key_file)"
   age-keygen -y "$(agsec_age_key_file)" > "$(agsec_age_pub_file)"
-  age-keygen -o "$(agsec_config_dir)/recovery.key" 2>/dev/null
+  age-keygen "$pq" -o "$(agsec_config_dir)/recovery.key" 2>/dev/null
   age-keygen -y "$(agsec_config_dir)/recovery.key" > "$(agsec_config_dir)/recovery.pub"
   rm -f "$(agsec_config_dir)/recovery.key"
   kc_write_selector

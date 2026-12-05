@@ -17,7 +17,7 @@ set -euo pipefail
 . "${AGENT_SECRETS_LIB:?run via bin/agent-secrets}/common.sh"
 # help guard — first, so `setup --help` self-documents in every mode
 case "${1:-}" in -h|--help) . "$AGENT_SECRETS_LIB/help.sh"; agsec_help_render setup; exit 0 ;; esac
-for _m in ui store keychain manifest restore wire discovery; do . "$AGENT_SECRETS_LIB/$_m.sh"; done
+for _m in ui store keychain manifest restore wire discovery deps; do . "$AGENT_SECRETS_LIB/$_m.sh"; done
 
 UNATTENDED="${AGENT_SECRETS_UNATTENDED:-}"
 HEADLESS=""            # set by --headless, or auto-detected in main (no human to prompt)
@@ -85,12 +85,17 @@ _key_ceremony() {
   if [ -s "$(agsec_store_file)" ]; then
     agsec_die "a store exists at $(agsec_store_file) but there is no key to decrypt it — run: agent-secrets setup --restore (paste your saved age key). Minting a new key would strand it."
   fi
+  # The key class is chosen HERE, never by whichever age is on PATH: age 1.4.0 mints post-quantum keys by
+  # default and 1.3.x mints X25519, so a bare `age-keygen` made it an accident. A hybrid key needs an age
+  # that knows -pq and a sops that can read hybrid stanzas; check both BEFORE minting, because a key
+  # minted against an old sops leaves store_init failing on every re-run (setup never mints a second key).
+  _pq_preflight
   # _keygen suppresses age-keygen's "Public key: age1…" stderr banner on SUCCESS (two unlabelled
   # key lines printed before any explanation read as something the user must write down) while
   # replaying the FULL stderr on failure — the reason the old code refused a bare 2>/dev/null.
   _keygen() {
     local out
-    if ! out="$(age-keygen -o "$1" 2>&1)"; then
+    if ! out="$(age-keygen -pq -o "$1" 2>&1)"; then
       printf '%s\n' "$out" >&2
       agsec_die "could not generate a key at $1 — see the error above"
     fi
@@ -127,6 +132,15 @@ _key_ceremony() {
   fi
   trap - EXIT                                  # ceremony done — disarm the clipboard guard
   store_init
+}
+
+# Refuse to mint unless this toolchain can make AND read post-quantum hybrid keys. Nothing is written.
+_pq_preflight() {
+  deps_age_pq_ok \
+    || agsec_die "age-keygen on PATH ($(command -v age-keygen 2>/dev/null || echo none)) cannot make post-quantum keys (needs age >= 1.3.0). Re-run the installer (it vendors age $DEPS_AGE_VER), or: brew upgrade age. Nothing was created."
+  local v; v="$(deps_sops_version)"
+  { [ -n "$v" ] && _deps_ver_ge "$v" "$DEPS_SOPS_PQ_MIN"; } \
+    || agsec_die "sops ${v:-unknown} cannot read post-quantum keys (needs >= $DEPS_SOPS_PQ_MIN). Re-run the installer (it vendors sops $DEPS_SOPS_VER), or: brew upgrade sops. Nothing was created."
 }
 
 # Headless: the recovery key is kept on disk; say where, and the one command that finishes the job.

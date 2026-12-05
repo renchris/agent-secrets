@@ -88,7 +88,7 @@ setup_file() { :; }
 _mint_rec() {
   export AGENT_SECRETS_LIB="$REPO_ROOT/lib"
   mkdir -p "$AGENT_SECRETS_HOME/.config/secrets"
-  age-keygen -o "$AGENT_SECRETS_HOME/.config/secrets/recovery.key" 2>/dev/null
+  age-keygen -pq -o "$AGENT_SECRETS_HOME/.config/secrets/recovery.key" 2>/dev/null
   grep -m1 '^AGE-SECRET-KEY-' "$AGENT_SECRETS_HOME/.config/secrets/recovery.key"
 }
 

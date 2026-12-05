@@ -119,3 +119,57 @@ _mirror_asset() {  # sets $mirror (served by the curl mock) holding one asset
   [[ " $line " == *" -sS "* ]] || return 1
   [[ " $line " != *"--no-progress-meter"* ]] || return 1
 }
+
+# Task 1.3: age adequacy is a CAPABILITY (age-keygen knows -pq), not a version string; sops new installs
+# need the post-quantum floor 3.12.1 while 3.10.0 stays the hard floor for a classical store.
+_fake_age() {  # DIR HELP_HAS_PQ(1|0) VERSION_STRING
+  mkdir -p "$1"
+  if [ "$2" = 1 ]; then printf '#!/bin/sh\necho "Usage: age-keygen [-pq] [-o OUTPUT]" >&2\nexit 0\n' >"$1/age-keygen"
+  else printf '#!/bin/sh\necho "Usage: age-keygen [-o OUTPUT]" >&2\nexit 0\n' >"$1/age-keygen"; fi
+  printf '#!/bin/sh\necho "%s"\n' "$3" >"$1/age"
+  chmod +x "$1/age" "$1/age-keygen"
+}
+
+@test "an age whose age-keygen lacks -pq is not adequate; (devel) and v-prefixed builds with -pq are" {
+  _fake_age "$BATS_TEST_TMPDIR/old" 0 "v1.2.1"
+  PATH="$BATS_TEST_TMPDIR/old:$PATH" run bash -c ". '$REPO_ROOT/lib/common.sh'; . '$REPO_ROOT/lib/deps.sh'; _deps_ok age"
+  [ "$status" -ne 0 ]
+  _fake_age "$BATS_TEST_TMPDIR/devel" 1 "(devel)"
+  PATH="$BATS_TEST_TMPDIR/devel:$PATH" run bash -c ". '$REPO_ROOT/lib/common.sh'; . '$REPO_ROOT/lib/deps.sh'; _deps_ok age"
+  [ "$status" -eq 0 ]
+  _fake_age "$BATS_TEST_TMPDIR/vpre" 1 "v1.4.0"
+  PATH="$BATS_TEST_TMPDIR/vpre:$PATH" run bash -c ". '$REPO_ROOT/lib/common.sh'; . '$REPO_ROOT/lib/deps.sh'; _deps_ok age"
+  [ "$status" -eq 0 ]
+}
+
+@test "an age without -pq on PATH is replaced by the pinned (vendored) binary" {
+  _fake_age "$BATS_TEST_TMPDIR/old" 0 "v1.2.1"
+  export AGENT_SECRETS_VENDOR_BIN="$AGENT_SECRETS_HOME/vendor/bin" AGENT_SECRETS_DEPS_NO_BREW=1
+  # The pinned fetch is stubbed (its SHA-256 core has its own tests): it must be CALLED, and the capable
+  # binaries it places must then satisfy the gate ahead of the inadequate PATH age.
+  cat >"$BATS_TEST_TMPDIR/drive.sh" <<'SH'
+. "$REPO_ROOT/lib/common.sh"; . "$REPO_ROOT/lib/deps.sh"
+_stub_fetch() {
+  echo FETCHED
+  _fake_age "$AGENT_SECRETS_VENDOR_BIN" 1 v1.3.1
+  PATH="$AGENT_SECRETS_VENDOR_BIN:$PATH"; hash -r
+}
+_deps_resolve age required _stub_fetch
+SH
+  run env PATH="$BATS_TEST_TMPDIR/old:$PATH" bash -c "$(declare -f _fake_age); . '$BATS_TEST_TMPDIR/drive.sh'"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *FETCHED* ]] || return 1
+  [ -x "$AGENT_SECRETS_VENDOR_BIN/age-keygen" ]
+}
+
+@test "deps_sops_ok: new installs need the post-quantum floor 3.12.1; 3.10.0 stays the hard floor" {
+  local fake="$BATS_TEST_TMPDIR/fakesops"; mkdir -p "$fake"
+  printf '#!/bin/sh\necho "sops 3.11.0 (latest)"\n' >"$fake/sops"; chmod +x "$fake/sops"
+  PATH="$fake:$PATH" run bash -c ". '$REPO_ROOT/lib/common.sh'; . '$REPO_ROOT/lib/deps.sh'; deps_sops_ok"
+  [ "$status" -ne 0 ]
+  PATH="$fake:$PATH" run bash -c ". '$REPO_ROOT/lib/common.sh'; . '$REPO_ROOT/lib/deps.sh'; deps_sops_ok \"\$DEPS_SOPS_MIN\""
+  [ "$status" -eq 0 ]
+  printf '#!/bin/sh\necho "sops 3.12.1 (latest)"\n' >"$fake/sops"
+  PATH="$fake:$PATH" run bash -c ". '$REPO_ROOT/lib/common.sh'; . '$REPO_ROOT/lib/deps.sh'; deps_sops_ok"
+  [ "$status" -eq 0 ]
+}

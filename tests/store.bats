@@ -175,7 +175,7 @@ _foreign_cfg_dir() { mkdir -p "$BATS_TEST_TMPDIR/proj/sub"; printf '%s' "$1" >"$
 # A key the store was never encrypted to: the store exists but cannot be decrypted.
 _swap_age_key() {
   rm -f "$(agsec_age_key_file)"
-  age-keygen -o "$(agsec_age_key_file)" 2>/dev/null
+  age-keygen -pq -o "$(agsec_age_key_file)" 2>/dev/null
 }
 
 @test "add prints only NAME on stdout; the receipt goes to stderr" {

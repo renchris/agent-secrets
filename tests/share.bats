@@ -37,7 +37,7 @@ EOF
 }
 
 # Generate a fresh age recipient; echo its age1… recipient string. Identity file at $1.
-_gen_recip() { age-keygen -o "$1" 2>/dev/null; age-keygen -y "$1"; }
+_gen_recip() { age-keygen -pq -o "$1" 2>/dev/null; age-keygen -y "$1"; }
 
 # Point AGSEC_CONFIRM_SRC at a file carrying the answer $1 (y / n).
 _confirm() { local f="$AGENT_SECRETS_HOME/confirm.$RANDOM"; printf '%s\n' "$1" >"$f"; export AGSEC_CONFIRM_SRC="$f"; }

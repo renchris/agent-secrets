@@ -152,27 +152,34 @@ check_custody() {
   fi
 }
 
-check_toolchain() {  # age + sops present, and sops NEW ENOUGH for SOPS_AGE_KEY_CMD (feedback BLOCKER #4)
-  local v
-  if agsec_have age && agsec_have age-keygen; then _row toolchain ok "age" "present"
+check_toolchain() {  # age + sops present; sops NEW ENOUGH for SOPS_AGE_KEY_CMD and, when the keys are post-quantum, for those
+  local v pq=0
+  store_any_hybrid && pq=1
+  if agsec_have age && agsec_have age-keygen; then
+    if deps_age_pq_ok; then _row toolchain ok "age" "present (post-quantum capable)"
+    elif [ "$pq" = 1 ]; then
+      _row toolchain bad "age" "cannot use post-quantum keys (needs age >= 1.3.0) and yours are post-quantum — re-run the installer (vendors $DEPS_AGE_VER) or: brew upgrade age"
+    else _row toolchain ok "age" "present (no post-quantum support; your keys are classical)"; fi
   else _row toolchain bad "age" "missing — re-run the installer (or install age)"; fi
   if agsec_have sops; then
-    # `|| v=""` is load-bearing: this bare command-substitution runs under `set -euo pipefail`
-    # with no _try/_guard wrapper, so a PRESENT-but-nonfunctional sops (EDR-blocked exec, wrong-arch
-    # vendored binary, a non-sops shim) that exits nonzero — or a SIGPIPE from head -1 — would abort
-    # doctor mid-check and, in --format=json, emit NO JSON, breaking the "doctor NEVER crashes"
-    # contract on exactly the broken-toolchain case this check exists to diagnose. Empty v falls
-    # through to the bad-row below.
-    v="$(sops --version 2>/dev/null | head -1 | awk '{print $2}')" || v=""
+    # deps_sops_version never fails (it swallows a nonzero sops), so a PRESENT-but-nonfunctional sops
+    # (EDR-blocked exec, wrong-arch vendored binary, a non-sops shim) cannot abort doctor under
+    # `set -euo pipefail` — the "doctor NEVER crashes" contract. Empty v falls through to the bad row.
+    v="$(deps_sops_version)"
     if [ -n "$v" ] && _deps_ver_ge "$v" "$DEPS_SOPS_MIN"; then
-      _row toolchain ok "sops" "$v (SOPS_AGE_KEY_CMD supported)"
+      # The hybrid floor is reported only when it matters: a classical store reads fine on 3.10/3.11.
+      if [ "$pq" = 1 ] && ! _deps_ver_ge "$v" "$DEPS_SOPS_PQ_MIN"; then
+        _row toolchain bad "sops" "$v < $DEPS_SOPS_PQ_MIN — cannot read your post-quantum keys. Re-run the installer (vendors $DEPS_SOPS_VER) or: brew upgrade sops"
+      else
+        _row toolchain ok "sops" "$v (SOPS_AGE_KEY_CMD supported)"
+      fi
     else
       # THE feedback failure, named: an old sops silently ignores SOPS_AGE_KEY_CMD and the store reads
       # as "canary unreadable" with no clue why. Point straight at the cause + the fix.
       _row toolchain bad "sops" "${v:-unknown} < $DEPS_SOPS_MIN — lacks SOPS_AGE_KEY_CMD; store won't decrypt via the Keychain selector. Re-run the installer (vendors $DEPS_SOPS_VER) or: brew upgrade sops"
     fi
   else
-    _row toolchain bad "sops" "missing — re-run the installer (or install sops >= $DEPS_SOPS_MIN)"
+    _row toolchain bad "sops" "missing — re-run the installer (or install sops >= $DEPS_SOPS_PQ_MIN)"
   fi
 }
 

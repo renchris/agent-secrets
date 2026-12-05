@@ -9,7 +9,7 @@
 # WHY this exists: the original installer required Homebrew, whose bootstrap needs an interactive
 # `sudo` password — the #1 blocker on a fresh/brew-less corporate Mac (ONE_COMMAND_INSTALL_FEEDBACK.md).
 # age/sops/jq are each a single static binary, so we resolve each WITHOUT sudo, in this order:
-#   1. already on PATH and version-adequate  → use it (fastest; respects a managed toolchain)
+#   1. already on PATH and adequate (age: can mint post-quantum keys; sops: >= the PQ floor) → use it
 #   2. Homebrew present (no install of brew itself) → `brew install <tool>` (still no sudo)
 #   3. else → download a PINNED, SHA-256-verified static binary into <install>/vendor/bin
 # The pinned digests below were computed by downloading each official GitHub release asset and
@@ -31,7 +31,14 @@
 # sops added SOPS_AGE_KEY_CMD (the env var this tool decrypts through) in v3.10.0 (2025-03-30). An
 # older sops silently ignores it and the store won't decrypt via the Keychain selector — the feedback's
 # BLOCKER #4. A PATH sops below this is treated as "not adequate" and we vendor 3.13.2 instead.
+# shellcheck disable=SC2034  # read by cmd/doctor.sh (the classical-store floor)
 DEPS_SOPS_MIN="3.10.0"
+# Post-quantum (hybrid ML-KEM-768 + X25519) keys need a sops that links age >= 1.3. sops v3.12.0 was the
+# first such tag but has no published release, so 3.12.1 is the first usable one; 3.10/3.11 fail on a
+# hybrid store (getsops/sops #2057). New installs require this floor, because setup mints hybrid keys.
+# 3.10.0 stays the hard floor for an existing classical store (doctor reports this one only when the
+# store or a public key is hybrid).
+DEPS_SOPS_PQ_MIN="3.12.1"
 
 # --- pinned release coordinates (bump = re-pin the sibling SHA) ------------------
 DEPS_AGE_VER="v1.3.1"
@@ -76,15 +83,30 @@ _deps_ver_ge() {
 }
 
 # --- adequacy per tool (presence, + version where it matters) -------------------
+# The version sops reports, a leading "v" stripped ("" when sops is absent or will not run).
+deps_sops_version() {
+  local v; v="$(sops --version 2>/dev/null | head -1 | awk '{print $2}')" || v=""
+  printf '%s\n' "${v#v}"
+}
+# deps_sops_ok [MIN] — sops present and >= MIN (default: the post-quantum floor new installs need).
 deps_sops_ok() {
   agsec_have sops || return 1
-  local v; v="$(sops --version 2>/dev/null | head -1 | awk '{print $2}')"
+  local v; v="$(deps_sops_version)"
   [ -n "$v" ] || return 1
-  _deps_ver_ge "$v" "$DEPS_SOPS_MIN"
+  _deps_ver_ge "$v" "${1:-$DEPS_SOPS_PQ_MIN}"
+}
+# age can mint post-quantum keys iff `age-keygen` knows the -pq flag (age >= 1.3.0). A CAPABILITY probe,
+# not a version compare: distro builds of 1.3.0 print "(devel)" and `_deps_ver_ge` reads "v1.3.1" as 0.
+# Captured, not piped into grep -q, so an early grep exit cannot SIGPIPE the probe under pipefail.
+deps_age_pq_ok() {
+  agsec_have age-keygen || return 1
+  local h; h="$(age-keygen --help 2>&1)" || true
+  case "$h" in *-pq*) return 0 ;; esac
+  return 1
 }
 _deps_ok() {
   case "$1" in
-    age)  agsec_have age && agsec_have age-keygen ;;
+    age)  agsec_have age && agsec_have age-keygen && deps_age_pq_ok ;;
     sops) deps_sops_ok ;;
     jq)   agsec_have jq ;;
     *)    return 1 ;;
@@ -206,7 +228,7 @@ _deps_resolve() {
     • a binary-allowlisting agent (Santa / EDR) in lockdown mode blocks un-notarized binaries
       (note: this blocks Homebrew bottles too — brew is not a workaround here)
     • air-gapped: mirror the release assets and set AGENT_SECRETS_DEPS_BASE_URL=<mirror>
-  Or install $tool yourself$([ "$tool" = sops ] && printf ' (>= %s)' "$DEPS_SOPS_MIN") onto PATH, then re-run."
+  Or install $tool yourself$(case "$tool" in sops) printf ' (>= %s)' "$DEPS_SOPS_PQ_MIN" ;; age) printf ' (>= 1.3.0, for post-quantum keys)' ;; esac) onto PATH, then re-run."
 }
 
 # deps_ensure — resolve the whole toolchain. Prepends vendor/bin so anything fetched here is visible

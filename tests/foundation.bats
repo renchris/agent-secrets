@@ -80,7 +80,7 @@ load test_helper
 @test "store_names returns 2 with empty output when the store can't be decrypted" {
   setup_store
   rm -f "$(agsec_age_key_file)"
-  age-keygen -o "$(agsec_age_key_file)" 2>/dev/null         # a key the store was never encrypted to
+  age-keygen -pq -o "$(agsec_age_key_file)" 2>/dev/null     # a key the store was never encrypted to
   run store_names
   [ "$status" -eq 2 ]
   [ -z "$output" ]

@@ -16,7 +16,7 @@ rm -rf "$DEMO"; mkdir -p "$DEMO/bin"
 # shellcheck disable=SC2016  # the $(...) refs run in the INNER bash -c, intentionally unexpanded here
 env AGENT_SECRETS_HOME="$DEMO" AGENT_SECRETS_LIB="$ROOT/lib" PATH="$ROOT/tests/mocks:$PATH" bash -c '
   . "$AGENT_SECRETS_LIB/common.sh"; . "$AGENT_SECRETS_LIB/keychain.sh"; . "$AGENT_SECRETS_LIB/store.sh"
-  mkdir -p "$(agsec_config_dir)"; age-keygen -o "$(agsec_age_key_file)" 2>/dev/null; chmod 600 "$(agsec_age_key_file)"
+  mkdir -p "$(agsec_config_dir)"; age-keygen -pq -o "$(agsec_age_key_file)" 2>/dev/null; chmod 600 "$(agsec_age_key_file)"
   age-keygen -y "$(agsec_age_key_file)" >"$(agsec_age_pub_file)"; kc_write_selector; store_init >/dev/null 2>&1
   cat "$(agsec_age_key_file)" | kc_add
   printf "%048d" 0 | store_add ANTHROPIC_API_KEY >/dev/null 2>&1
