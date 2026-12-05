@@ -1,6 +1,6 @@
 # Post-quantum readiness — research and recommendations (2026-12-05)
 
-Status: research complete; recommendations adversarially reviewed (§7). Implementation plan:
+Status: research complete; recommendations red-teamed and corrected (§7). Implementation plan:
 `docs/plans/post-quantum-keys-plan.md`.
 
 ## 1. Verdict
@@ -22,6 +22,11 @@ There is a small, high-value change set, and it is mostly not about adding crypt
    ciphertext (SECURITY.md "honest ceiling").
 4. **Re-keying does not protect what was already recorded.** Old backup commits keep their X25519-wrapped
    data key forever. Only rotating a secret at its provider retires a recorded copy.
+
+5. **Two defects found on the way matter more than the key type** (§4.7, §4.8): a foreign `.sops.yaml`
+   in the working directory can make `add` fail or, worse, write values unencrypted; and restoring onto
+   a new Mac after the installer has minted fresh keys strands the store on its next `add`. Neither is
+   caused by post-quantum keys.
 
 Everything else that "post-quantum" could suggest for this tool is a don't (§6).
 
@@ -87,60 +92,118 @@ decrypts the file. `_store_recipients` (`lib/store.sh:26-33`) would build exactl
 `sops updatekeys` re-wraps the existing data key: value ciphertext and MAC were byte-identical before and
 after, and an old X25519 stanza spliced onto the "migrated" file still decrypted it. `sops rotate` and the
 existing decrypt → `sops -e` → `mv` path in `store_add` (`lib/store.sh:96-109`) both mint a fresh data
-key. `sops rotate` writes in place non-atomically (getsops/sops #2359); the `store_add` path is atomic.
+key. `sops rotate` has a different flaw for this job: its `--rm-age` list is a delta, and a recipient the
+caller did not name is silently kept. On a store holding three classical recipients,
+`rotate --add-age <2 hybrid> --rm-age <2 classical>` exited 0 and left a mixed file that the third
+classical key alone decrypts. Re-encrypting from plaintext to an exact recipient set avoids that.
+(`rotate -i` also writes non-atomically, getsops/sops #2359; staged output does not.)
 
 ### 4.5 Restore prompt breaks on a pasted hybrid key file
 
-`lib/restore.sh:25` asks for "all lines" and reads with `cat` on a canonical tty. macOS caps a canonical
-line at 1024 bytes; the hybrid key file's 1973-char comment line stalls the paste and drops the identity
-line after it (reproduced in a pty harness). Pasting only the 77-char identity line works, and that is
-what the recovery handoff copies (`cmd/setup.sh:160`).
+`lib/restore.sh:25` asks for "all lines" and reads with `cat` on a canonical tty. macOS `MAX_CANON` is
+1024: a line of 1024 or more bytes before its newline blocks the read, and every later byte, including
+the identity line and Ctrl-D, is discarded (boundary measured in a pty harness: 1023 delivered, 1024
+blocked). The hybrid key file's `# public key:` comment line is 1973 chars. The read **hangs**, so a
+filter applied after `cat` cannot fix it; the read itself must be non-canonical. Pasting only the 77-char
+identity line works, and that is what the recovery handoff copies (`cmd/setup.sh:160`).
 
 ### 4.6 Documentation that is now wrong or over-claims
 
 - `SECURITY.md:174-175` promises 180-day key rotation "tracked by a `rotate_by` row". `rotate_by` is per
   secret; no age-key rotation exists, and `rotate` is a reserved, refused verb.
-- `lib/help.sh:157` and the backup README text (`cmd/backup.sh:108`): "safe even if the repo leaks" needs
-  the key-type qualifier and the recorded-history caveat.
+- `lib/help.sh:157`: "safe even if the repo leaks" needs the key-type qualifier and the recorded-history
+  caveat. The backup README (`cmd/backup.sh:106-108`) is written once per backup repository, so new text
+  never reaches existing ones unless the README section becomes tool-owned.
+- `SECURITY.md:33,37` still list `gum`, removed from `lib/deps.sh` on 2026-09-11; `lib/common.sh:56`
+  calls the per-secret default the "age key rotation cadence"; `lib/restore.sh:22` names the classical
+  identity prefix.
 - `SECURITY.md:38` says age publishes no signed checksums; the v1.3.1 and v1.4.0 releases carry Sigsum
   `.proof` assets.
 - `docs/research/colleague-sharing-design.md:611-613` rejected hybrid sharing because "the ≤180-day
   rotation window already bounds HNDL exposure". Upstream has since made hybrid the default and warns on
   every legacy recipient; that premise needs a dated correction.
 
+### 4.7 A foreign `.sops.yaml` can make `add` fail, or write plaintext (not a post-quantum issue)
+
+`store_add` never changes directory and its encrypt call (`lib/store.sh:107`) passes no `--config`, so
+sops searches the caller's working directory and its parents for a `.sops.yaml`.
+
+- A parent config with no matching creation rule: `sops -e --age …` exits 1, "no matching creation rules
+  found". `add`, `receive` and `setup` fail closed when run from inside such a project.
+- A parent config with a catch-all rule carrying `encrypted_regex` that matches no key: sops exits **0**
+  and emits the values **unencrypted** (measured, sops 3.13.2). `store_add` would then move that file
+  over `secrets.env` (`lib/store.sh:109`; the move was inferred from code, the sops step was measured).
+
+`--config /dev/null` on the encrypt call fixes both (measured). Add a post-encrypt assertion that the
+output contains `ENC[` for every value before the `mv`.
+
+### 4.8 Restore onto a new Mac strands the store (pre-dates post-quantum keys)
+
+`install.sh:384-385` always runs `setup`, which mints a fresh key pair, and has no `--restore` flag. A user
+who then copies the old store in and runs `setup --restore` is told "verified", while `age.pub` and
+`recovery.pub` still belong to the freshly minted pair. The next `add` re-encrypts the store to those
+public keys; after that `store_extract` fails and the user's saved recovery key cannot open the store
+either (reproduced with classical and with hybrid keys). The one-class guard does not catch it, because
+both stale public keys are the same class.
+
+Fix: after a verified restore, re-derive `age.pub` from the restored identity, rebuild `recovery.pub` from
+the store's own recipient lines (or drop it), and run `store_init`. Independently, `_store_recipients`
+should refuse when `age-keygen -y age.key` does not equal `age.pub`.
+
 ## 5. Recommendations
 
 ### Do now (one release)
 
+Items 2 and 3 ship together or not at all: item 2 alone, with an old sops on PATH, leaves `setup` stuck
+(key minted, `store_init` fails, every re-run fails the same way). If item 3 slips, pin `-pq=false`
+instead; never ship a bare `age-keygen`. `-pq` is a boolean flag on age 1.3.0, 1.3.1 and 1.4.0 (default
+true only in 1.4.0), and `-pq=false` works from 1.3.0.
+
 | # | Change | Sites | Conviction |
 |---|---|---|---|
-| 1 | Widen every private-key guard to `AGE-SECRET-KEY-` and add a backup-guard test | `cmd/backup.sh:97`, `.github/workflows/ci.yml:41`, `tests/headless.bats:198`, `tests/backup.bats` | 95% |
-| 2 | Mint both keys with explicit `age-keygen -pq`, so key type never depends on PATH | `cmd/setup.sh:91,108`, `scripts/record-demo.sh:19`, `tests/test_helper.bash:36-39` | 85% |
-| 3 | Version floors: `DEPS_AGE_MIN=1.3.0` (strip the `v`), `DEPS_SOPS_MIN=3.12.1`; doctor toolchain rows follow | `lib/deps.sh:34,87`, `cmd/doctor.sh:148-163`, `lib/store.sh:15-20` comment, `tests/deps.bats` | 85% |
-| 4 | One key class per store: refuse a mixed set when building recipients; doctor row reading the encrypted file's own `sops_age__list_N__map_recipient` lines with three states (hybrid / classical / MIXED = bad) | `lib/store.sh:26-33,53`, `cmd/doctor.sh` `check_store` | 85% |
-| 5 | Restore asks for the `AGE-SECRET-KEY-…` line only and filters input to it | `lib/restore.sh:25-28` | 80% |
-| 6 | `share`: say plainly when a recipient is classical (`age1` not `age1pq1`, `ssh-*`, `github:`), and shorten the 1959-char label in the confirm line | `cmd/share.sh:103-117`, `lib/help.sh:114-118` | 70% |
-| 7 | Correct the four documentation claims in §4.6 and state the scope of the benefit (§1.3, §1.4) | `SECURITY.md`, `lib/help.sh:157`, `cmd/backup.sh:108`, `docs/research/colleague-sharing-design.md`, `docs/FAQ.md` | 85% |
+| 0 | Pass `--config /dev/null` on every store encrypt; assert the output is ciphertext before the `mv` (§4.7) | `lib/store.sh:107` and the `store_init` encrypt | 95% |
+| 1 | Private-key guards match every identity form by **shape**, not bare prefix: `AGE-SECRET-KEY-(PQ-)?1[0-9A-Z]{50,}` and `AGE-PLUGIN-[0-9A-Z-]*1[0-9A-Z]{20,}`, excluding `.git`. A bare `AGE-SECRET-KEY-` would match README prose and refuse every backup after the first. Add two tests: a staged hybrid identity is refused; a README mentioning the prefix passes | `cmd/backup.sh:97`, `.github/workflows/ci.yml:41`, `tests/headless.bats:198`, `tests/backup.bats` | 95% |
+| 2 | Mint with explicit `age-keygen -pq` at the mint call only. Never add `-pq` to an `age-keygen -y` call (it is an error on every version). Pin every test mint explicitly, keeping a classical fixture via `-pq=false` | `cmd/setup.sh:91` (`_keygen`), `scripts/record-demo.sh:19`, `tests/test_helper.bash:36,38`, `tests/share.bats:16`, `tests/receive.bats:262`, `tests/wizard_interactive.bats:67` | 90% |
+| 3 | Gate on **capability**, not version string: `age-keygen --help 2>&1 \| grep -q -- '-pq'` (age 1.3.0 distro builds print `(devel)`, and `_deps_ver_ge` reads `v1.3.1` as 0). sops: keep 3.10.0 as the hard floor; add 3.12.1 as the hybrid floor, enforced for new installs and reported `bad` in doctor only when the store or a public key is hybrid | `lib/deps.sh:34,87`, `cmd/doctor.sh:146-166`, `lib/store.sh:15-20` comment, `tests/deps.bats` | 90% |
+| 4 | `_store_recipients` refuses when the two public keys are different classes, when `age-keygen -y age.key` does not equal `age.pub`, or when `age.pub` has more than one line; each refusal names its fix. Doctor row from the encrypted file's own `sops_age__list_N__map_recipient` lines (readable without a key, measured): hybrid / classical / MIXED = bad; `bad` also when `age.pub` is not among them. `classical` is informational until the re-key command exists, and names the interim action | `lib/store.sh:26-33,53`, `cmd/doctor.sh` `check_store` | 85% |
+| 5 | Restore reads non-canonically (`stty -echo -icanon min 1 time 0`, line by line until a line contains an identity), extracts with `grep -oE 'AGE-SECRET-KEY-(PQ-)?1[0-9A-Z]+'`, strips `\r`; then repairs the public keys from the restored identity and the store's recipients (§4.8). Add a pty test pasting a full hybrid key file | `lib/restore.sh:22-46` | 85% |
+| 6 | `share`: put the recipient's key class inside the single confirm prompt; one informational line when it is not post-quantum (`age1` not `age1pq1`/`age1tagpq1`, `ssh-*`, `github:`); silence age 1.4.0's duplicate warning on share's own age call only; probe `-pq` capability before encrypting to `age1pq1`; shorten the label to `age1pq1…<last 8>` plus fingerprint. Stays a warning, not a refusal, until re-key ships and upstream's default flips | `cmd/share.sh:103-124`, `cmd/pubkey.sh`, `lib/help.sh:114-118` | 75% |
+| 7 | Correct the documentation claims in §4.6 and state the scope of the benefit (§1.3, §1.4). Never put a literal identity prefix followed by key-shaped text in the backup README | `SECURITY.md`, `lib/help.sh:157`, `lib/common.sh:56`, `docs/research/colleague-sharing-design.md` (dated correction), `docs/FAQ.md` (addition) | 85% |
 
 Existing classical stores keep working unchanged under these: both of their recipients are classical, so
-the one-class guard passes, and the doctor row reports `classical` as attention, not failure.
+the one-class guard passes.
+
+Compatibility costs to state in the release notes: a colleague sending to an `age1pq1` recipient needs
+age ≥ 1.3.0 (age 1.2.x fails with a raw plugin error); a locked-down Mac with an old age or sops and no
+download path now fails the install loudly; CI on Homebrew age 1.4.0 already fails
+`tests/headless.bats:198` until item 1 lands.
 
 ### Do next: re-key for existing installs
 
-An explicit, attended command that moves an existing store to hybrid keys. Verified design constraints:
+An explicit, attended command that moves an existing store to hybrid keys, in the release immediately
+after the do-now set. Judged design (§7): a new top-level verb `rekey` (not `setup --rekey`, which breaks
+setup's "never mints a second key" contract and its headless auto-answering; not `rotate`, which every
+user-facing text uses for secret values). `rekey --check` is read-only and works headless; the mutating
+form refuses in an agent session or without a tty. Verified design constraints:
 
 - Replace **both** keys together (§4.3).
+- Recovery-key handoff runs **before** any live change, so declining it changes nothing; re-runs reuse
+  the staged keys and never re-mint.
+- Re-encrypt plaintext-free: `sops -d | sops --config /dev/null encrypt --filename-override secrets.env
+  --age <exact hybrid pair>` into a staged file (measured: exit 0, 2 of 2 hybrid stanzas, identical
+  plaintext digest, fresh data key). Never `sops updatekeys`, and not `sops rotate` (§4.4).
 - Crash-safe order, relying on sops pooling the key-command and key-file identities: new identity into
-  the `0600` file → new public keys and `.sops.yaml` → re-encrypt from plaintext through the `store_add`
-  path (fresh data key, atomic `mv`) → verify every stanza is `age1pq1` → repopulate the Keychain
-  (`kc_populate_stdin`) and verify it matches `age.pub` → recovery-key handoff → backup.
+  the `0600` file → new public keys and `.sops.yaml` → compare-and-swap the staged store against the live
+  store's digest (there is no store lock; a concurrent `add` must not be overwritten) → atomic `mv` →
+  verify every stanza is hybrid → repopulate the Keychain (`kc_populate_stdin`) and verify it matches
+  `age.pub` → backup.
 - Never keep the legacy identity in `age.key` beside the new one: `_store_recipients` joins lines without
   a comma and sops then fails with "invalid checksum".
 - Finish by telling the user which secrets were ever pushed by `backup` or sent by `share` under the old
   keys, because only provider-side rotation retires those copies (§1.4).
 
-Open design choice: the command's name and home. `rotate` is reserved for v0.2 (`lib/help.sh:243`),
-`tests/help.bats:52` asserts eleven commands, and `setup` promises never to mint a second key.
+Cost of the new verb: one word in `AGSEC_VERBS` (`lib/help.sh:12`), about a dozen spec rows, one
+dispatcher case, and `tests/help.bats:52-53` moving from eleven commands to twelve.
 
 ### Do later, if at all
 
@@ -165,9 +228,16 @@ Open design choice: the command's name and home. `rotate` is reserved for v0.2 (
 ## 7. Adversarial review
 
 A hostile-reviewer pass ran inside the research wave; its objections are folded into §1.3, §1.4 and §6.
-A red-team pass against this document's recommendations is recorded below.
+Four challengers then attacked the first draft of §5.
 
-<!-- red-team results appended after verification -->
+| Challenge | Outcome |
+|---|---|
+| Red-team of the seven do-now items | None refuted; all seven changed. Four changes were correctness: a filter after `cat` cannot fix the restore hang; a bare-prefix guard refuses every backup after the first; a version-string floor rejects working age 1.3.0 builds and would fail doctor on working classical installs; and the new-Mac restore strand (§4.8) was missing |
+| "Do less": fix the guard, pin classical | Refuted. Key class is only free at mint (`setup` never mints a second key), `setup` itself steers users to `backup`, and upstream has named refusing classical encryption as a future default. `-pq=false` needs the same age floor as `-pq` |
+| "Do more": re-key in the same release | Held in weakened form: keep it out of this release so the guard fix is not delayed, but bind it to the next one and settle name and mechanism now (done, §5) |
+| "Do more": `share` refuses classical recipients | Refuted. Upstream only warns today; every existing public key is classical; `github:` and `ssh-*` have no hybrid form; refusal would push users to paste plaintext |
+| Five single-source claims re-run | All held: the 1024-byte canonical-line hang, the foreign `.sops.yaml` failure (plus the worse plaintext case, §4.7), age's Sigsum proofs (the pinned v1.3.1 arm64 digest matches GitHub's asset digest and its proof's leaf signature verifies), sops 3.12.1 as the first usable floor, and Homebrew age 1.4.0 minting hybrid keys by default (`keygen.go@v1.4.0:70`) |
+| Re-key design fork | `rekey` verb, 80%; plaintext-free pipe re-encrypt to an exact recipient set, 75%; `sops rotate` refuted by a measured mixed-file outcome |
 
 ## 8. Unknowns
 
