@@ -121,7 +121,9 @@ fi
 
 # Hard invariants before anything leaves the Mac (defense in depth):
 #  (1) NO private-key material (the file list already excludes age.key; this catches a future mistake).
-if grep -rql "AGE-SECRET-KEY-1" "$stage" 2>/dev/null; then
+#      Matched by key SHAPE so a hybrid (AGE-SECRET-KEY-PQ-1…) or plugin identity is caught too; .git is
+#      skipped (its objects are compressed, and what matters is the tree about to be committed).
+if grep -rqlE --exclude-dir=.git "$AGENT_SECRETS_PRIVKEY_ERE" "$stage" 2>/dev/null; then
   agsec_die "refusing to push — private age key material detected in staging (backup is ciphertext-only)"
 fi
 #  (2) secrets.env must actually be sops CIPHERTEXT (an unencrypted store would leak values verbatim).

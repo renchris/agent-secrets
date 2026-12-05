@@ -227,7 +227,7 @@ _wire_helper_without_key() {
   run kc_populate_stdin
   [ "$status" -eq 0 ]
   run security find-generic-password -s "$AGENT_SECRETS_KC_SERVICE" -w
-  [[ "$output" == AGE-SECRET-KEY-1* ]] || return 1
+  printf '%s' "$output" | grep -qE '^AGE-SECRET-KEY-(PQ-)?1[0-9A-Z]{50,}$' || return 1   # classical or hybrid
   [[ "$output" != *"# created"* ]] || return 1
   [ "$(printf '%s' "$output" | wc -l | tr -d ' ')" = "0" ]       # exactly one line
 }

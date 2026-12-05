@@ -327,3 +327,50 @@ _drive_create() {  # ANSWER
   [ ! -e "$AGSEC_MOCK_GH_REMOTE" ]
   _rm_remote
 }
+
+# Task 1.1 (R§4.1): the private-key guard matches by key SHAPE. A staged identity of either class is
+# refused; a README that names the prefix in prose is not. recovery.pub is one of the copied files, so a
+# private key mistakenly written there stands in for "a future mistake" the guard exists to catch.
+_stage_identity_as_recovery_pub() {  # PQFLAG
+  local k="$BATS_TEST_TMPDIR/stray.key"
+  age-keygen "$1" -o "$k" 2>/dev/null
+  cp "$k" "$(agsec_config_dir)/recovery.pub"
+}
+
+@test "backup refuses a staged HYBRID private key (AGE-SECRET-KEY-PQ-1…)" {
+  setup_store
+  _mk_remote
+  _stage_identity_as_recovery_pub -pq
+  grep -q '^AGE-SECRET-KEY-PQ-1' "$(agsec_config_dir)/recovery.pub"
+  run agsec backup --repo me/store --yes
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"private age key material"* ]] || return 1
+  [[ "$output" != *"AGE-SECRET-KEY-PQ-1"* ]] || return 1
+  _rm_remote
+}
+
+@test "backup refuses a staged CLASSICAL private key (AGE-SECRET-KEY-1…)" {
+  setup_store
+  _mk_remote
+  _stage_identity_as_recovery_pub -pq=false
+  grep -q '^AGE-SECRET-KEY-1' "$(agsec_config_dir)/recovery.pub"
+  run agsec backup --repo me/store --yes
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"private age key material"* ]] || return 1
+  _rm_remote
+}
+
+@test "backup passes when the repo README names the identity prefix in prose" {
+  setup_store
+  _mk_remote
+  git init --bare -q -b main "$AGSEC_MOCK_GH_REMOTE"
+  local seed="$BATS_TEST_TMPDIR/seed"; git clone -q "$AGSEC_MOCK_GH_REMOTE" "$seed" 2>/dev/null
+  printf '# backup\n\nNever commit a line that starts AGE-SECRET-KEY- (or AGE-SECRET-KEY-PQ-1) here.\n' >"$seed/README.md"
+  git -C "$seed" add README.md
+  git -C "$seed" -c user.email=t@localhost -c user.name=t commit -q -m seed
+  git -C "$seed" push -q origin HEAD:main
+  run agsec backup --repo me/store --yes
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"backed up"* ]] || return 1
+  _rm_remote
+}
