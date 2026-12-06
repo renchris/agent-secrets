@@ -109,7 +109,7 @@ _kc_pub() {
   run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
   [ "$status" -eq 0 ]
   [ "$(_count "$CFG/secrets.env")" = "2 2" ]
-  grep -q 'age1pq1' "$CFG/.sops.yaml"
+  [ "$(grep -oE 'age1[0-9a-z]+' "$CFG/.sops.yaml" | sort)" = "$(cat "$CFG/age.pub" "$CFG/recovery.pub" | tr -d ' ' | sort)" ]
   [ "$(grep -c '^age1pq1' "$CFG/age.pub")" -eq 1 ]
   [ "$(grep -c '^age1pq1' "$CFG/recovery.pub")" -eq 1 ]
   [ "$(grep -c '^AGE-SECRET-KEY-PQ-1' "$CFG/age.key")" -eq 1 ]
@@ -119,13 +119,18 @@ _kc_pub() {
   [ -z "$(_names_with "$AGENT_SECRETS_HOME/old-recovery.key")" ]
   grep -q '^AGE-SECRET-KEY-PQ-1' "$AGENT_SECRETS_HOME/captured.key"
   [ "$(_names_with "$AGENT_SECRETS_HOME/captured.key" | grep -c API_TOKEN)" -eq 1 ]   # the saved recovery key alone
-  [ ! -e "$CFG/recovery.key" ] && [ ! -e "$CFG/.rekey/recovery.key" ]
+  [ ! -e "$CFG/recovery.key" ]
+  [ ! -e "$CFG/.rekey/recovery.key" ]
   cmp -s "$CFG/age.key.legacy" "$AGENT_SECRETS_HOME/old-primary.key"
   # Names-only: no key line and no value anywhere in what the human saw.
   [[ "$output" != *"AGE-SECRET-KEY-"* ]] || return 1
   [[ "$output" != *"$SENTINEL"* ]] || return 1
   # The Keychain mirror is the new key.
   [ "$(_kc_pub)" = "$(cat "$CFG/age.pub")" ]
+  # Same plaintext: the VALUE, not just the name (run injects it from the re-encrypted store).
+  run bash "$REPO_ROOT/bin/agent-secrets" run -- printenv API_TOKEN
+  [ "$status" -eq 0 ]
+  [ "$output" = "$SENTINEL" ]
 }
 
 @test "rekey: a wrong paste or a declined save changes nothing live, and the re-run reuses the staged keys" {
@@ -189,7 +194,15 @@ _crash_and_resume() {  # POINT
   run bash "$REPO_ROOT/bin/agent-secrets" run -- printenv API_TOKEN
   [ "$status" -eq 0 ] && [ "$output" = "$SENTINEL" ] || { echo "run after crash at $1: $status"; return 1; }
   run bash -c "printf v | bash '$REPO_ROOT/bin/agent-secrets' add AFTER_CRASH"
-  case "$(_count "$CFG/secrets.env")" in "2 0"|"2 2") : ;; *) echo "mixed after add: $(_count "$CFG/secrets.env")"; return 1 ;; esac
+  case "$1" in
+    # age.key is new, age.pub still old: add refuses (it would lock the key out) and changes nothing.
+    key) [ "$status" -ne 0 ] || { echo "add after crash at key: $output"; return 1; }
+         [[ "$output" == *"is not the public key of"* ]] || return 1
+         [ "$(_count "$CFG/secrets.env")" = "2 0" ] ;;
+    # Both public keys are new (the staged pair): add encrypts to them and so finishes the move.
+    pub) [ "$status" -eq 0 ] || { echo "add after crash at pub: $output"; return 1; }
+         [ "$(_count "$CFG/secrets.env")" = "2 2" ] ;;
+  esac
   _answers ''
   run rk
   [ "$status" -eq 0 ] || { echo "resume after crash at $1: $output"; return 1; }
@@ -273,8 +286,11 @@ _crash_and_resume() {  # POINT
   [ "$(_count "$CFG/secrets.env")" = "2 0" ]
   [ "$(_names_with "$CFG/age.key" | grep -c POST)" -eq 1 ]
   [ "$(_names_with "$AGENT_SECRETS_HOME/old-recovery.key" | grep -c POST)" -eq 1 ]
+  run bash "$REPO_ROOT/bin/agent-secrets" run -- printenv API_TOKEN
+  [ "$output" = "$SENTINEL" ]
   [ "$(_kc_pub)" = "$(cat "$CFG/age.pub")" ]
-  [ ! -e "$CFG/.rekey" ] && [ ! -e "$CFG/age.key.legacy" ]
+  [ ! -e "$CFG/.rekey" ]
+  [ ! -e "$CFG/age.key.legacy" ]
   # Again, then finish: declined keeps the previous key (130); accepted deletes it and ends rollback.
   _answers 'y\n\n'
   run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
@@ -286,7 +302,8 @@ _crash_and_resume() {  # POINT
   _answers 'y\n\n'
   run rk --finish
   [ "$status" -eq 0 ]
-  [ ! -e "$CFG/age.key.legacy" ] && [ ! -e "$CFG/.rekey" ]
+  [ ! -e "$CFG/age.key.legacy" ]
+  [ ! -e "$CFG/.rekey" ]
   run rk --rollback
   [ "$status" -eq 1 ]
   [ "$(_count "$CFG/secrets.env")" = "2 2" ]
@@ -460,7 +477,8 @@ _kc_write_fails() {
   run rk --finish
   [ "$status" -ne 0 ] || { echo "$output"; return 1; }
   [[ "$output" == *"Keychain still holds the previous key"* ]] || return 1
-  [ -s "$CFG/age.key.legacy" ] && [ -d "$CFG/.rekey" ]
+  [ -s "$CFG/age.key.legacy" ]
+  [ -d "$CFG/.rekey" ]
   _answers ''
   run rk
   [ "$status" -eq 0 ]
@@ -508,7 +526,8 @@ _kc_write_fails() {
     run rk --finish
     [ "$status" -eq 0 ] || { echo "re-run: $output"; return 1; }
   fi
-  [ ! -e "$CFG/age.key.legacy" ] && [ ! -e "$CFG/.rekey" ]
+  [ ! -e "$CFG/age.key.legacy" ]
+  [ ! -e "$CFG/.rekey" ]
   [ -z "$(ls -A "$CFG" | grep '^\.age\.key\.')" ]
 }
 
@@ -577,4 +596,31 @@ _kc_write_fails() {
   [[ "$output" == *"never proven saved"* ]] || return 1
   [ "$(_snap | grep -v '\./\.rekey/')" = "$before" ]
   [ "$(_count "$CFG/secrets.env")" = "2 0" ]
+}
+
+# From the tests audit (2026-12-06), its probes F3 and F4.
+@test "rekey: a rekey after --rollback mints a fresh recovery key and runs the handoff again" {
+  _classical
+  _answers 'y\n\n'
+  run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -eq 0 ]
+  local rec1; rec1="$(tr -d '[:space:]' <"$CFG/recovery.pub")"
+  _answers ''
+  run rk --rollback
+  [ "$status" -eq 0 ]
+  _answers 'y\n\n'
+  run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Prove the save"* ]] || return 1
+  [ "$(tr -d '[:space:]' <"$CFG/recovery.pub")" != "$rec1" ]
+}
+
+@test "rekey: works from inside a project whose .sops.yaml has no matching rule" {
+  _classical
+  _answers 'y\n\n'
+  mkdir -p "$AGENT_SECRETS_HOME/proj"
+  printf 'creation_rules:\n  - path_regex: nothing-matches$\n    age: age1nothing\n' >"$AGENT_SECRETS_HOME/proj/.sops.yaml"
+  run bash -c "cd '$AGENT_SECRETS_HOME/proj' && RK_AUTOPASTE=1 bash '$REPO_ROOT/bin/agent-secrets' rekey"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$(_count "$CFG/secrets.env")" = "2 2" ]
 }
