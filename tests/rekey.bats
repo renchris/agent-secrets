@@ -539,12 +539,14 @@ _kc_write_fails() {
 
 @test "rekey --finish killed while deleting the staging never leaves a rekey that reads as staged (R6-S1)" {
   setup_store classical
+  local CFG; CFG="$(agsec_config_dir)"
   _answers 'y\n\n'
   run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
   [ "$status" -eq 0 ]
-  # An rm that, given the staging dir, deletes its `swapped` marker and staged key, then kills its caller.
+  # An rm that, given the staging dir (an existing one: the start-of-run sweep passes an unmatched glob),
+  # deletes its `swapped` marker and staged key, then kills its caller mid-delete.
   local real; real="$(command -v rm)"; mkdir -p "$AGENT_SECRETS_HOME/rmbin"
-  printf '#!/usr/bin/env bash\nfor a; do case "$a" in */.rekey|*/.rekey.gone.*) "%s" -f "$a/swapped" "$a/age.key"; kill -KILL $PPID; exit 137 ;; esac; done\nexec "%s" "$@"\n' "$real" "$real" \
+  printf '#!/usr/bin/env bash\nfor a; do case "$a" in */.rekey|*/.rekey.gone.*) [ -d "$a" ] || continue; "%s" -f "$a/swapped" "$a/age.key"; kill -KILL $PPID; exit 137 ;; esac; done\nexec "%s" "$@"\n' "$real" "$real" \
     >"$AGENT_SECRETS_HOME/rmbin/rm"
   chmod +x "$AGENT_SECRETS_HOME/rmbin/rm"
   _answers 'y\n\n'
@@ -554,6 +556,7 @@ _kc_write_fails() {
   [[ "$output" != *"staged but not swapped"* ]] || { echo "$output"; return 1; }
   [[ "$output" != *"interrupted mid-swap"* ]] || { echo "$output"; return 1; }
   [ ! -e "$CFG/.rekey" ]
+  ls -d "$CFG"/.rekey.gone.* >/dev/null 2>&1                     # the kill really landed mid-delete
 }
 
 @test "rekey: a rollback whose Keychain write failed is not reported as a rekey, and its re-run finishes it" {
