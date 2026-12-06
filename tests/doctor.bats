@@ -370,6 +370,28 @@ _rekey_answers() {
   printf '%s' "$rows" | jq -e '[.checks[] | select(.check=="previous key")][0].detail | endswith("rekey --finish") | not' >/dev/null
 }
 
+# Round 15 (R15-S1): every rekey mode refuses while a restore is unfinished (R14-K1), so doctor's rekey rows
+# must name the restore then, never a rekey command that would refuse.
+@test "with a restore unfinished, doctor's rekey rows name setup --restore, never a rekey command (R15-S1)" {
+  setup_store classical
+  kc_populate_stdin >/dev/null 2>&1 || true
+  unset CLAUDECODE CLAUDE_CODE CURSOR_AGENT CURSOR_TRACE_ID TERM_PROGRAM
+  _rekey_answers 'y\n\n'
+  run bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  : >"$AGENT_SECRETS_HOME/.config/secrets/.restore-pending"
+  _doctor_rows
+  printf '%s' "$rows" | jq -e '[.checks[] | select(.check=="previous key")][0].detail | endswith("run: agent-secrets setup --restore")' >/dev/null \
+    || { echo "$rows"; return 1; }
+  printf '%s' "$rows" | jq -e '[.checks[] | select(.detail | test("run: agent-secrets rekey"))] | length == 0' >/dev/null \
+    || { echo "$rows"; return 1; }
+  # Without the marker the same state names the finish.
+  rm -f "$AGENT_SECRETS_HOME/.config/secrets/.restore-pending"
+  _doctor_rows
+  printf '%s' "$rows" | jq -e '[.checks[] | select(.check=="previous key")][0].detail | endswith("run: agent-secrets rekey --finish")' >/dev/null \
+    || { echo "$rows"; return 1; }
+}
+
 @test "doctor --summary still shows how to resume an interrupted rekey (R3-S1)" {
   setup_store classical
   unset CLAUDECODE CLAUDE_CODE CURSOR_AGENT CURSOR_TRACE_ID TERM_PROGRAM

@@ -245,9 +245,14 @@ _check_key_class() {
     _row store ok "key class" "classical (X25519) — move to post-quantum in a terminal; for anything already backed up or shared, only rotating it at the provider retires those copies" optional "agent-secrets rekey"
   fi
   local stage fp; stage="$(agsec_config_dir)/.rekey"; fp="$(agsec_config_dir)/former-primary.pub"
+  # Every rekey mode refuses while a restore is unfinished (R14-K1), so the rekey rows below point there
+  # too, as the custody row does (R15-S1). _doc_rkfix FIX prints FIX, or the restore while one is pending.
+  local rkp=""
   if [ -e "$(agsec_config_dir)/.restore-pending" ]; then
+    rkp=1
     _row store attn "restore" "a restore stopped before it repaired the public keys; finish it" core "agent-secrets setup --restore"
   fi
+  _doc_rkfix() { if [ -n "$rkp" ]; then printf 'agent-secrets setup --restore'; else printf '%s' "$1"; fi; }
   if [ -s "$fp" ] && grep -qxF -- "$(tr -d '[:space:]' <"$fp")" <<<"$(store_recorded_recipients)"; then
     # Restored with the recovery key: the Mac the store came from still holds a key that opens it.
     if store_any_hybrid; then
@@ -257,19 +262,19 @@ _check_key_class() {
     fi
   fi
   if [ -e "$stage/rolledback" ] || [ -e "$stage/rollingback" ]; then
-    _row store attn "rekey" "a rollback has not finished; finish it in a terminal (nothing else repairs this state)" core "agent-secrets rekey --rollback"
+    _row store attn "rekey" "a rollback has not finished; finish it in a terminal (nothing else repairs this state)" core "$(_doc_rkfix "agent-secrets rekey --rollback")"
   elif [ "$(store_rekey_state)" = midswap ]; then
-    _row store attn "rekey" "a rekey was interrupted mid-swap (live keys partly changed); resume it in a terminal" core "agent-secrets rekey"
+    _row store attn "rekey" "a rekey was interrupted mid-swap (live keys partly changed); resume it in a terminal" core "$(_doc_rkfix "agent-secrets rekey")"
   elif [ "$(store_rekey_state)" = staged ] && [ -d "$(agsec_config_dir)/.rekey.lock" ] \
        && kill -0 "$(cat "$(agsec_config_dir)/.rekey.lock/pid" 2>/dev/null || echo x)" 2>/dev/null; then
     # A live rekey holds the lock while it waits at the recovery handoff: it is running, not abandoned (R10-K2).
     _row store attn "rekey" "a rekey is running in another terminal; let it finish there" core
   elif [ "$(store_rekey_state)" = staged ] && [ -e "$stage/recovery.saved" ]; then
-    _row store attn "rekey" "a rekey is staged and its new recovery key is saved, but nothing live changed yet; resume it in a terminal (discarding it would leave that saved key opening nothing)" core "agent-secrets rekey"
+    _row store attn "rekey" "a rekey is staged and its new recovery key is saved, but nothing live changed yet; resume it in a terminal (discarding it would leave that saved key opening nothing)" core "$(_doc_rkfix "agent-secrets rekey")"
   elif [ "$(store_rekey_state)" = staged ]; then
-    _row store attn "rekey" "a rekey is staged but nothing live changed; resume it in a terminal, or discard it (rm -rf \"$stage\")" core "agent-secrets rekey"
+    _row store attn "rekey" "a rekey is staged but nothing live changed; resume it in a terminal, or discard it (rm -rf \"$stage\")" core "$(_doc_rkfix "agent-secrets rekey")"
   elif [ -e "$(agsec_config_dir)/age.key.legacy" ] && [ -e "$stage/swapped" ]; then
-    _row store attn "previous key" "kept after a rekey so --rollback works; delete it once all is well" optional "agent-secrets rekey --finish"
+    _row store attn "previous key" "kept after a rekey so --rollback works; delete it once all is well" optional "$(_doc_rkfix "agent-secrets rekey --finish")"
   elif [ -e "$(agsec_config_dir)/age.key.legacy" ]; then
     _row store attn "previous key" "age.key.legacy is left over from a finished rekey; delete it once doctor is otherwise clean (rollback is no longer possible)" optional
   fi
