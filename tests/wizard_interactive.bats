@@ -364,3 +364,28 @@ EOF2
   [[ " $lflags " == *" echo "* ]] || { echo "echo still off: $lflags"; return 1; }
   [[ " $lflags " == *" icanon "* ]] || { echo "icanon still off: $lflags"; return 1; }
 }
+
+@test "an Enter pressed before the paste does not end the hidden read; the paste still restores, unechoed" {
+  command -v expect >/dev/null 2>&1 || skip "expect not available"
+  setup_store
+  { printf '\n'; } >"$BATS_TEST_TMPDIR/first"
+  { cat "$(agsec_age_key_file)"; printf '\n'; } >"$BATS_TEST_TMPDIR/paste"
+  rm -f "$(agsec_age_key_file)"
+  cat >"$AGENT_SECRETS_HOME/early.exp" <<'EXP'
+set timeout -1
+after 900000 { puts "\nDESYNC-TIMEOUT"; exit 90 }
+set fh [open $env(PASTE) r]; set content [read $fh]; close $fh
+spawn bash --norc --noprofile -c {cd "$REPO_ROOT"; ( . lib/common.sh; . lib/ui.sh; . lib/keychain.sh; . lib/store.sh; . lib/restore.sh; restore_flow ); echo "RC=$?"; IFS= read -r -t 2 x; echo "LEFTOVER=${#x}"}
+expect "then press Enter" { sleep 1; send "\r"; sleep 2; send -- [string map [list "\n" "\r"] $content] }
+expect "LEFTOVER=" { }
+expect eof { }
+catch wait result
+if {[llength $result] > 4} { puts "\nDRIVE-KILLED $result"; exit 92 }
+exit [lindex $result 3]
+EXP
+  run env PASTE="$BATS_TEST_TMPDIR/paste" expect "$AGENT_SECRETS_HOME/early.exp"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"RC=0"* ]] || { echo "$output"; return 1; }
+  [[ "$output" == *"LEFTOVER=0"* ]] || return 1
+  [[ "$output" != *"AGE-SECRET-KEY-PQ-1"* ]] || return 1
+}

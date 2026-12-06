@@ -98,15 +98,16 @@ restore_flow() {
     trap '[ -n "$_stty" ] && stty "$_stty" 2>/dev/null; printf "\n" >&2; exit 131' QUIT
     stty -echo -icanon min 1 time 0 2>/dev/null || true
     # Prompt after echo is off and the handlers are set, so nothing typed at the prompt is shown.
-    ui_say "Paste your saved age private key (the AGE-SECRET-KEY-… line, or the whole key file), then press Enter:"
+    ui_say "Paste your saved age private key (the AGE-SECRET-KEY-… line, or the whole key file), then press Enter (Ctrl-C cancels):"
     key=""
-    # The read ends at a line holding a whole identity, or at an empty line (Enter alone, or Enter after
-    # a paste that held no key, which would otherwise never end).
+    # The read ends at a line holding a whole identity, or at an empty line once something was pasted (a
+    # paste that held no key would otherwise never end). An Enter pressed BEFORE the paste is ignored:
+    # ending the read there handed the paste that followed to the shell, with echo back on.
     local _whole='AGE-SECRET-KEY-(PQ-)?1[0-9A-Z]{50,}'
     while IFS= read -r line; do
       key="$key$line"$'\n'
       [[ $line =~ $_whole ]] && break
-      [ -n "${line//[[:space:]]/}" ] || break
+      if [ -z "${line//[[:space:]]/}" ] && [ -n "${key//[[:space:]]/}" ]; then break; fi
     done
     # Then take in whatever the paste still holds (a leading blank line, more key-file lines, a second
     # key, the closing Enter) until it has been quiet for 0.3 s. Left queued, the shell that runs after
