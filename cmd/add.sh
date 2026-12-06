@@ -38,7 +38,9 @@ fi
 # Stdin alone decides where the value comes from: with CI=1 or stderr redirected, a terminal stdin
 # must still get the hidden prompt, never an echoing plain read.
 if agsec_stdin_is_tty; then
+  trap '' TSTP                  # the hidden read forks: Ctrl-Z must not stop THIS shell (ui_read_secret)
   ui_read_secret "Value for $name" | store_add "$name"
+  trap - TSTP
 else
   store_add "$name"          # value already on the pipe
 fi

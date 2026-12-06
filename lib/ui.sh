@@ -79,12 +79,15 @@ ui_menu() {
 
 # ui_read_secret PROMPT -> hidden builtin `read -s`. Prompt+hint to STDERR; value to STDOUT
 # (caller pipes it onward, e.g. `ui_read_secret "…" | store_add NAME`). Echoes nothing to the tty.
+# A caller that runs it in `$(…)` or a pipe must ignore TSTP in its OWN shell around the call (`trap '' TSTP`):
+# the trap below covers only the reader's subshell, and Ctrl-Z stopping the caller then `fg` would bring the
+# terminal back with echo on, showing the paste.
 ui_read_secret() {
   local prompt="${1:-Value}" val
   agsec_plan "  (nothing appears as you type or paste — that's on purpose; Cmd-V works)"
   printf '%s: ' "$prompt" >&2
-  # Ctrl-Z is ignored for this read: after a stop and `fg`, read -s does not hide the input again, so a
-  # pasted key would show on screen.
+  # Ctrl-Z is ignored for this read too (a caller that does not fork it relies on this one): after a stop
+  # and `fg`, read -s does not hide the input again, so a pasted key would show on screen.
   trap '' TSTP
   IFS= read -rs val || true
   trap - TSTP

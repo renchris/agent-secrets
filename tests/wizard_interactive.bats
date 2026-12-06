@@ -449,3 +449,66 @@ EXP
   [[ "$output" == *"RC=0"* ]] || { echo "$output"; return 1; }
   [[ "$output" != *"AGE-SECRET-KEY-PQ-1"* ]] || return 1
 }
+
+# Round 4 (R4-R1): the hidden reader runs in `$(…)` or a pipe, so its own TSTP trap covers only its subshell.
+# The CALLING shell must ignore Ctrl-Z too, or it stops and `fg` brings the terminal back with echo on.
+@test "Ctrl-Z at the recovery-key paste-back is ignored: the key stays hidden and verifies (R4-R1)" {
+  command -v expect >/dev/null 2>&1 || skip "expect not available"
+  setup_store
+  local rec="$BATS_TEST_TMPDIR/recovery.key" cap="$BATS_TEST_TMPDIR/capbin"
+  age-keygen -pq -o "$rec" 2>/dev/null
+  mkdir -p "$cap"; printf '#!/bin/sh\ncat >/dev/null\n' >"$cap/pbcopy"; chmod +x "$cap/pbcopy"   # never the real clipboard
+  grep '^AGE-SECRET-KEY-' "$rec" >"$BATS_TEST_TMPDIR/paste"
+  cat >"$AGENT_SECRETS_HOME/tstp-rec.exp" <<'EXP'
+set timeout -1
+after 180000 { puts "\nDESYNC-TIMEOUT"; exit 90 }
+set fh [open $env(PASTE) r]; set content [string trim [read $fh]]; close $fh
+spawn env PS1=READY> PATH=$env(CAP):$env(PATH) bash --norc --noprofile -i
+expect "READY>" { send "cd \"\$REPO_ROOT\"; ( . lib/common.sh; . lib/ui.sh; . lib/recovery.sh; _recovery_handoff \"\$REC\" ); echo RC=\$?\r" }
+expect "Save it off this Mac now" { send "y\r" }
+expect "once it is saved" { send "\r" }
+expect "RECOVERY key (from where" { sleep 1; send "\032" }
+set timeout 5
+expect "Stopped" { send "fg\r" }
+set timeout -1
+sleep 2
+send -- "$content\r"
+expect "RC=" { }
+expect "READY>" { send "exit\r" }
+expect eof { }
+catch wait result
+exit 0
+EXP
+  run env PASTE="$BATS_TEST_TMPDIR/paste" CAP="$cap" REC="$rec" expect "$AGENT_SECRETS_HOME/tstp-rec.exp"
+  [[ "$output" != *"AGE-SECRET-KEY-"* ]] || { echo "key shown"; return 1; }
+  [[ "$output" == *"verified saved"* ]] || { echo "$output"; return 1; }
+  [[ "$output" == *"RC=0"* ]] || { echo "$output"; return 1; }
+  [ ! -e "$rec" ]
+}
+
+@test "Ctrl-Z at add's hidden prompt is ignored: the value stays hidden and is stored (R4-R1)" {
+  command -v expect >/dev/null 2>&1 || skip "expect not available"
+  setup_store
+  cat >"$AGENT_SECRETS_HOME/tstp-add.exp" <<'EXP'
+set timeout -1
+after 180000 { puts "\nDESYNC-TIMEOUT"; exit 90 }
+spawn env PS1=READY> bash --norc --noprofile -i
+expect "READY>" { send "\"\$REPO_ROOT/bin/agent-secrets\" add ZTOKEN; echo RC=\$?\r" }
+expect "Value for ZTOKEN" { sleep 1; send "\032" }
+set timeout 5
+expect "Stopped" { send "fg\r" }
+set timeout -1
+sleep 2
+send -- "zz-hidden-value-4471\r"
+expect "RC=" { }
+expect "READY>" { send "exit\r" }
+expect eof { }
+catch wait result
+exit 0
+EXP
+  run expect "$AGENT_SECRETS_HOME/tstp-add.exp"
+  [[ "$output" != *"zz-hidden-value-4471"* ]] || { echo "value shown"; return 1; }
+  [[ "$output" == *"RC=0"* ]] || { echo "$output"; return 1; }
+  run bash -c ". '$REPO_ROOT/lib/common.sh'; . '$REPO_ROOT/lib/store.sh'; store_extract ZTOKEN"
+  [ "$output" = "zz-hidden-value-4471" ] || { echo "stored: ${#output} chars"; return 1; }
+}

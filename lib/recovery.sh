@@ -49,11 +49,13 @@ _recovery_handoff() {  # FILE [RESUME_CMD]
     ui_say "  $resume"
     return 0
   fi
-  local _prev_traps=""
+  # The caller's own handlers come back when the handoff returns. Ctrl-Z is ignored in THIS shell for the
+  # whole handoff: the hidden paste-back runs in a $(…) subshell, so a stop of this shell (and `fg`, which
+  # hands the terminal back with echo on) would otherwise show the pasted key.
+  local _prev_traps; _prev_traps="$(trap -p INT TERM HUP QUIT TSTP)"
+  trap '' TSTP
   if agsec_have pbcopy; then
-    # While the key may be on the clipboard, a signal (a closed window is SIGHUP) scrubs it before exiting;
-    # the caller's own handlers come back when the handoff returns.
-    _prev_traps="$(trap -p INT TERM HUP QUIT)"
+    # While the key may be on the clipboard, a signal (a closed window is SIGHUP) scrubs it before exiting.
     trap 'printf "" | pbcopy 2>/dev/null; exit 130' INT
     trap 'printf "" | pbcopy 2>/dev/null; exit 143' TERM
     trap 'printf "" | pbcopy 2>/dev/null; exit 129' HUP
@@ -121,7 +123,7 @@ _recovery_handoff() {  # FILE [RESUME_CMD]
 
 # Put back the signal handlers the caller had before the handoff (trap -p output), or none.
 _recovery_restore_traps() {  # SAVED
-  trap - INT TERM HUP QUIT
+  trap - INT TERM HUP QUIT TSTP
   [ -z "${1:-}" ] || eval "$1"
 }
 
