@@ -49,7 +49,7 @@ export SOPS_DISABLE_VERSION_CHECK=1
 # VERSION is the single source; this literal is only the never-empty fallback. The dispatcher prints
 # $AGENT_SECRETS_VERSION after sourcing this file. Keep this the only unindented assignment:
 # tests/common.bats seds for exactly one such line.
-AGENT_SECRETS_VERSION="0.1.3"
+AGENT_SECRETS_VERSION="0.1.4"
 _agsec_v=""
 if [ -r "${AGSEC_SELF_ROOT:-}/VERSION" ]; then
   { IFS= read -r _agsec_v || [ -n "$_agsec_v" ]; } <"${AGSEC_SELF_ROOT:-}/VERSION" || _agsec_v=""

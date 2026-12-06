@@ -41,7 +41,7 @@ If `agent-secrets` is not on this machine (`command -v agent-secrets` fails and 
 is absent), **install it yourself** — one command, no human step, safe inside your session:
 
 ```sh
-f="$(mktemp "${TMPDIR:-/tmp}/agent-secrets-install.XXXXXX")" && curl -fsSL https://raw.githubusercontent.com/renchris/agent-secrets/v0.1.3/install.sh -o "$f" && bash "$f"
+f="$(mktemp "${TMPDIR:-/tmp}/agent-secrets-install.XXXXXX")" && curl -fsSL https://raw.githubusercontent.com/renchris/agent-secrets/v0.1.4/install.sh -o "$f" && bash "$f"
 ```
 
 The script stays at `"$f"`, a fresh private file, so parallel sessions never share a path. Inside a
@@ -72,9 +72,7 @@ automatically. What that does, and why it is safe in a transcript:
 | `-v, --version` | print the version and exit (`--json` with it prints `{"version":"…"}`) |
 | `-h, --help` | print help and exit |
 
-The newer flags (`--version`, `--no-color`, `--debug`, the `=true|false` forms, `--discovery`,
-`--no-dry-run`, `--no-headless`) arrive with the next release; the pinned v0.1.3 `install.sh` does not
-accept them. A flag together with its opposite (`--dry-run --no-dry-run`) is a usage error (exit 2). Two installs
+A flag together with its opposite (`--dry-run --no-dry-run`) is a usage error (exit 2). Two installs
 at once take turns: the second waits up to 60 s on a lock, then exits `1` with the command to re-run.
 
 Your shell predates the `PATH` line the installer adds, so **call it by full path until a new

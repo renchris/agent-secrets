@@ -13,7 +13,7 @@
 
 # --- pinned tag, help and version (POSIX-clean: all of it runs before the bash guard) ---------------
 # The ONE tag literal: the sh re-fetch URL, main's PINNED_TAG, --version and help all read it.
-AGSEC_PINNED_TAG="v0.1.3"
+AGSEC_PINNED_TAG="v0.1.4"
 _agsec_repo="renchris/agent-secrets"
 
 # Mask userinfo (a mirror URL can carry credentials) and drop any query or fragment, for display only.

@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/renchris/agent-secrets/actions/workflows/ci.yml/badge.svg)](https://github.com/renchris/agent-secrets/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-d4af37?style=flat-square)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.1.3-58a6ff?style=flat-square)](VERSION)
+[![Version](https://img.shields.io/badge/version-0.1.4-58a6ff?style=flat-square)](VERSION)
 [![Tests](https://img.shields.io/badge/bats-passing-3fb950?style=flat-square)](tests)
 [![Security](https://img.shields.io/badge/values-names--only-3fb950?style=flat-square)](SECURITY.md)
 [![Crypto](https://img.shields.io/badge/crypto-sops%20%2B%20age-d4af37?style=flat-square)](https://github.com/getsops/sops)
@@ -55,7 +55,7 @@ questions; the installer chains straight into the setup wizard, which mints your
 first secret, and wires your tools:
 
 ```sh
-f="$(mktemp "${TMPDIR:-/tmp}/agent-secrets-install.XXXXXX")" && curl -fsSL https://raw.githubusercontent.com/renchris/agent-secrets/v0.1.3/install.sh -o "$f" && bash "$f"
+f="$(mktemp "${TMPDIR:-/tmp}/agent-secrets-install.XXXXXX")" && curl -fsSL https://raw.githubusercontent.com/renchris/agent-secrets/v0.1.4/install.sh -o "$f" && bash "$f"
 ```
 
 <details>
@@ -125,7 +125,7 @@ touching your store.
 **Prefer to read it first?** A co-equal path:
 
 ```sh
-curl -fsSLO …/v0.1.3/install.sh
+curl -fsSLO …/v0.1.4/install.sh
 less install.sh     # read every line
 bash install.sh
 ```
@@ -166,9 +166,7 @@ command.
 > `--discovery` (pre-answer the offer), `--dry-run` / `--no-dry-run` (preview the plan and change
 > nothing), `--no-color`, `--debug` (extra diagnostics on stderr), `-v, --version`, `-h, --help`. The
 > boolean flags also take `=true|false` (`--dry-run=false`). Two installs at once take turns: the
-> second waits up to 60 s on a lock, then exits 1 with the command to re-run. The newer flags
-> (`--version`, `--no-color`, `--debug`, the `=true|false` forms, `--discovery`, `--no-dry-run`,
-> `--no-headless`) arrive with the next release; the pinned v0.1.3 `install.sh` does not accept them.
+> second waits up to 60 s on a lock, then exits 1 with the command to re-run.
 
 > **Brand-new Mac?** Verified on a stock macOS PATH with no Homebrew, no Node, no Python, no
 > iTerm2 and no oh-my-zsh: the whole tool runs under the system `/bin/bash` 3.2, every command it
