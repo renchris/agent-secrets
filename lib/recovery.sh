@@ -80,8 +80,8 @@ _recovery_handoff() {  # FILE [RESUME_CMD]
       # Wait for the save BEFORE the scrub: cleared straight after the copy, the clipboard was empty by the
       # time the user switched to their password manager. Hidden, in case they paste the key here.
       printf 'Press Enter once it is saved (the clipboard is cleared next): ' >&2
-      local _st; _st="$(ui_susp_off)"
-      IFS= read -rs _saved || true
+      local _st; _st="$(ui_hidden_off)"
+      IFS= read -r _saved || true
       ui_susp_restore "$_st"
       unset _saved
       printf '\n' >&2

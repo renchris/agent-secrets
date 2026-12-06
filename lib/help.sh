@@ -57,7 +57,7 @@ setup	exit	0	setup completed (or returned early on an existing install)
 setup	exit	1	a step failed (see message), or the health check found a ✗ row: setup finished with problems (run agent-secrets doctor)
 setup	exit	2	usage error (unknown option, a bad --import-env NAME list, or two step options that cannot be combined)
 setup	exit	130	interrupted at the hidden key paste of --restore (terminal echo is restored; the key is not stored)
-setup	namesonly	never prints the age key or any secret value; interactive input is hidden (read -s); headless reads no secret from any prompt and imports only from named environment variables
+setup	namesonly	never prints the age key or any secret value; interactive input is hidden (echo off); headless reads no secret from any prompt and imports only from named environment variables
 add	synopsis	agent-secrets add <NAME>
 add	summary	Add or update ONE secret by name. The value is read hidden and never echoed.
 add	desc	NAME must match ^[A-Za-z_][A-Za-z0-9_]*$. The value is read from STDIN when piped (scriptable/agent-friendly), otherwise from a hidden prompt. Upserts the encrypted store entry and its manifest.toml row (rotate_by defaults to +180d). Storing ANTHROPIC_API_KEY also wires the Claude Code apiKeyHelper. stdout: the stored NAME only, once everything succeeded; the receipt goes to stderr.

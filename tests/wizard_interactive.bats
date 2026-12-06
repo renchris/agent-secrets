@@ -515,32 +515,47 @@ EXP
   [ "$output" = "zz-hidden-value-4471" ] || { echo "stored: ${#output} chars"; return 1; }
 }
 
-# Round 5 (R5-1, R5-2): a signal at the paste-back hands the terminal back as it was: echo on and the
-# suspend key defined, whichever process dies first.
-@test "Ctrl-C or Ctrl-\\ at the recovery paste-back leaves echo and Ctrl-Z working (R5-1, R5-2)" {
+# Round 5/6 (R5-1, R5-2, R6-1, R6-2): a signal at a hidden prompt hands the terminal back as it was: echo on
+# and the suspend key defined, whichever process dies first (and never undone by bash's own `read -s` unwind).
+@test "Ctrl-C or Ctrl-\\ at any hidden prompt leaves echo and Ctrl-Z working (R5-1, R6-1, R6-2, R6-R1)" {
   command -v expect >/dev/null 2>&1 || skip "expect not available"
   setup_store
-  local rec="$BATS_TEST_TMPDIR/recovery.key" cap="$BATS_TEST_TMPDIR/capbin" sig
+  local rec="$BATS_TEST_TMPDIR/recovery.key" cap="$BATS_TEST_TMPDIR/capbin" sig at cmd
   mkdir -p "$cap"; printf '#!/bin/sh\ncat >/dev/null\n' >"$cap/pbcopy"; chmod +x "$cap/pbcopy"
-  for sig in '\003' '\034'; do
-    rm -f "$rec"; age-keygen -pq -o "$rec" 2>/dev/null
-    cat >"$AGENT_SECRETS_HOME/sig.exp" <<EXP
+  for at in paste enter add setup; do
+    for sig in '\003' '\034'; do
+      rm -f "$rec"; age-keygen -pq -o "$rec" 2>/dev/null
+      case "$at" in
+        add) cmd="bash -c '\\\"\\\$REPO_ROOT/bin/agent-secrets\\\" add ZSIG; echo RC=\\\$?'" ;;
+        setup) cmd="bash -c '( . \\\"\\\$REPO_ROOT/cmd/setup.sh\\\"; _read_secret_store ZSIG ); echo RC=\\\$?'" ;;
+        *)   cmd="cd \\\"\\\$REPO_ROOT\\\"; bash -c '( . lib/common.sh; . lib/ui.sh; . lib/recovery.sh; _recovery_handoff \\\"\\\$REC\\\" ); echo RC=\\\$?'" ;;
+      esac
+      cat >"$AGENT_SECRETS_HOME/sig.exp" <<EXP
 set timeout -1
 after 120000 { puts "\nDESYNC-TIMEOUT"; exit 90 }
 spawn env PS1=READY> PATH=\$env(CAP):\$env(PATH) bash --norc --noprofile -i
-expect "READY>" { send "cd \"\\\$REPO_ROOT\"; bash -c '( . lib/common.sh; . lib/ui.sh; . lib/recovery.sh; _recovery_handoff \"\\\$REC\" ); echo RC=\\\$?'\r" }
-expect "Save it off this Mac now" { send "y\r" }
-expect "once it is saved" { send "\r" }
-expect "RECOVERY key (from where" { sleep 1; send "$sig" }
+expect "READY>" { send "$cmd\r" }
+if {"$at" eq "add" || "$at" eq "setup"} {
+  expect "Value for ZSIG" { sleep 1; send "$sig" }
+} else {
+  expect "Save it off this Mac now" { send "y\r" }
+  if {"$at" eq "enter"} {
+    expect "once it is saved" { sleep 1; send "$sig" }
+  } else {
+    expect "once it is saved" { send "\r" }
+    expect "RECOVERY key (from where" { sleep 1; send "$sig" }
+  }
+}
 expect "RC=" { }
-expect "READY>" { send "stty -a | tr ';' '\\\\n' | grep -E 'susp|echo ' | tr -d ' '\r" }
+expect "READY>" { send "stty -a | grep -qE '(^| )-echo( |\\\$)' && echo ECHO=off || echo ECHO=on; stty -a | grep -o 'susp = \[^;\]*'\r" }
 expect "READY>" { send "exit\r" }
 expect eof { }
 catch wait result
 exit 0
 EXP
-    run env CAP="$cap" REC="$rec" expect "$AGENT_SECRETS_HOME/sig.exp"
-    [[ "$output" == *"susp=^Z"* ]] || { echo "after $sig: $output"; return 1; }
-    [[ "$output" != *"-echo "* ]] || { echo "echo off after $sig"; return 1; }
+      run env CAP="$cap" REC="$rec" expect "$AGENT_SECRETS_HOME/sig.exp"
+      [[ "$output" == *"ECHO=on"* ]] || { echo "echo off after $sig at $at: $output"; return 1; }
+      [[ "$output" == *"susp = ^Z"* ]] || { echo "Ctrl-Z off after $sig at $at: $output"; return 1; }
+    done
   done
 }

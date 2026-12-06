@@ -158,7 +158,7 @@ _recovery_kept_note() {
 # rc: 0 = stored · 1 = not stored (already explained). Value stays in-process (names-only).
 _read_secret_store() {
   local name="$1" prompt="${2:-Value for $1}" val
-  trap '' TSTP                  # the hidden read forks: Ctrl-Z must not stop THIS shell (ui_read_secret)
+  ui_tty_guard_on               # the hidden read forks: Ctrl-Z must not stop THIS shell, a signal restores the tty
   val="$(ui_read_secret "$prompt")"
   if [ -z "$val" ]; then
     ui_warn "nothing was entered. If you pasted: the clipboard may be empty —"
@@ -166,7 +166,7 @@ _read_secret_store() {
     ui_say  "  here, or press Enter once more to skip this secret."
     val="$(ui_read_secret "$prompt")"
   fi
-  trap - TSTP
+  ui_tty_guard_off
   if [ -z "$val" ]; then
     ui_warn "skipped — store it anytime:  agent-secrets add $name"
     return 1

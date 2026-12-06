@@ -85,9 +85,34 @@ ui_susp_off() {
   stty susp undef 2>/dev/null || true; stty dsusp undef 2>/dev/null || true
   printf '%s' "$st"
 }
+# ui_hidden_off -> as ui_susp_off, and echo off too. Hidden reads use it with a plain `read -r`, never
+# `read -s`: bash's read -s saves the terminal modes when it starts (after these changes) and puts them back
+# when a signal unwinds it, AFTER a trap has restored the real ones, leaving Ctrl-Z off (R6-1, R6-2).
+ui_hidden_off() {
+  local st; st="$(ui_susp_off)"
+  [ -z "$st" ] || stty -echo 2>/dev/null || true
+  printf '%s' "$st"
+}
 ui_susp_restore() { [ -z "${1:-}" ] || stty "$1" 2>/dev/null || true; }
 
-# ui_read_secret PROMPT -> hidden builtin `read -s`. The secret lands only in this shell (callers run it in
+# ui_tty_guard_on / ui_tty_guard_off: in the CALLER's shell around a forked hidden read (`$(ui_read_secret …)`,
+# `ui_read_secret … | …`). Ctrl-Z is ignored here, and a signal puts back the terminal state saved here before
+# this shell exits: the reader's own restore runs in its subshell and can lose that race (R6-R1). The
+# caller's earlier INT/TERM/HUP/QUIT/TSTP handlers come back with ui_tty_guard_off.
+ui_tty_guard_on() {
+  _UI_TTY_PREV="$(trap -p INT TERM HUP QUIT TSTP)"
+  _UI_TTY_ST="$(stty -g 2>/dev/null)" || _UI_TTY_ST=""
+  trap '' TSTP
+  trap '_ui_tty_sig 130' INT; trap '_ui_tty_sig 143' TERM; trap '_ui_tty_sig 129' HUP; trap '_ui_tty_sig 131' QUIT
+}
+_ui_tty_sig() { ui_susp_restore "${_UI_TTY_ST:-}"; printf '\n' >&2; exit "$1"; }
+ui_tty_guard_off() {
+  trap - INT TERM HUP QUIT TSTP
+  [ -z "${_UI_TTY_PREV:-}" ] || eval "$_UI_TTY_PREV"
+  unset _UI_TTY_PREV _UI_TTY_ST
+}
+
+# ui_read_secret PROMPT -> hidden read (echo off via ui_hidden_off, then `read -r`). The secret lands only in this shell (callers run it in
 # `$(…)` or a pipe); the INT/TERM/HUP traps set here hand the terminal back before the subshell exits. Prompt+hint to STDERR; value to STDOUT
 # (caller pipes it onward, e.g. `ui_read_secret "…" | store_add NAME`). Echoes nothing to the tty.
 # A caller that runs it in `$(…)` or a pipe must ignore TSTP in its OWN shell around the call (`trap '' TSTP`):
@@ -98,16 +123,16 @@ ui_read_secret() {
   agsec_plan "  (nothing appears as you type or paste — that's on purpose; Cmd-V works)"
   printf '%s: ' "$prompt" >&2
   # Ctrl-Z is ignored for this read too (a caller that does not fork it relies on this one): after a stop
-  # and `fg`, read -s does not hide the input again, so a pasted key would show on screen. And it is taken
+  # and `fg`, a hidden read is not hidden again, so a pasted key would show on screen. And it is taken
   # off the TERMINAL for the read (ui_susp_off): ignoring TSTP protects only when every process in the job
   # ignores it, and an installer or wrapper that runs us as a child would still stop.
-  local _st; _st="$(ui_susp_off)"
+  local _st; _st="$(ui_hidden_off)"
   trap '' TSTP
   trap 'ui_susp_restore "$_st"; printf "\n" >&2; exit 130' INT
   trap 'ui_susp_restore "$_st"; exit 143' TERM
   trap 'ui_susp_restore "$_st"; exit 129' HUP
   trap 'ui_susp_restore "$_st"; printf "\n" >&2; exit 131' QUIT
-  IFS= read -rs val || true
+  IFS= read -r val || true
   trap - TSTP INT TERM HUP QUIT
   ui_susp_restore "$_st"
   val="${val//$'\032'/}"; val="${val//$'\031'/}"   # a Ctrl-Z or Ctrl-Y typed here is not part of the value
