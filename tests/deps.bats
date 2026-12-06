@@ -218,3 +218,17 @@ SH
   [ "$status" -ne 0 ]
   [[ "$output" == *"could not install required dependency: age"* ]] || return 1
 }
+
+@test "an offline upgrade never keeps a vendored age that cannot run; the working PATH age is kept (S5)" {
+  _old_toolchain
+  setup_store classical
+  mkdir -p "$AGENT_SECRETS_HOME/vendor/bin"
+  printf '#!/bin/sh\necho "blocked by policy" >&2; exit 126\n' >"$AGENT_SECRETS_HOME/vendor/bin/age"
+  printf '#!/bin/sh\necho "blocked by policy" >&2; exit 126\n' >"$AGENT_SECRETS_HOME/vendor/bin/age-keygen"
+  chmod +x "$AGENT_SECRETS_HOME/vendor/bin/age" "$AGENT_SECRETS_HOME/vendor/bin/age-keygen"
+  run env PATH="$AGENT_SECRETS_HOME/vendor/bin:$BATS_TEST_TMPDIR/oldtc:$PATH" AGENT_SECRETS_DEPS_NO_BREW=1 \
+    AGENT_SECRETS_DEPS_BASE_URL=https://127.0.0.1:9 AGENT_SECRETS_VENDOR_BIN="$AGENT_SECRETS_HOME/vendor/bin" \
+    bash -c ". '$REPO_ROOT/lib/common.sh'; . '$REPO_ROOT/lib/deps.sh'; _deps_curl() { return 7; }; _deps_resolve age required deps_fetch_age && command -v age"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$(printf '%s\n' "$output" | tail -1)" == "$BATS_TEST_TMPDIR/oldtc/age" ]] || { echo "$output"; return 1; }
+}

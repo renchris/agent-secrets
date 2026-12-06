@@ -217,8 +217,13 @@ _deps_resolve() {
   fi
   agsec_note "  $tool: fetching pinned, SHA-256-verified binary (no sudo)…"
   if "$fetch" && _deps_ok "$tool"; then agsec_receipt "$tool ready (vendored)"; return 0; fi
+  # A vendored copy that cannot run (blocked by policy) must not shadow the PATH one we would keep.
+  if [ "$need" = required ] && _deps_store_is_classical; then
+    case "$tool" in age) _deps_drop_dead "$(_deps_vendor_bin)/age" "$(_deps_vendor_bin)/age-keygen" ;;
+                    sops) _deps_drop_dead "$(_deps_vendor_bin)/sops" ;; esac
+  fi
   if [ "$need" = required ] && _deps_store_is_classical && _deps_classical_ok "$tool"; then
-    agsec_warn "$tool on PATH ($(command -v "$tool")) is below the post-quantum floor, and the pinned download failed. Keeping it: your store is classical (X25519), which it still serves. Post-quantum keys (agent-secrets rekey) need age >= 1.3.0 and sops >= $DEPS_SOPS_PQ_MIN."
+    agsec_warn "the pinned $tool download failed; keeping $(command -v "$tool"), which is below the post-quantum floor: your store is classical (X25519), which it still serves. Post-quantum keys (agent-secrets rekey) need age >= 1.3.0 and sops >= $DEPS_SOPS_PQ_MIN."
     return 0
   fi
   if [ "$need" = optional ]; then
@@ -243,9 +248,19 @@ _deps_store_is_classical() {
   ! grep -qE '(^|=)[[:space:]]*age1(tag)?pq1' "$(agsec_store_file)" "$(agsec_age_pub_file)" \
       "$(agsec_config_dir)/recovery.pub" 2>/dev/null
 }
+# Remove vendored binaries that do not run (`--version` or `--help` fails), so PATH resolves past them.
+_deps_drop_dead() {
+  local b
+  for b in "$@"; do
+    [ -e "$b" ] || continue
+    "$b" --version >/dev/null 2>&1 || "$b" --help >/dev/null 2>&1 || rm -f "$b"
+  done
+  hash -r 2>/dev/null || true
+}
 _deps_classical_ok() {
   case "$1" in
-    age)  agsec_have age && agsec_have age-keygen ;;
+    # They must RUN: a vendored copy that Santa/EDR blocks sits first on PATH and would shadow a working one.
+    age)  age --version >/dev/null 2>&1 && age-keygen --help >/dev/null 2>&1 ;;
     sops) deps_sops_ok "$DEPS_SOPS_MIN" ;;
     *)    return 1 ;;
   esac
