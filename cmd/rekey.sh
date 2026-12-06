@@ -404,7 +404,7 @@ _rk_run() {
   if [ -s "$LEGACY" ] && ! cmp -s "$LEGACY" "$(agsec_age_key_file)" \
      && ! { [ -s "$STAGE/age.key" ] && cmp -s "$STAGE/age.key" "$(agsec_age_key_file)"; }; then
     if _rk_digest "$(agsec_store_file)" "$LEGACY" >/dev/null; then
-      agsec_die "$LEGACY opens your store and age.key does not. Put it back first (mv $LEGACY $(agsec_age_key_file)), then re-run rekey. Nothing was changed."
+      agsec_die "$LEGACY opens your store and age.key does not. Put it back first (mv \"$LEGACY\" \"$(agsec_age_key_file)\"), then re-run rekey. Nothing was changed."
     fi
     agsec_die "$LEGACY holds a key from an earlier rekey, and age.key is the one that opens your store. Check with agent-secrets doctor, delete $LEGACY once you no longer need it, then re-run rekey. Nothing was changed."
   fi
@@ -446,7 +446,7 @@ _rk_run() {
   elif [ "$(cat "$STAGE/recovery.saved" 2>/dev/null)" != "$recpub" ]; then
     # Only a verified paste-back removes the staged recovery key, and it leaves this marker. A key that is
     # gone (or empty) without it was never proven saved: swapping now would leave no offline way back in.
-    agsec_die "the staged recovery key is gone but was never proven saved, so nothing live was changed. Start over with a new key (you will save it again):  rm -rf $STAGE && agent-secrets rekey"
+    agsec_die "the staged recovery key is gone but was never proven saved, so nothing live was changed. Start over with a new key (you will save it again):  rm -rf \"$STAGE\" && agent-secrets rekey"
   fi
   ui_say ""
   ui_say "Swapping in the new keys…"
