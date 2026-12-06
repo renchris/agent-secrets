@@ -576,3 +576,25 @@ _add_refused() {  # MESSAGE-FRAGMENT — add must fail naming it, store unchange
   run bash -c ". '$REPO_ROOT/lib/common.sh'; . '$REPO_ROOT/lib/store.sh'; store_file_is_ciphertext '$f'"
   [ "$status" -ne 0 ]
 }
+
+# Round 9 (R9-R1): an add's live plaintext temp is not "a leftover" while it holds the store lock, and if the
+# temp is deleted mid-add anyway, add refuses instead of re-encrypting the store to the new entry alone.
+@test "doctor does not flag a running add's temp, and an add whose temp vanishes refuses with the store intact (R9-R1)" {
+  setup_store
+  printf 'v-one' | agsec add KEEP_ONE >/dev/null 2>&1; printf 'v-two' | agsec add KEEP_TWO >/dev/null 2>&1
+  local cfg sb real; cfg="$(agsec_config_dir)"; sb="$BATS_TEST_TMPDIR/slow"; mkdir -p "$sb"; real="$(command -v sops)"
+  printf '#!/bin/sh\ncase " $* " in *" -d "*) : >"%s/decrypting"; sleep 4 ;; esac\nexec "%s" "$@"\n' "$sb" "$real" >"$sb/sops"
+  chmod +x "$sb/sops"
+  printf 'v-new' >"$BATS_TEST_TMPDIR/val"
+  PATH="$sb:$PATH" bash "$REPO_ROOT/bin/agent-secrets" add NEW_ONE <"$BATS_TEST_TMPDIR/val" >"$BATS_TEST_TMPDIR/add.out" 2>&1 &
+  local pid=$! i
+  for i in $(seq 1 100); do [ -e "$sb/decrypting" ] && break; sleep 0.1; done
+  [ -e "$sb/decrypting" ] || { echo "decrypt never started"; return 1; }
+  run bash "$REPO_ROOT/bin/agent-secrets" doctor --summary
+  [[ "$output" != *"plaintext leftover"* ]] || { echo "flagged a live temp: $output"; return 1; }
+  rm -f "$cfg"/.agsec-add.*                                       # what following that advice would do
+  local rc=0; wait "$pid" || rc=$?
+  [ "$rc" -ne 0 ] || { echo "add reported success: $(cat "$BATS_TEST_TMPDIR/add.out")"; return 1; }
+  run agsec list
+  [[ "$output" == *KEEP_ONE* ]] && [[ "$output" == *KEEP_TWO* ]] || { echo "store lost entries: $output"; return 1; }
+}

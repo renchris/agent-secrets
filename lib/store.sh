@@ -134,6 +134,9 @@ store_any_hybrid() {
 
 # Overwrite-and-remove staged plaintext temps (FileVault gives cryptographic erasure on rm).
 # Variadic so a signal trap can shred every temp (decrypted store, filtered copy, new ciphertext).
+# NAME=value lines in a plaintext dotenv FILE (0 when it cannot be read).
+_store_count_entries() { local c; c="$(/usr/bin/grep -c '^[A-Za-z_][A-Za-z0-9_]*=' "$1" 2>/dev/null)"; printf '%s\n' "${c:-0}"; }
+
 _store_shred() { local f; for f in "$@"; do [ -e "$f" ] && rm -f "$f"; done; return 0; }
 
 # Encrypt plaintext dotenv FILE to OUT for an exact recipient list. `--config /dev/null` stops sops from
@@ -317,12 +320,23 @@ store_add() {
   trap '_store_shred "$plain" "$plain.f" "$new"; agsec_unlock "$lock"; exit 143' TERM
   trap '_store_shred "$plain" "$plain.f" "$new"; agsec_unlock "$lock"; exit 129' HUP
   trap '_store_shred "$plain" "$plain.f" "$new"; agsec_unlock "$lock"; exit 131' QUIT
+  # The plaintext must never lose entries between the decrypt and the encrypt: a temp deleted or emptied
+  # mid-add (doctor's leftover advice followed at the wrong moment, R9-R1) would otherwise re-encrypt the
+  # store to the new entry alone and report it stored. Count the entries, read the temp fail-closed (only
+  # grep's 0/1 exits), and refuse to encrypt fewer than the store held.
+  local n0=0 grc=0
   if [ -f "$store" ]; then
     _store_decrypt >"$plain" 2>/dev/null || { _store_shred "$plain"; agsec_unlock "$lock"; agsec_die "store_add: cannot decrypt store (custody/key problem — run doctor)"; }
-    { grep -v "^${name}=" "$plain" || true; } >"$plain.f"; mv -f "$plain.f" "$plain"
+    n0="$(_store_count_entries "$plain")"
+    /usr/bin/grep -v "^${name}=" "$plain" >"$plain.f" 2>/dev/null || grc=$?
+    if [ "$grc" -gt 1 ] || ! mv -f "$plain.f" "$plain"; then
+      _store_shred "$plain" "$plain.f"; agsec_unlock "$lock"; agsec_die "store_add: the decrypted copy could not be read back — live store unchanged"
+    fi
   fi
   printf '%s=%s\n' "$name" "$value" >>"$plain"
   unset value
+  [ "$(_store_count_entries "$plain")" -ge "$n0" ] \
+    || { _store_shred "$plain"; agsec_unlock "$lock"; agsec_die "store_add: the decrypted copy lost entries while add ran — live store unchanged"; }
   new="$(agsec_tmp_sibling "$store")" \
     || { _store_shred "$plain"; agsec_unlock "$lock"; agsec_die "store_add: cannot create a temp file next to $store"; }
   _store_encrypt "$recips" "$plain" "$new" \

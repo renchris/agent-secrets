@@ -269,9 +269,11 @@ _check_key_class() {
   elif [ -e "$(agsec_config_dir)/age.key.legacy" ]; then
     _row store attn "previous key" "age.key.legacy is left over from a finished rekey; delete it once doctor is otherwise clean (rollback is no longer possible)" optional
   fi
-  # An add that died uncatchably leaves a whole-store PLAINTEXT temp (R8-R1); the next add sweeps it.
+  # An add that died uncatchably leaves a whole-store PLAINTEXT temp (R8-R1); the next add sweeps it. Not
+  # while the store lock is held: that temp belongs to an add still running (R9-R1).
   local lo; for lo in "$(agsec_config_dir)"/.agsec-add.*; do
     [ -e "$lo" ] || continue
+    [ ! -d "$(agsec_config_dir)/.store.lock" ] || continue
     _row store bad "plaintext leftover" "an interrupted add left a plaintext copy of the store; delete it: rm -f \"$lo\"" core
   done
   # A rekey cleanup killed mid-delete leaves its renamed staging dir, which can hold a private key (R7-S2).
