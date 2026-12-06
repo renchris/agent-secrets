@@ -303,13 +303,18 @@ store_add() {
   local recips rrc=0; recips="$(_store_recipients)" || rrc=$?
   [ "$rrc" -ne 3 ] || { agsec_unlock "$lock"; agsec_die "store_add: refusing to re-encrypt the store (see above); nothing was changed"; }
   [ "$rrc" -eq 0 ] || { agsec_unlock "$lock"; agsec_die "store_add: no age recipients (run setup)"; }
-  plain="$(mktemp "$(agsec_config_dir)/.agsec.XXXXXX")" \
+  # A whole-store plaintext left by an add that died uncatchably (SIGKILL, a crash): only an add writes these
+  # names, and we hold the store lock, so none belongs to a live run. Its own prefix keeps receive's temps out.
+  rm -f "$(agsec_config_dir)"/.agsec-add.?????? "$(agsec_config_dir)"/.agsec-add.??????.f
+  plain="$(mktemp "$(agsec_config_dir)/.agsec-add.XXXXXX")" \
     || { agsec_unlock "$lock"; agsec_die "store_add: cannot create a temp file in $(agsec_config_dir)"; }
   # Shred the whole-store plaintext (+ transient copies) on a signal: without this, a signal between
-  # decrypt and the final shred strands every secret VALUE in cleartext under the config dir.
+  # decrypt and the final shred strands every secret VALUE in cleartext under the config dir. QUIT too: bash
+  # 3.2 dies on an untrapped SIGQUIT (Ctrl-\) at once (R8-R1).
   trap '_store_shred "$plain" "$plain.f" "$new"; agsec_unlock "$lock"; exit 130' INT
   trap '_store_shred "$plain" "$plain.f" "$new"; agsec_unlock "$lock"; exit 143' TERM
   trap '_store_shred "$plain" "$plain.f" "$new"; agsec_unlock "$lock"; exit 129' HUP
+  trap '_store_shred "$plain" "$plain.f" "$new"; agsec_unlock "$lock"; exit 131' QUIT
   if [ -f "$store" ]; then
     _store_decrypt >"$plain" 2>/dev/null || { _store_shred "$plain"; agsec_unlock "$lock"; agsec_die "store_add: cannot decrypt store (custody/key problem — run doctor)"; }
     { grep -v "^${name}=" "$plain" || true; } >"$plain.f"; mv -f "$plain.f" "$plain"
@@ -328,7 +333,7 @@ store_add() {
   agsec_commit "$new" "$store" 600 || { agsec_unlock "$lock"; agsec_die "store_add: cannot replace $store"; }
   _store_manifest_upsert "$name"
   # Traps first: a signal after the unlock must not remove a lock another process has since taken.
-  trap - INT TERM HUP
+  trap - INT TERM HUP QUIT
   agsec_unlock "$lock"
 }
 

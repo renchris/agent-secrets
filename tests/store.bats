@@ -538,3 +538,32 @@ _add_refused() {  # MESSAGE-FRAGMENT — add must fail naming it, store unchange
     [ "$status" -ne 0 ] || { echo "passed on run $i"; return 1; }
   done
 }
+
+# Round 8 (R8-R1): an add killed by SIGQUIT (Ctrl-\, which bash 3.2 does not survive) or uncatchably must not
+# leave the whole store's plaintext behind; the next add sweeps a leftover and doctor names one.
+@test "add shreds its plaintext temp on SIGQUIT, the next add sweeps a leftover, doctor names one (R8-R1)" {
+  setup_store
+  printf 'v-existing-1\n' | agsec add EXISTING_ONE >/dev/null 2>&1
+  local cfg; cfg="$(agsec_config_dir)"; local sb="$BATS_TEST_TMPDIR/slow"; mkdir -p "$sb"
+  local real; real="$(command -v sops)"
+  printf '#!/bin/sh\ncase " $* " in *" decrypt "*|*" -d "*) : >"%s/decrypting"; sleep 3 ;; esac\nexec "%s" "$@"\n' "$sb" "$real" >"$sb/sops"
+  chmod +x "$sb/sops"
+  printf 'v-new-2' >"$BATS_TEST_TMPDIR/val"
+  # A background job of a non-interactive shell starts with QUIT ignored; put it back to the default first.
+  PATH="/bin:$sb:$PATH" /usr/bin/perl -e '$SIG{QUIT}="DEFAULT"; exec @ARGV' /bin/bash "$REPO_ROOT/bin/agent-secrets" add NEW_TWO \
+    <"$BATS_TEST_TMPDIR/val" >/dev/null 2>&1 &
+  local pid=$! i
+  for i in $(seq 1 100); do [ -e "$sb/decrypting" ] && break; sleep 0.1; done
+  [ -e "$sb/decrypting" ] || { echo "decrypt never started"; return 1; }
+  kill -QUIT "$pid" 2>/dev/null
+  wait "$pid" 2>/dev/null || true
+  sleep 3
+  [ -z "$(ls -A "$cfg" | grep -E '^\.agsec(-add)?\.')" ] || { echo "plaintext temp left: $(ls -A "$cfg")"; return 1; }
+  # An uncatchable death (SIGKILL) leaves one: doctor names it, the next add sweeps it.
+  printf 'EXISTING_ONE=v-existing-1\n' >"$cfg/.agsec-add.Zz9Yy8"
+  run bash "$REPO_ROOT/bin/agent-secrets" doctor --summary
+  [[ "$output" == *"plaintext leftover"* ]] || { echo "$output"; return 1; }
+  printf 'v3' | agsec add THIRD >/dev/null 2>&1
+  [ ! -e "$cfg/.agsec-add.Zz9Yy8" ]
+}
+
