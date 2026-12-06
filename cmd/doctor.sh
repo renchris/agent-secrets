@@ -290,7 +290,7 @@ _check_key_class() {
   local rl; while IFS= read -r rl; do
     [ -n "$rl" ] || continue
     _row store bad "receive leftover" "an interrupted receive left a file that may hold your private key or a received value; delete it: rm -f \"$rl\"" core
-  done < <(find "$(agsec_config_dir)" -maxdepth 1 -name '.agsec-recv.*' -type f -mmin +10 2>/dev/null)
+  done < <(/usr/bin/find -H "$(agsec_config_dir)" -maxdepth 1 -name '.agsec-recv.*' -type f -mmin +10 2>/dev/null)
   # A rekey cleanup killed mid-delete leaves its renamed staging dir, which can hold a private key (R7-S2).
   local gone; for gone in "$(agsec_config_dir)"/.rekey.gone.*; do
     [ -e "$gone" ] || continue
