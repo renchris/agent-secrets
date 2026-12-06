@@ -639,3 +639,13 @@ _add_refused() {  # MESSAGE-FRAGMENT — add must fail naming it, store unchange
   run env LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8 bash -c ". '$REPO_ROOT/lib/common.sh'; . '$REPO_ROOT/lib/store.sh'; store_recorded_recipients"
   [ "$output" = "$want" ] || { echo "got: $output"; return 1; }
 }
+
+# Round 14 (R14-K2): the foreign key-group count reads the store file with sed too; a non-UTF-8 name line
+# must not hide a KMS group after it in a UTF-8 locale.
+@test "a foreign key group after a non-UTF-8 line is still counted, in a UTF-8 locale (R14-K2)" {
+  setup_store
+  local f="$BATS_TEST_TMPDIR/s.env"
+  { printf 'BAD\377NAME=ENC[x]\n'; printf 'sops_kms__list_0__map_arn=arn:aws:kms:x\n'; } >"$f"
+  run env LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8 bash -c ". '$REPO_ROOT/lib/common.sh'; . '$REPO_ROOT/lib/store.sh'; store_foreign_key_groups '$f'"
+  [ "$output" = 1 ] || { echo "got: $output"; return 1; }
+}

@@ -174,7 +174,7 @@ _store_sops_encrypt_env() {
 store_foreign_key_groups() {  # [FILE]
   local f="${1:-$(agsec_store_file)}"
   [ -s "$f" ] || { printf '0\n'; return 0; }
-  sed -n 's/^\(sops_[a-z0-9_]*__list_[0-9]*\)__map_.*/\1/p' "$f" 2>/dev/null | grep -v '^sops_age__' | sort -u | grep -c . || true
+  LC_ALL=C sed -n 's/^\(sops_[a-z0-9_]*__list_[0-9]*\)__map_.*/\1/p' "$f" 2>/dev/null | grep -v '^sops_age__' | sort -u | grep -c . || true
 }
 
 # 0 iff sops dotenv FILE has a sops MAC and every entry line is a whole sops ciphertext value,
