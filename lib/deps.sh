@@ -130,10 +130,12 @@ _deps_curl() {
     if curl --no-progress-meter --version >/dev/null 2>&1; then _DEPS_CURL_QUIET=--no-progress-meter
     else _DEPS_CURL_QUIET=-sS; fi
   fi
-  { curl -fL "$_DEPS_CURL_QUIET" --proto '=https' --tlsv1.2 \
+  # pipefail in a subshell, not `return ${PIPESTATUS[0]}`: under bash 3.2 a DEBUG trap resets PIPESTATUS
+  # before the return runs, which turned a failed download into rc 0. The filter itself always exits 0.
+  ( set -o pipefail
+    curl -fL "$_DEPS_CURL_QUIET" --proto '=https' --tlsv1.2 \
       --connect-timeout 15 --max-time 600 --retry 3 --retry-connrefused --retry-max-time 900 \
-      "$@" 2>&1 1>&3 3>&- | _deps_retry_notice >&2; } 3>&1
-  return "${PIPESTATUS[0]}"
+      "$@" 2>&1 1>&3 3>&- | _deps_retry_notice >&2 ) 3>&1
 }
 
 # _deps_download_verify URL EXPECTED_SHA256 DEST — fetch to a temp, verify, then atomically move to

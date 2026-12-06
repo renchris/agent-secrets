@@ -325,9 +325,11 @@ _rk_swap() {  # NEW_KEY PUB REC_PUB STAGED OK_KEYS BAD_KEYS
 # Read the Keychain item's public key into RK_KC_PUB. rc 0 = read (RK_KC_PUB empty if it holds no age
 # identity), 1 = no item (security's errSecItemNotFound, exit 44), 2 = present but unreadable (locked over
 # SSH, access denied). A locked Keychain still holds its key, so 2 is never treated as absent.
+# `trap - DEBUG` first (local to the substitution): under bash 3.2 an inherited DEBUG trap runs before the
+# `exit` and resets PIPESTATUS, which read errSecItemNotFound as rc 0.
 _rk_kc_read() {
   local rc=0
-  RK_KC_PUB="$(security find-generic-password -s "$AGENT_SECRETS_KC_SERVICE" -w 2>/dev/null \
+  RK_KC_PUB="$(trap - DEBUG; security find-generic-password -s "$AGENT_SECRETS_KC_SERVICE" -w 2>/dev/null \
     | age-keygen -y 2>/dev/null | tr -d '[:space:]'; exit "${PIPESTATUS[0]}")" || rc=$?
   case "$rc" in 0) return 0 ;; 44) RK_KC_PUB=""; return 1 ;; *) RK_KC_PUB=""; return 2 ;; esac
 }

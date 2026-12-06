@@ -458,22 +458,19 @@ agsec_die_undecryptable() {
 }
 
 # Names, one per line. rc 0 = listed (possibly none) · 1 = no store file yet · 2 = the store exists but
-# can't be decrypted, which callers must not read as "empty". sed drains its input, so a non-zero
-# PIPESTATUS[0] is sops's own failure, never SIGPIPE. Values stay inside the pipe.
+# can't be decrypted, which callers must not read as "empty". sed drains its input, so a sops failure
+# is sops's own, never SIGPIPE. Values stay inside the pipe.
 store_names() {
   [ -f "$(agsec_store_file)" ] || return 1
-  local err=/dev/null rc
+  local err=/dev/null
   [ "${AGENT_SECRETS_DEBUG:-}" != 1 ] || err=/dev/stderr
-  # In an `if` so set -e/pipefail callers still reach the PIPESTATUS read. LC_ALL=C: values are bytes, and
+  # pipefail in a subshell, not a PIPESTATUS read: under bash 3.2 a DEBUG trap (bats sets one; so does
+  # bash-preexec) runs before the next statement and resets PIPESTATUS, which left the sed status empty.
+  # Either side failing is rc 2, so sed's own failure fails closed too. LC_ALL=C: values are bytes, and
   # macOS sed in a UTF-8 locale stops at the first value that is not valid UTF-8, which cut the list short
-  # and made every later name read as not stored (R11-R1, R11-X1). sed's own failure fails closed too.
-  local src=0
-  if _store_decrypt 2>"$err" | LC_ALL=C sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p'; then
-    rc=${PIPESTATUS[0]} src=${PIPESTATUS[1]}   # one statement: an assignment resets PIPESTATUS
-  else
-    rc=${PIPESTATUS[0]} src=${PIPESTATUS[1]}   # one statement: an assignment resets PIPESTATUS
-  fi
-  [ "$rc" -eq 0 ] && [ "$src" -eq 0 ] || return 2
+  # and made every later name read as not stored (R11-R1, R11-X1).
+  ( set -o pipefail
+    _store_decrypt 2>"$err" | LC_ALL=C sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' ) || return 2
 }
 # rc as store_names; -F so a '.' in NAME is not a wildcard.
 store_has() {
