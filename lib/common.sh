@@ -284,34 +284,39 @@ agsec_src_is_tty() {
 }
 
 # 0 iff the test seams may run: this copy of the tool is a SOURCE CHECKOUT (the installed copy ships without
-# tests/, which .gitattributes export-ignores, so no environment variable can turn a seam on there) AND
+# tests/, which .gitattributes export-ignores), the suite's mock Keychain is the one in use, AND
 # AGENT_SECRETS_HOME is a throwaway store, not this account's. "Not this account's" is decided by identity
 # (-ef: device and inode), never by path text, which `//`, a change of letter case or the
 # /System/Volumes/Data firmlink alias; the account's home comes from the user database, not from $HOME;
-# and no entry of the throwaway config dir may be the same file as a real one, a hard link, or a symlink
-# into the real config dir.
+# and nothing under the throwaway config may link outside the throwaway home or be a hard link. None of
+# this stops a process that already runs as the user, which can read age.key directly (the documented
+# ceiling); it keeps the seams out of an installed copy and away from the real store and Keychain.
 agsec_synthetic_store() {
-  local h real f
-  [ -f "${AGSEC_SELF_ROOT:-/nonexistent-agsec}/tests/test_helper.bash" ] || return 1
+  local h real root f t
+  root="${AGSEC_SELF_ROOT:-/nonexistent-agsec}"
+  [ -f "$root/tests/test_helper.bash" ] || return 1
+  # The login Keychain is one per user, shared by every home, so a seam may run only with the suite's mock
+  # `security` in play: its directory on PATH, and `security` resolving to it or to a test's own shim
+  # inside the throwaway home.
+  case ":$PATH:" in *":$root/tests/mocks:"*) ;; *) return 1 ;; esac
   h="$(cd -P "${AGENT_SECRETS_HOME:-/nonexistent-agsec}" 2>/dev/null && pwd -P)" || return 1
+  t="$(command -v security 2>/dev/null)" || return 1
+  case "$t" in "$root/tests/mocks/security"|"$h"/*) ;; *) return 1 ;; esac
   real="$(/usr/bin/perl -e 'print +(getpwuid $<)[7]' 2>/dev/null)" || return 1
   [ -n "$h" ] && [ -n "$real" ] && [ -d "$real" ] || return 1
   [ "$h" -ef "$real" ] && return 1
   for f in .config .config/secrets; do
     [ -e "$h/$f" ] && [ -e "$real/$f" ] && [ "$h/$f" -ef "$real/$f" ] && return 1
   done
-  local rc="$real/.config/secrets" t
-  for f in "$h/.config/secrets"/* "$h/.config/secrets"/.[!.]*; do
-    [ -e "$f" ] || [ -L "$f" ] || continue
-    [ -e "$rc/${f##*/}" ] && [ "$f" -ef "$rc/${f##*/}" ] && return 1
-    [ -f "$f" ] && [ "$(stat -f %l "$f" 2>/dev/null || echo 1)" -gt 1 ] && return 1   # a hard link, to anything
-    if [ -L "$f" ]; then                                    # a link whose file lives in the real config dir
-      # shellcheck disable=SC2016  # $p and @ARGV belong to perl
-      t="$(/usr/bin/perl -MCwd=abs_path -e '$p = abs_path($ARGV[0]); print $p if defined $p' "$f" 2>/dev/null)" || return 1
-      [ -n "$t" ] || return 1
-      [ -d "$rc" ] && [ "$(dirname "$t")" -ef "$rc" ] && return 1
-    fi
-  done
+  # Nothing under the throwaway config may reach outside the throwaway home: no link at any depth (to a
+  # file or a directory) resolving elsewhere, and no file sharing its inode (a hard link, under any name).
+  [ -e "$h/.config" ] || return 0
+  # shellcheck disable=SC2016  # $p and @ARGV belong to perl
+  while IFS= read -r f; do
+    t="$(/usr/bin/perl -MCwd=abs_path -e '$p = abs_path($ARGV[0]); print $p if defined $p' "$f" 2>/dev/null)" || return 1
+    case "$t" in "$h"/*) ;; *) return 1 ;; esac
+  done < <(find "$h/.config" -type l 2>/dev/null; for f in "$h/.config" "$h/.config/secrets"; do [ -L "$f" ] && printf '%s\n' "$f"; done)
+  [ -z "$(find -H "$h/.config" -type f -links +1 2>/dev/null | head -1)" ] || return 1
   return 0
 }
 

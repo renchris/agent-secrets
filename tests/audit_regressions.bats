@@ -222,6 +222,24 @@ PERL
   [ "$status" -eq 0 ]
 }
 
+# Round-2 re-audit: links at any depth, a linked directory, a hard link behind a symlink, and the real
+# Keychain (the mock must be in play). Links point at throwaway files outside the throwaway home.
+@test "agsec_src_is_tty: no link under the throwaway config may leave the home, and the mock Keychain must be in use" {
+  local f="$AGENT_SECRETS_HOME/y" out="$BATS_TEST_TMPDIR/outside" cfg="$AGENT_SECRETS_HOME/.config/secrets"
+  printf 'y\n' >"$f"; mkdir -p "$out/dir" "$cfg"; printf x >"$out/file"
+  _seam() { run env AGSEC_TEST_CONFIRM=1 bash -c ". '$REPO_ROOT/lib/common.sh'; agsec_src_is_tty '$f'"; }
+  _seam; [ "$status" -eq 0 ]                                           # the control: a clean throwaway home
+  mkdir -p "$cfg/.rekey/pre"; ln -s "$out/file" "$cfg/.rekey/pre/secrets.env"
+  _seam; [ "$status" -ne 0 ] || { echo "nested link passed"; return 1; }
+  rm -rf "$cfg/.rekey"; ln -s "$out/dir" "$cfg/.rekey"
+  _seam; [ "$status" -ne 0 ] || { echo "linked directory passed"; return 1; }
+  rm -f "$cfg/.rekey"; ln "$out/file" "$out/file2"; ln -s "$out/file2" "$cfg/secrets.env"
+  _seam; [ "$status" -ne 0 ] || { echo "link to a hard link passed"; return 1; }
+  rm -f "$cfg/secrets.env"
+  run env AGSEC_TEST_CONFIRM=1 PATH="/usr/bin:/bin" bash -c ". '$REPO_ROOT/lib/common.sh'; agsec_src_is_tty '$f'"
+  [ "$status" -ne 0 ] || { echo "seam ran with the real security"; return 1; }
+}
+
 # --- HIGH re-audit-r2: install-dir record rolled back LAST so vendored jq survives ------
 # A re-install re-records the install-dir; move-to-tail floats it to the front of reverse order.
 # If it were removed first, the vendored jq (inside it) would vanish and every later jq-parsed record
