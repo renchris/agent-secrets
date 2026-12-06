@@ -50,7 +50,7 @@ CFG="$(agsec_config_dir)"
 STAGE="$CFG/.rekey"            # 0700: staged keys, staged store, the pre-rekey snapshot, state markers
 LEGACY="$CFG/age.key.legacy"   # the previous primary identity, kept for rollback until --finish
 RK_LOCK="$CFG/.rekey.lock"     # held for the whole of a mutating run: one rekey, rollback or finish at a time
-RK_HELD="" RK_SCRUB=""
+RK_HELD=""
 
 # --- small helpers ------------------------------------------------------------------------------------
 _rk_sha() { shasum -a 256 <"$1" 2>/dev/null | awk '{print $1}'; }
@@ -134,7 +134,6 @@ _rk_sweep_temps() {
 }
 _rk_on_exit() {
   rm -f "$STAGE/.names"
-  [ -z "$RK_SCRUB" ] || { printf '' | pbcopy 2>/dev/null || true; }
   [ -z "$RK_HELD" ] || agsec_unlock "$RK_LOCK"
 }
 trap _rk_on_exit EXIT
@@ -262,6 +261,7 @@ _rk_swap() {  # NEW_KEY PUB REC_PUB STAGED OK_KEYS BAD_KEYS
   store="$(agsec_store_file)"; kf="$(agsec_age_key_file)"; lock="$(_store_lock_dir)"
   recips="$pub${recpub:+,$recpub}"
   _store_lock "agent-secrets rekey"
+  [ -z "${RK_SWAP_MARK:-}" ] || : >"$RK_SWAP_MARK"
   trap 'agsec_unlock "$lock"; exit 130' INT
   trap 'agsec_unlock "$lock"; exit 143' TERM
   trap 'agsec_unlock "$lock"; exit 129' HUP
@@ -427,7 +427,6 @@ _rk_run() {
     ui_say ""
     ui_say "Your OLD recovery key still opens backups made before today. Keep it, and"
     ui_say "relabel its entry: \"legacy X25519 — opens backups made before $(cat "$STAGE/started")\"."
-    RK_SCRUB=1                  # a run that copies the key clears the clipboard on exit; one that does not, never
     _recovery_handoff "$STAGE/recovery.key" "agent-secrets rekey"
     if [ -e "$STAGE/recovery.key" ]; then
       agsec_die "not re-keyed: the new recovery key is not proven saved, so nothing live was changed. The staged keys are kept; re-running reuses them." 1 "agent-secrets rekey" "Resume with"
@@ -476,7 +475,8 @@ _rk_prev_recovery() {  # PREVIOUS_PRIMARY_PUB
     n="$(printf '%s' "$others" | grep -c . || true)"
     if [ -n "$side" ] && grep -qxF -- "$side" <<<"$others"; then :
     elif [ "$n" -eq 1 ]; then side="$others"
-    else side=""; fi   # the pre-rekey store had no other recipient (or several): never invent one
+    elif [ "$n" -eq 0 ]; then side=""           # the pre-rekey store had no recovery key; never invent one
+    else return 1; fi                            # several, and nothing says which was the recovery key
   fi
   printf '%s\n' "$side"
 }
@@ -496,7 +496,8 @@ _rk_rollback() {
   if [ ! -e "$STAGE/rolledback" ]; then
     local pub recpub="" recips ok bad
     pub="$(_rk_pub "$LEGACY")"; [ -n "$pub" ] || agsec_die "cannot read the previous key at $LEGACY — nothing was changed"
-    recpub="$(_rk_prev_recovery "$pub")"
+    recpub="$(_rk_prev_recovery "$pub")" \
+      || agsec_die "the store before the rekey had several keys besides your primary, and $STAGE/pre/recovery.pub does not name one of them, so the recovery key to restore is unknown. Put your recovery public key (age1…) in $STAGE/pre/recovery.pub, then re-run. Nothing was changed."
     recips="$pub${recpub:+,$recpub}"
     _rk_opener "$(agsec_store_file)" >/dev/null || agsec_die "no key file opens the store — run: agent-secrets doctor"
     ok="$LEGACY"; bad="$STAGE/age.key"
@@ -505,7 +506,7 @@ _rk_rollback() {
     # From the first file the swap touches, nothing may read this as a finished rekey: an interrupted
     # rollback is resumed only by --rollback (rekey's Keychain step would copy the restored key over the
     # one custody copy that still opens the post-quantum store).
-    : >"$STAGE/rollingback"
+    RK_SWAP_MARK="$STAGE/rollingback"           # written by _rk_swap once it holds the store lock
     _rk_swap "$LEGACY" "$pub" "$recpub" "$STAGE/rollback.env" "$ok" "$bad"
     : >"$STAGE/rolledback"; rm -f "$STAGE/swapped" "$STAGE/rollingback"
   fi
@@ -521,7 +522,12 @@ _rk_rollback() {
   rm -f "$LEGACY"; rm -rf "$STAGE"
   agsec_unlock "$lock"
   ui_say ""
-  ui_say "Your OLD recovery key (the entry you relabelled legacy) is the one that counts again."
+  if [ -s "$CFG/recovery.pub" ]; then
+    ui_say "Your OLD recovery key (the entry you relabelled legacy) is the one that counts again."
+  else
+    ui_say "The store is back on your previous primary key ALONE: it had no recovery key before the rekey, so"
+    ui_say "only age.key (and the Keychain) open it. Keep a copy of the previous primary key off this Mac."
+  fi
   if [ -s "$CFG/backup-repo" ]; then
     # A backup pushed during the grace period is wrapped to the post-quantum pair, and the primary of that
     # pair was just deleted: the saved post-quantum recovery key is the only key that opens those commits.

@@ -718,6 +718,7 @@ _rolled_back_mid_swap() {  # a rekey, then a rollback SIGKILLed after its key an
   run rk --rollback
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   [ "$(_count "$CFG/secrets.env")" = "1 0" ]
+  [[ "$output" == *"previous primary key ALONE"* ]] || return 1   # never "your OLD recovery key counts"
 }
 
 @test "rekey: an ownerless .rekey.lock (no pid) is taken over, not a permanent wedge" {
@@ -750,4 +751,49 @@ _rolled_back_mid_swap() {  # a rekey, then a rollback SIGKILLed after its key an
   _answers 'n\n'
   run rk
   [ ! -e "$AGENT_SECRETS_HOME/keys/.agekey.Ab12Cd" ] || { echo "$output"; return 1; }
+}
+
+# --- re-audit round 2 (rekey) ----------------------------------------------------------------------------
+@test "rekey --rollback refuses, changing nothing, when it cannot tell which old key was the recovery key" {
+  _classical
+  age-keygen -pq=false -o "$AGENT_SECRETS_HOME/stray.key" 2>/dev/null
+  _store_decrypt 2>/dev/null | sops --config /dev/null encrypt --input-type dotenv --output-type dotenv \
+    --filename-override secrets.env --age "$(cat "$CFG/age.pub"),$(cat "$CFG/recovery.pub"),$(age-keygen -y "$AGENT_SECRETS_HOME/stray.key" 2>/dev/null)" >"$CFG/s.tmp"
+  mv "$CFG/s.tmp" "$CFG/secrets.env"; rm -f "$CFG/recovery.pub"
+  _answers 'y\n\n'
+  run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  local before; before="$(shasum <"$CFG/secrets.env")"
+  _answers ''
+  run rk --rollback
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"recovery key to restore is unknown"* ]] || return 1
+  [ "$(shasum <"$CFG/secrets.env")" = "$before" ]
+}
+
+@test "a rollback that fails before its swap holds the store lock leaves no unfinished-rollback marker" {
+  _classical
+  _answers 'y\n\n'
+  run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -eq 0 ]
+  sleep 120 & local holder=$!
+  mkdir "$CFG/.store.lock"; printf '%s\n' "$holder" >"$CFG/.store.lock/pid"
+  _answers ''
+  run rk --rollback
+  kill "$holder" 2>/dev/null || true; rm -rf "$CFG/.store.lock"
+  [ "$status" -ne 0 ]
+  [ ! -e "$CFG/.rekey/rollingback" ]
+  run rk --check
+  [[ "$output" != *"rollback has not finished"* ]] || return 1
+}
+
+@test "rekey that copies no key leaves an unrelated clipboard alone" {
+  _classical
+  _answers 'n\n'
+  mkdir -p "$AGENT_SECRETS_HOME/clipbin"
+  printf '#!/usr/bin/env bash\ncat >"%s/clip"\n' "$AGENT_SECRETS_HOME" >"$AGENT_SECRETS_HOME/clipbin/pbcopy"
+  chmod +x "$AGENT_SECRETS_HOME/clipbin/pbcopy"; printf 'unrelated' >"$AGENT_SECRETS_HOME/clip"
+  run env PATH="$AGENT_SECRETS_HOME/clipbin:$PATH" bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -eq 1 ]
+  [ "$(cat "$AGENT_SECRETS_HOME/clip")" = unrelated ]
 }
