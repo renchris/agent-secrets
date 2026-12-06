@@ -324,3 +324,25 @@ EXP
   [[ "$output" == *"RC=1"* ]] || return 1
   [[ "$output" == *"no age private key"* ]] || return 1
 }
+
+@test "Ctrl-\\ during the hidden key paste restores terminal echo" {
+  command -v expect >/dev/null 2>&1 || skip "expect not available"
+  cat >"$AGENT_SECRETS_HOME/quit.exp" <<'EOF2'
+set timeout -1
+after 900000 { puts "\nDESYNC-TIMEOUT"; exit 90 }
+spawn bash --norc --noprofile -c {cd "$REPO_ROOT"; ( . lib/common.sh; . lib/ui.sh; . lib/keychain.sh; . lib/store.sh; . lib/restore.sh; restore_flow ); echo "RC=$?"; stty -a}
+proc again {} { global again_id; catch { send "\034" }; set again_id [after 20000 again] }
+expect "then press Enter:" { send "AGE-SECRET-KEY-1PARTIAL"; sleep 1; send "\034"; set again_id [after 20000 again] }
+expect "RC=" { after cancel $again_id }
+expect eof { }
+catch wait result
+if {[llength $result] > 4} { puts "\nDRIVE-KILLED $result"; exit 92 }
+exit [lindex $result 3]
+EOF2
+  run expect "$AGENT_SECRETS_HOME/quit.exp"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"RC=131"* ]] || return 1
+  local lflags; lflags="$(printf '%s\n' "$output" | grep -m1 'lflags:')"
+  [[ " $lflags " == *" echo "* ]] || { echo "echo still off: $lflags"; return 1; }
+  [[ " $lflags " == *" icanon "* ]] || { echo "icanon still off: $lflags"; return 1; }
+}

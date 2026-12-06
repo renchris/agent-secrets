@@ -94,6 +94,7 @@ restore_flow() {
     trap '[ -n "$_stty" ] && stty "$_stty" 2>/dev/null; printf "\n" >&2; exit 130' INT
     trap '[ -n "$_stty" ] && stty "$_stty" 2>/dev/null; printf "\n" >&2; exit 143' TERM
     trap '[ -n "$_stty" ] && stty "$_stty" 2>/dev/null; printf "\n" >&2; exit 129' HUP
+    trap '[ -n "$_stty" ] && stty "$_stty" 2>/dev/null; printf "\n" >&2; exit 131' QUIT
     stty -echo -icanon min 1 time 0 2>/dev/null || true
     # Prompt after echo is off and the handlers are set, so nothing typed at the prompt is shown.
     ui_say "Paste your saved age private key (the AGE-SECRET-KEY-… line, or the whole key file), then press Enter:"
@@ -113,7 +114,7 @@ restore_flow() {
     while IFS= read -r line || [ -n "$line" ]; do key="$key$line"$'\n'; done
     unset line
     [ -n "$_stty" ] && stty "$_stty" 2>/dev/null || true
-    trap - INT TERM HUP
+    trap - INT TERM HUP QUIT
     printf '\n' >&2
   else
     key="$(cat)"   # a bare identity line or a whole key file (comment lines + identity)
