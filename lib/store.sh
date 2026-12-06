@@ -133,7 +133,7 @@ store_any_hybrid() {
 }
 
 # NAME=value lines in a plaintext dotenv FILE (0 when it cannot be read).
-_store_count_entries() { local c; c="$(/usr/bin/grep -c '^[A-Za-z_][A-Za-z0-9_]*=' "$1" 2>/dev/null)"; printf '%s\n' "${c:-0}"; }
+_store_count_entries() { local c; c="$(LC_ALL=C /usr/bin/grep -c '^[A-Za-z_][A-Za-z0-9_]*=' "$1" 2>/dev/null)"; printf '%s\n' "${c:-0}"; }
 
 # Overwrite-and-remove staged plaintext temps (FileVault gives cryptographic erasure on rm).
 # Variadic so a signal trap can shred every temp (decrypted store, filtered copy, new ciphertext).
@@ -329,8 +329,8 @@ store_add() {
   if [ -f "$store" ]; then
     _store_decrypt >"$plain" 2>/dev/null || { _store_shred "$plain"; agsec_unlock "$lock"; agsec_die "store_add: cannot decrypt store (custody/key problem — run doctor)"; }
     n0="$(_store_count_entries "$plain")"
-    had="$(/usr/bin/grep -c "^${name}=" "$plain" 2>/dev/null || true)"; had="${had:-0}"
-    /usr/bin/grep -v "^${name}=" "$plain" >"$plain.f" 2>/dev/null || grc=$?
+    had="$(LC_ALL=C /usr/bin/grep -c "^${name}=" "$plain" 2>/dev/null || true)"; had="${had:-0}"
+    LC_ALL=C /usr/bin/grep -v "^${name}=" "$plain" >"$plain.f" 2>/dev/null || grc=$?
     if [ "$grc" -gt 1 ] || ! mv -f "$plain.f" "$plain"; then
       _store_shred "$plain" "$plain.f"; agsec_unlock "$lock"; agsec_die "store_add: the decrypted copy could not be read back — live store unchanged"
     fi
@@ -458,13 +458,16 @@ store_names() {
   [ -f "$(agsec_store_file)" ] || return 1
   local err=/dev/null rc
   [ "${AGENT_SECRETS_DEBUG:-}" != 1 ] || err=/dev/stderr
-  # In an `if` so set -e/pipefail callers still reach the PIPESTATUS read.
-  if _store_decrypt 2>"$err" | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p'; then
-    rc=${PIPESTATUS[0]}
+  # In an `if` so set -e/pipefail callers still reach the PIPESTATUS read. LC_ALL=C: values are bytes, and
+  # macOS sed in a UTF-8 locale stops at the first value that is not valid UTF-8, which cut the list short
+  # and made every later name read as not stored (R11-R1, R11-X1). sed's own failure fails closed too.
+  local src=0
+  if _store_decrypt 2>"$err" | LC_ALL=C sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p'; then
+    rc=${PIPESTATUS[0]} src=${PIPESTATUS[1]}   # one statement: an assignment resets PIPESTATUS
   else
-    rc=${PIPESTATUS[0]}
+    rc=${PIPESTATUS[0]} src=${PIPESTATUS[1]}   # one statement: an assignment resets PIPESTATUS
   fi
-  [ "$rc" -eq 0 ] || return 2
+  [ "$rc" -eq 0 ] && [ "$src" -eq 0 ] || return 2
 }
 # rc as store_names; -F so a '.' in NAME is not a wildcard.
 store_has() {

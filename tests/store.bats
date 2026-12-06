@@ -613,3 +613,18 @@ _add_refused() {  # MESSAGE-FRAGMENT — add must fail naming it, store unchange
   run bash "$REPO_ROOT/bin/agent-secrets" doctor --summary
   [[ "$output" != *"plaintext leftover"* ]] || { echo "$output"; return 1; }
 }
+
+# Round 11 (R11-X1, R11-R1, R11-R3): values are bytes. A value that is not valid UTF-8 must not cut the name
+# list short in a UTF-8 locale (macOS sed stopped there), nor trip add's entry count.
+@test "a stored value that is not valid UTF-8 hides no later name, and add still counts right (R11-X1)" {
+  setup_store
+  printf 'caf\351' | agsec add BAD_BYTES >/dev/null 2>&1
+  printf 'v-later' | agsec add LATER_ONE >/dev/null 2>&1
+  run env LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8 bash -c ". '$REPO_ROOT/lib/common.sh'; . '$REPO_ROOT/lib/store.sh'; store_has LATER_ONE"
+  [ "$status" -eq 0 ] || { echo "LATER_ONE read as not stored"; return 1; }
+  printf '\351tic' >"$BATS_TEST_TMPDIR/v"
+  run env LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8 bash "$REPO_ROOT/bin/agent-secrets" add FIRST_BYTE_BAD <"$BATS_TEST_TMPDIR/v"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  run env LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8 bash "$REPO_ROOT/bin/agent-secrets" list
+  [[ "$output" == *LATER_ONE* ]] && [[ "$output" == *FIRST_BYTE_BAD* ]] || { echo "$output"; return 1; }
+}

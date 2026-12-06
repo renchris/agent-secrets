@@ -473,3 +473,17 @@ EOF
   [ ! -e "$cfg/.agsec-recv.Kk1Ll2" ]
   [ -e "$cfg/.agsec-recv.Fresh1" ]
 }
+
+# Round 11 (R11-X1): a value that is not valid UTF-8 before NAME made store_has miss NAME in a UTF-8 locale,
+# so receive --yes-i-reviewed overwrote it silently. It must stay a hard collision.
+@test "receive refuses a NAME collision even after a stored value that is not valid UTF-8 (R11-X1)" {
+  setup_store
+  printf 'caf\351' | agsec add BAD_BYTES >/dev/null 2>&1
+  printf 'v-original' | agsec add KEEP_ME >/dev/null 2>&1
+  make_blob KEEP_ME 'v-attacker' >"$BATS_TEST_TMPDIR/blob"
+  run env LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8 AGSEC_CONFIRM_SRC="$BATS_TEST_TMPDIR/none" \
+    bash "$(receive_bin)" receive --yes-i-reviewed <"$BATS_TEST_TMPDIR/blob"
+  [ "$status" -ne 0 ] || { echo "overwrote: $output"; return 1; }
+  run bash -c ". '$REPO_ROOT/lib/common.sh'; . '$REPO_ROOT/lib/store.sh'; store_extract KEEP_ME"
+  [ "$output" = "v-original" ]
+}
