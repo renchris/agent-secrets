@@ -96,6 +96,17 @@ _store_encrypt() {
   sops --config /dev/null -e --input-type dotenv --output-type dotenv --age "$1" "$2" >"$3"
 }
 
+# Encrypt plaintext dotenv read from STDIN to OUT for an EXACT recipient list, with no plaintext file:
+# `sops -d … | _store_reencrypt <recips> <out>`. A fresh data key every time, and the output carries
+# exactly RECIPIENTS whatever the input was wrapped to (never `sops updatekeys`, which keeps the old
+# data key, nor `sops rotate`, whose --rm-age is a delta that keeps any recipient it was not told
+# about). Needs sops >= 3.10.0 (stdin encrypt); the caller runs it under pipefail and checks a digest,
+# because a decrypt that dies mid-stream would otherwise feed a truncated plaintext.
+_store_reencrypt() {  # RECIPIENTS OUT
+  sops --config /dev/null encrypt --input-type dotenv --output-type dotenv \
+    --filename-override secrets.env --age "$1" >"$2"
+}
+
 # 0 iff OUT (a sops dotenv) carries ciphertext for every entry: a sops MAC, no non-metadata line without
 # an ENC[ value, and each NAME in the plaintext FILE present as NAME=ENC[…]. Reads names only.
 _store_assert_ciphertext() {
