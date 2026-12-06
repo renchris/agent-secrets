@@ -427,3 +427,17 @@ _race_wait() {
   [[ "$output" == *"key class: classical (2/2)"* ]] || return 1
   [[ "$output" == *"sops >= 3.12.1"* ]] || return 1
 }
+
+@test "rekey: a second rekey while one is running is refused and changes nothing" {
+  _classical
+  sleep 120 & local holder=$!
+  mkdir "$CFG/.rekey.lock"; printf '%s\n' "$holder" >"$CFG/.rekey.lock/pid"
+  local before; before="$(_snap)"
+  _answers 'y\n'
+  run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
+  kill "$holder" 2>/dev/null || true
+  [ "$status" -eq 1 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"another agent-secrets rekey is running"* ]] || return 1
+  [ "$(_snap | grep -v '\./\.rekey\.lock/')" = "$(printf '%s\n' "$before" | grep -v '\./\.rekey\.lock/')" ]
+  [ ! -e "$CFG/.rekey" ]
+}

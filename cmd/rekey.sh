@@ -49,6 +49,8 @@ agsec_secure_umask
 CFG="$(agsec_config_dir)"
 STAGE="$CFG/.rekey"            # 0700: staged keys, staged store, the pre-rekey snapshot, state markers
 LEGACY="$CFG/age.key.legacy"   # the previous primary identity, kept for rollback until --finish
+RK_LOCK="$CFG/.rekey.lock"     # held for the whole of a mutating run: one rekey, rollback or finish at a time
+RK_HELD="" RK_SCRUB=""
 
 # --- small helpers ------------------------------------------------------------------------------------
 _rk_sha() { shasum -a 256 <"$1" 2>/dev/null | awk '{print $1}'; }
@@ -110,6 +112,20 @@ _rk_crash_point() {
   [ -n "$h" ] && [ "$h" != "$r" ] && kill -KILL $$
   return 0
 }
+
+# One mutating run at a time. Two rekeys would stage into the same files, and one could then commit a copy
+# that the other had verified against an older store, losing a secret added in between.
+_rk_exclusive() {
+  agsec_lock "$RK_LOCK" 0 \
+    || agsec_die "another agent-secrets rekey is running on this store. Nothing was changed." 1 "agent-secrets rekey --check" "When it has finished, check with"
+  RK_HELD=1
+}
+_rk_on_exit() {
+  rm -f "$STAGE/.names"
+  [ -z "$RK_SCRUB" ] || { printf '' | pbcopy 2>/dev/null || true; }
+  [ -z "$RK_HELD" ] || agsec_unlock "$RK_LOCK"
+}
+trap _rk_on_exit EXIT
 
 # --- gates ----------------------------------------------------------------------------------------------
 # The mutating forms need a human at a real terminal: they invalidate a recovery key the human saved and
@@ -319,6 +335,7 @@ _rk_report_exposure() {
 _rk_run() {
   _rk_gate ""
   _rk_preflight
+  _rk_exclusive
   ui_title "agent-secrets rekey"
   if [ -e "$STAGE/swapped" ]; then
     # Swapped in an earlier run; finish the tail (Keychain) and report again.
@@ -335,7 +352,7 @@ _rk_run() {
     agsec_die "your current recovery key is still on disk (its save was never proven). Finish that first, then re-run rekey. Nothing was changed." 1 "agent-secrets setup" "Run"
   fi
   ( umask 077; mkdir -p "$STAGE/pre" ); chmod 700 "$STAGE" "$STAGE/pre"
-  trap 'rm -f "$STAGE/.names"; printf "" | pbcopy 2>/dev/null || true' EXIT
+  RK_SCRUB=1
   rm -f "$STAGE/.ids"   # a pooled key copy an earlier version wrote, left by a crash
   [ -s "$STAGE/started" ] || date +%F >"$STAGE/started"
   # Snapshot the public files and the ciphertext as they were before the rekey (audit, and rollback's
@@ -398,8 +415,8 @@ _rk_rollback() {
   [ -e "$STAGE/swapped" ] && [ -s "$LEGACY" ] \
     || agsec_die "no rekey to roll back (rollback works after a rekey and until rekey --finish). Nothing was changed."
   _rk_preflight
+  _rk_exclusive
   ui_title "agent-secrets rekey --rollback"
-  trap 'rm -f "$STAGE/.names"' EXIT
   rm -f "$STAGE/.ids"
   local pub recpub="" recips ok bad
   pub="$(_rk_pub "$LEGACY")"; [ -n "$pub" ] || agsec_die "cannot read the previous key at $LEGACY — nothing was changed"
@@ -424,6 +441,7 @@ _rk_rollback() {
 _rk_finish() {
   _rk_gate --finish
   [ -e "$STAGE/swapped" ] || agsec_die "no finished rekey to close (run agent-secrets rekey first). Nothing was changed."
+  _rk_exclusive
   _rk_live_is_pq && [ "$(_rk_pub "$(agsec_age_key_file)")" = "$(tr -d '[:space:]' <"$(agsec_age_pub_file)")" ] \
     || agsec_die "the live keys are not the re-keyed set ($(_rk_class)) — not deleting the previous key. Run: agent-secrets doctor"
   ui_title "agent-secrets rekey --finish"
