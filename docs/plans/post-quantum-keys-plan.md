@@ -178,11 +178,18 @@ Status at the time of writing (update as it moves):
   1/7/19); fixed in `67562de`, `76bc57d`, `6fde57e`, `5dedc41` (the high: Ctrl-Z then fg at a hidden key
   prompt turned echo back on). The round-2 seam fix had broken seam-dependent tests whenever the
   checkout sits under a symlinked path (/tmp): a full gate must run from a /tmp worktree to catch that.
+- Re-audit round 4: common 0/2/5, store 0/2/4, rekey 1/1/5, restore 1/1/4 (total 2/6/18; distinct 1
+  high, 4 medium); fixed in `71c4e3f` (seam real-config check by device:inode, plus the two untested seam
+  cases), `33dbd6c` (the high: the Ctrl-Z guard sat in the reader's `$(…)` subshell, so Ctrl-Z then fg at
+  the recovery paste-back, setup's value screen or `add` showed the paste; the calling shell now ignores
+  TSTP), `3f831d8` (a staged-only rekey no longer blocks restore; `store_rekey_state`), `3372c3d` (add
+  refuses a value holding backslash-n, which sops's dotenv turned into a newline; present since v0.1.0).
+  Full gate on `96c60fb` (round-3 fixes): shellcheck clean, 658/658 under age 1.3.1. Next: round 5.
 - Working files (this machine): /tmp/pqh/ (triage.md, rounds.md, findings-doc.md = the findings doc
   draft with {ROUNDS} to fill, release-notes-draft.md, p4b.py + p4b-test.bats = the backup report,
   gate.sh TAG SHA [AGE_DIR] = full gate in a detached worktree, red.sh/mut.sh/mut2.sh), the reviewers'
   files in /tmp/pq-reaudit-r{1,2,3}/, the verified age v1.4.0 binaries in /tmp/pqh-age14bin.PeKO2d/age.
-- Next: round 4 (same four briefs, rN → r4) → if clean: age pin, backup
+- Next: round 5 (same four briefs, rN → r5) → if clean: age pin, backup
   report, findings doc, VERSION 0.1.4 + release notes, gate under 1.3.1 and 1.4.0 → /ship. Rounds and the full findings table go to `docs/research/post-quantum-review-2026-12-06.md`.
 - Remaining after a clean round: `chore(deps)` age pin v1.4.0 (both digests verified against GitHub and
   Sigsum proofs with sigsum-verify v0.13.1: arm64 `4df1e454…4876`, amd64 `1e857878…fade`); backup's
