@@ -270,3 +270,57 @@ EXP
   [[ "$output" != *"AGE-SECRET-KEY-PQ-1"* ]] || return 1          # echo was off: the key never shows
   grep -q '^AGE-SECRET-KEY-PQ-1' "$(agsec_age_key_file)"
 }
+
+# ---- 2026-12-06 review: nothing pasted at the hidden prompt is left queued for the shell -----------------
+# Drives restore_flow on a pty with PASTE (CR line ends, as a terminal sends them), then has the outer
+# shell read what is still queued and print only its length. LEFTOVER=0 means nothing reached the shell.
+_paste_drive() {  # PASTE_FILE [TIMEOUT_MS]
+  cat >"$AGENT_SECRETS_HOME/paste.exp" <<EXP
+set timeout -1
+after ${2:-900000} { puts "\nDESYNC-TIMEOUT"; exit 90 }
+set fh [open \$env(PASTE) r]; set content [read \$fh]; close \$fh
+spawn bash --norc --noprofile -c {cd "\$REPO_ROOT"; ( . lib/common.sh; . lib/ui.sh; . lib/keychain.sh; . lib/store.sh; . lib/restore.sh; restore_flow ); echo "RC=\$?"; IFS= read -r -t 2 x; echo "LEFTOVER=\${#x}"}
+expect "then press Enter:" { sleep 1; send -- [string map [list "\n" "\r"] \$content] }
+expect "LEFTOVER=" { }
+expect eof { }
+catch wait result
+if {[llength \$result] > 4} { puts "\nDRIVE-KILLED \$result"; exit 92 }
+exit [lindex \$result 3]
+EXP
+  run env PASTE="$1" expect "$AGENT_SECRETS_HOME/paste.exp"
+}
+
+@test "a paste that starts with a blank line still restores, and none of it reaches the shell" {
+  command -v expect >/dev/null 2>&1 || skip "expect not available"
+  setup_store
+  { printf '\n'; cat "$(agsec_age_key_file)"; printf '\n'; } >"$BATS_TEST_TMPDIR/paste"
+  rm -f "$(agsec_age_key_file)"
+  _paste_drive "$BATS_TEST_TMPDIR/paste"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"RC=0"* ]] || { echo "$output"; return 1; }
+  [[ "$output" == *"LEFTOVER=0"* ]] || return 1
+  [[ "$output" != *"AGE-SECRET-KEY-PQ-1"* ]] || return 1
+}
+
+@test "a pasted note with two keys restores with the store's key and leaves neither for the shell" {
+  command -v expect >/dev/null 2>&1 || skip "expect not available"
+  setup_store
+  age-keygen -pq -o "$BATS_TEST_TMPDIR/other.key" 2>/dev/null
+  { cat "$BATS_TEST_TMPDIR/other.key" "$(agsec_age_key_file)"; printf '\n'; } >"$BATS_TEST_TMPDIR/paste"
+  rm -f "$(agsec_age_key_file)"
+  _paste_drive "$BATS_TEST_TMPDIR/paste"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"RC=0"* ]] || { echo "$output"; return 1; }
+  [[ "$output" == *"LEFTOVER=0"* ]] || return 1
+  [[ "$output" != *"AGE-SECRET-KEY-PQ-1"* ]] || return 1
+}
+
+@test "a paste with no private key ends at Enter instead of waiting forever" {
+  command -v expect >/dev/null 2>&1 || skip "expect not available"
+  setup_store
+  { cat "$(agsec_age_pub_file)"; printf '\n'; } >"$BATS_TEST_TMPDIR/paste"
+  _paste_drive "$BATS_TEST_TMPDIR/paste" 60000
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"RC=1"* ]] || return 1
+  [[ "$output" == *"no age private key"* ]] || return 1
+}

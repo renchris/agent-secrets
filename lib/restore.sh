@@ -84,7 +84,7 @@ restore_flow() {
   agsec_secure_umask
   local key line ids cand
   if agsec_stdin_is_tty; then
-    # Read the paste NON-canonically, line by line, until a line holds an identity. A canonical read
+    # Read the paste NON-canonically, line by line. A canonical read
     # cannot take a post-quantum key file: its "# public key:" comment line is 1973 bytes, and macOS
     # discards everything past MAX_CANON (1024) on a line — the identity and Ctrl-D included — so the
     # read hung. ISIG stays on, so Ctrl-C still interrupts.
@@ -98,11 +98,19 @@ restore_flow() {
     # Prompt after echo is off and the handlers are set, so nothing typed at the prompt is shown.
     ui_say "Paste your saved age private key (the AGE-SECRET-KEY-… line, or the whole key file), then press Enter:"
     key=""
+    # The read ends at a line holding a whole identity, or at an empty line (Enter alone, or Enter after
+    # a paste that held no key, which would otherwise never end).
+    local _whole='AGE-SECRET-KEY-(PQ-)?1[0-9A-Z]{50,}'
     while IFS= read -r line; do
       key="$key$line"$'\n'
-      case "$line" in *AGE-SECRET-KEY-*) break ;; esac
-      [ -n "${line//[[:space:]]/}" ] || [ -n "${key//[[:space:]]/}" ] || break   # Enter alone: no key
+      [[ $line =~ $_whole ]] && break
+      [ -n "${line//[[:space:]]/}" ] || break
     done
+    # Then take in whatever the paste still holds (a leading blank line, more key-file lines, a second
+    # key, the closing Enter) until it has been quiet for 0.3 s. Left queued, the shell that runs after
+    # setup would echo it, run it as a command and write it to its history.
+    stty -icanon min 0 time 3 2>/dev/null || true
+    while IFS= read -r line || [ -n "$line" ]; do key="$key$line"$'\n'; done
     unset line
     [ -n "$_stty" ] && stty "$_stty" 2>/dev/null || true
     trap - INT TERM HUP
