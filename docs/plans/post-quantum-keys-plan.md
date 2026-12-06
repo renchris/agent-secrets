@@ -203,7 +203,16 @@ Status at the time of writing (update as it moves):
   `5bf7abd` (QUIT trap, own `.agsec-add.` prefix swept under the lock, doctor row); low `6473093` (NUL).
 - Re-audit round 9: 2 distinct highs / 0 medium / 5 low: deleting a running add's temp (as round 8's new
   doctor row advised) made add re-encrypt the store to the new entry alone, `49c5c55`; receive's key copy
-  and value survived SIGQUIT (EXIT-trap-only cleanup), `f7d2666`. Next: round 10 (/tmp/pq-reaudit-r10/).
+  and value survived SIGQUIT (EXIT-trap-only cleanup), `f7d2666`.
+- Re-audit round 10: 0 high / 2 distinct medium / 8 low: doctor's leftover row was hidden by a dead add's
+  stale lock (`21aecd5`, which also calls a live rekey "running" and makes add's entry count exact);
+  receive's temps left by SIGKILL were never swept or reported (`12d31b9`: own prefix, 10-minute sweep,
+  doctor row).
+- Re-audit round 11: 1 high / 3 medium / 11 low, one cause (on main too): a stored value that is not
+  valid UTF-8 made macOS sed stop listing names in a UTF-8 locale, so receive --yes-i-reviewed overwrote a
+  later secret and restore replaced an armed canary (`bd9c73a`, LC_ALL=C); restore read the old primary
+  after a re-encrypting repair (`3fadfe0`); stale temp-name checks in tests (`7b15c5a`); lows `2499571`,
+  `5f58882`. Next: round 12 (/tmp/pq-reaudit-r12/).
 - Release prep is ready on branch `pq-hardening-rel` (worktree .worktrees/pq-hardening-rel): age pin,
   backup report, 0.1.4 pins, release notes; rebase it onto this branch after a clean round. The findings
   doc draft with rounds filled is /tmp/pqh/findings-final.md ({ROUND9} placeholder = the last rows).
@@ -220,7 +229,7 @@ Status at the time of writing (update as it moves):
   draft with {ROUNDS} to fill, release-notes-draft.md, p4b.py + p4b-test.bats = the backup report,
   gate.sh TAG SHA [AGE_DIR] = full gate in a detached worktree, red.sh/mut.sh/mut2.sh), the reviewers'
   files in /tmp/pq-reaudit-r{1,2,3}/, the verified age v1.4.0 binaries in /tmp/pqh-age14bin.PeKO2d/age.
-- Next: round 10 → if clean: age pin, backup
+- Next: round 12 → if clean: age pin, backup
   report, findings doc, VERSION 0.1.4 + release notes, gate under 1.3.1 and 1.4.0 → /ship. Rounds and the full findings table go to `docs/research/post-quantum-review-2026-12-06.md`.
 - Remaining after a clean round: `chore(deps)` age pin v1.4.0 (both digests verified against GitHub and
   Sigsum proofs with sigsum-verify v0.13.1: arm64 `4df1e454…4876`, amd64 `1e857878…fade`); backup's
