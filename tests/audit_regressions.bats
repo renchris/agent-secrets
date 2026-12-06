@@ -253,6 +253,44 @@ PERL
   _seam; [ "$status" -eq 0 ]                                           # and clean again
 }
 
+# Round-4 re-audit: a linked directory with an outward link nested under it (B1), and the protected-dir
+# check by identity, not path text (C2-r4): a home that contains the protected dir (B3), the same home
+# spelled through a letter-case or firmlink alias, and a protected store file that links into a dotfiles
+# dir the home is. AGSEC_TEST_PROTECT stands in for the real config dir (it can only add refusals).
+@test "agsec_src_is_tty: no path the throwaway home reaches may be a protected file or dir, by identity" {
+  local f="$BATS_TEST_TMPDIR/y" out="$BATS_TEST_TMPDIR/outside" h="$AGENT_SECRETS_HOME"
+  printf 'y\n' >"$f"; mkdir -p "$out"; printf x >"$out/file"
+  _seamh() { run env AGENT_SECRETS_HOME="$1" AGSEC_TEST_PROTECT="${2:-}" AGSEC_TEST_CONFIRM=1 \
+    bash -c ". '$REPO_ROOT/lib/common.sh'; agsec_src_is_tty '$f'"; }
+  # B1: .config/secrets is a link to an in-home dir whose nested entry links outside the home.
+  rm -rf "$h/.config"; mkdir -p "$h/.config" "$h/cfg/.rekey"; ln -s "$out/file" "$h/cfg/.rekey/secrets.env"
+  ln -s "$h/cfg" "$h/.config/secrets"
+  _seamh "$h"; [ "$status" -ne 0 ] || { echo "B1 passed"; return 1; }
+  rm -rf "$h/.config" "$h/cfg"
+  local real; real="$(cd -P "$BATS_TEST_TMPDIR" && pwd -P)/real"
+  mkdir -p "$real/.config/secrets"; printf 'MY_TOKEN=ENC[x]\n' >"$real/.config/secrets/secrets.env"
+  _seamh "$h" "$real/.config/secrets"; [ "$status" -eq 0 ] || { echo "control refused"; return 1; }
+  # B3: the home contains the protected dir, and a link inside its config reaches the protected store.
+  local h2="$real/.config"
+  mkdir -p "$h2/.config/secrets/.rekey/pre"; ln -s "$h2/secrets/secrets.env" "$h2/.config/secrets/.rekey/pre/secrets.env"
+  _seamh "$h2" "$real/.config/secrets"; [ "$status" -ne 0 ] || { echo "B3 passed"; return 1; }
+  # The same home through aliases a path compare misses (each only where the filesystem has it).
+  local up; up="$(printf '%s' "$h2" | tr '[:lower:]' '[:upper:]')"
+  if [ "$up" -ef "$h2" ]; then
+    _seamh "$up" "$real/.config/secrets"; [ "$status" -ne 0 ] || { echo "upper-case alias passed"; return 1; }
+  fi
+  if [ "/System/Volumes/Data$h2" -ef "$h2" ]; then
+    _seamh "/System/Volumes/Data$h2" "$real/.config/secrets"; [ "$status" -ne 0 ] || { echo "firmlink alias passed"; return 1; }
+  fi
+  rm -rf "$h2/.config"
+  # A protected store file that is a link into a dotfiles dir; the home is that dotfiles dir.
+  local dots="$BATS_TEST_TMPDIR/dots"; mkdir -p "$dots/.config/secrets"
+  mv "$real/.config/secrets/secrets.env" "$dots/secrets.env"; ln -s "$dots/secrets.env" "$real/.config/secrets/secrets.env"
+  _seamh "$dots" "$real/.config/secrets"; [ "$status" -eq 0 ] || { echo "dotfiles control refused"; return 1; }
+  ln -s "$dots/secrets.env" "$dots/.config/secrets/x"
+  _seamh "$dots" "$real/.config/secrets"; [ "$status" -ne 0 ] || { echo "dotfile-linked store passed"; return 1; }
+}
+
 # --- HIGH re-audit-r2: install-dir record rolled back LAST so vendored jq survives ------
 # A re-install re-records the install-dir; move-to-tail floats it to the front of reverse order.
 # If it were removed first, the vendored jq (inside it) would vanish and every later jq-parsed record

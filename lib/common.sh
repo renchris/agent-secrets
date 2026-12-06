@@ -273,8 +273,9 @@ agsec_require() { agsec_have "$1" || agsec_die "required command not found: $1 �
 #
 # The file-based confirm seam for bats is honored ONLY under AGSEC_TEST_CONFIRM=1 AND when operating on
 # a SYNTHETIC store (agsec_synthetic_store). That second clause is the load-bearing hardening: setting
-# AGSEC_TEST_CONFIRM=1 cannot defeat the gate against the REAL store, because the seam needs
-# AGENT_SECRETS_HOME to resolve to a throwaway dir that reaches no real store file (agsec_synthetic_store). Production
+# AGSEC_TEST_CONFIRM=1 cannot defeat the gate against the REAL store from an installed copy: the seam needs a
+# source checkout, the suite's mock Keychain, and an AGENT_SECRETS_HOME with no reach into the real config dir
+# (agsec_synthetic_store). Production
 # (the real store) ALWAYS requires a genuine controlling terminal. (An attacker who already runs as you
 # can read the store directly via the age key regardless — that is the documented honest ceiling, not
 # this gate's job.)
@@ -292,7 +293,7 @@ agsec_src_is_tty() {
 # this stops a process that already runs as the user, which can read age.key directly (the documented
 # ceiling); it keeps the seams out of an installed copy and away from the real store and Keychain.
 agsec_synthetic_store() {
-  local h real rc="" root d t ok="" errs
+  local h real root d t ok="" errs
   root="${AGSEC_SELF_ROOT:-/nonexistent-agsec}"
   [ -f "$root/tests/test_helper.bash" ] || return 1
   h="$(cd -P "${AGENT_SECRETS_HOME:-/nonexistent-agsec}" 2>/dev/null && pwd -P)" || return 1
@@ -309,23 +310,35 @@ agsec_synthetic_store() {
   real="$(/usr/bin/perl -e 'print +(getpwuid $<)[7]' 2>/dev/null)" || return 1
   [ -n "$h" ] && [ -n "$real" ] && [ -d "$real" ] || return 1
   [ "$h" -ef "$real" ] && return 1
-  # The throwaway home must neither contain nor sit inside the real config dir.
-  if [ -d "$real/.config/secrets" ]; then
-    rc="$(cd -P "$real/.config/secrets" && pwd -P)" || return 1
-    case "$rc/" in "$h"/*) return 1 ;; esac
-    case "$h/" in "$rc"/*) return 1 ;; esac
+  # Protected: the real config dir, plus any dir a test names in AGSEC_TEST_PROTECT (colon-separated; it can
+  # only add refusals, so tests can stand in a "real" dir). Nothing the throwaway home reaches may be one of
+  # their files or directories, decided by identity (device:inode): neither a firmlink or letter-case alias
+  # of the home nor a real store file that is itself a link into a dotfiles dir gets past a path compare.
+  local prot="" p rid="" hid paths
+  [ -d "$real/.config/secrets" ] && prot="$real/.config/secrets"
+  while IFS= read -r p; do [ -n "$p" ] && [ -d "$p" ] && prot="$prot${prot:+$'\n'}$p"; done \
+    < <(printf '%s\n' "${AGSEC_TEST_PROTECT:-}" | tr ':' '\n')
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    find -L "$p" >/dev/null 2>&1 || return 1          # an unreadable dir or a loop: refuse, never guess
+    rid="$rid$(find -L "$p" -exec stat -L -f '%d:%i' {} + 2>/dev/null)"$'\n'
+  done <<<"$prot"
+  paths="$h"
+  if [ -e "$h/.config" ] || [ -L "$h/.config" ]; then
+    # Walk the throwaway config FOLLOWING links: every path must resolve inside the home, no file may be a
+    # hard link, and any walk error (an unreadable dir, a loop) refuses.
+    errs="$(find -L "$h/.config" -type f -links +1 2>&1 | head -1)"
+    [ -z "$errs" ] || return 1
+    # shellcheck disable=SC2016  # $p and @ARGV belong to perl
+    while IFS= read -r d; do
+      t="$(/usr/bin/perl -MCwd=abs_path -e '$p = abs_path($ARGV[0]); print $p if defined $p' "$d" 2>/dev/null)" || return 1
+      case "$t" in "$h"|"$h"/*) ;; *) return 1 ;; esac
+      paths="$paths"$'\n'"$t"$'\n'"${t%/*}"            # the target, and the dir a dangling one would create in
+    done < <(find -L "$h/.config" 2>/dev/null)
   fi
-  [ -e "$h/.config" ] || [ -L "$h/.config" ] || return 0
-  # Walk the throwaway config FOLLOWING links: every path must resolve inside the home and outside the
-  # real config dir, no file may be a hard link, and any walk error (an unreadable dir, a loop) refuses.
-  errs="$(find -L "$h/.config" -type f -links +1 2>&1 | head -1)"
-  [ -z "$errs" ] || return 1
-  # shellcheck disable=SC2016  # $p and @ARGV belong to perl
-  while IFS= read -r d; do
-    t="$(/usr/bin/perl -MCwd=abs_path -e '$p = abs_path($ARGV[0]); print $p if defined $p' "$d" 2>/dev/null)" || return 1
-    case "$t" in "$h"|"$h"/*) ;; *) return 1 ;; esac
-    if [ -n "$rc" ]; then case "$t/" in "$rc"/*) return 1 ;; esac; fi
-  done < <(find -L "$h/.config" 2>/dev/null)
+  [ -n "$rid" ] || return 0
+  hid="$(printf '%s\n' "$paths" | sort -u | tr '\n' '\0' | xargs -0 stat -L -f '%d:%i' 2>/dev/null)"
+  [ -z "$(comm -12 <(grep -E '^[0-9]+:[0-9]+$' <<<"$rid" | sort -u) <(grep -E '^[0-9]+:[0-9]+$' <<<"$hid" | sort -u))" ] || return 1
   return 0
 }
 
@@ -509,8 +522,9 @@ agsec_sanitize() {
 # SECURITY: this is deliberately NOT a bypass of the agent-session refusal. An agent session's
 # /dev/tty is the agent's own pty and its transcript is secret-bearing, so callers MUST check
 # agsec_in_agent_session FIRST and refuse — attaching is only ever for a human at a real terminal.
-# The test seam mirrors agsec_src_is_tty's: honored only on a SYNTHETIC store, which holds no real
-# secret, so it can never weaken the production path.
+# The test seam mirrors agsec_src_is_tty's: honored only where agsec_synthetic_store holds (a source checkout,
+# the mock Keychain, a home with no reach into the real config dir); like it, no defense against a process
+# that already runs as the user.
 agsec_have_tty() {
   [ -t 0 ] && return 0
   agsec_src_is_tty /dev/tty
