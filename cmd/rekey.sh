@@ -20,7 +20,15 @@
 #   * Names-only: no key line or secret value is printed; keys transit the clipboard and a hidden read only.
 set -euo pipefail
 . "${AGENT_SECRETS_LIB:?run via bin/agent-secrets}/common.sh"
-case "${1:-}" in -h|--help) . "$AGENT_SECRETS_LIB/help.sh"; agsec_help_render rekey; exit 0 ;; esac
+# Help first, in every mode; with --json (either order), this command's entry of the help manifest.
+_rk_help="" _rk_json=""
+for _a in "$@"; do case "$_a" in -h|--help) _rk_help=1 ;; --json) _rk_json=1 ;; esac; done
+if [ -n "$_rk_help" ]; then
+  . "$AGENT_SECRETS_LIB/help.sh"
+  if [ -n "$_rk_json" ]; then agsec_help_json | jq '.commands[] | select(.name=="rekey")' | agsec_json_out
+  else agsec_help_render rekey; fi
+  exit 0
+fi
 for _m in ui store keychain manifest recovery deps; do . "$AGENT_SECRETS_LIB/$_m.sh"; done
 
 MODE=rekey
