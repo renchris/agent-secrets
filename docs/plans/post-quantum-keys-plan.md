@@ -1,5 +1,5 @@
 ---
-status: done
+status: in-progress
 ---
 
 # Post-quantum keys — deterministic key class, the defects it exposed, and re-key
@@ -156,6 +156,51 @@ Learnings:
   Keychain (production custody), which is what keeps `run` working after a crash right after the key-file
   swap; on pure file custody that window is unavailable until a re-run finishes it.
 - Full suites took about an hour each at machine load 70-130; the two age versions ran in parallel.
+
+## Phase 3 — independent review, fixes, re-audit, v0.1.4 prep — IN PROGRESS (branch `pq-hardening`)
+
+Fired 2026-12-06 from session agent-secrets-71 (locus S; lead-inline inside it, because every fix touched
+the same four files). **Scope (frozen):** fix every confirmed finding of the six independent reviews of
+`ec1adb5..d108359`, one commit per root cause with a test that fails without it; re-audit with fresh
+read-only reviewers until a round has no confirmed high or medium; pin age v1.4.0 (Sigsum-checked);
+report retired-recipient backup commits in `backup` (or record why not); docs and findings table; VERSION
+and pins to 0.1.4 plus `docs/releases/v0.1.4.md`; gate shellcheck + bats under age 1.3.1 and 1.4.0; land
+with `/ship`. No tag, no GitHub release, no `scripts/release.sh`: publishing is the operator's.
+
+Status at the time of writing (update as it moves):
+- Review triage: 42 merged rows from 6 reviews (R, F, X, RS, T, I). Fix pass `d33b348`..`e38753d` plus
+  `bc5ae28`, `25cd549`, `e5f43da`, `fd552fd`; docs `f83245f`. Full gate on `f83245f`: shellcheck clean,
+  618/618 under age 1.3.1.
+- Re-audit round 1 (4 reviewers): 6 high / 15 medium / 23 low; fixed in `33af5a4`..`666462d`. Round 2
+  running. Rounds and the full findings table go to `docs/research/post-quantum-review-2026-12-06.md`.
+- Remaining after a clean round: `chore(deps)` age pin v1.4.0 (both digests verified against GitHub and
+  Sigsum proofs with sigsum-verify v0.13.1: arm64 `4df1e454…4876`, amd64 `1e857878…fade`); backup's
+  retired-recipient report (drafted, `/tmp/pqh/p4b.py` was the working copy); findings doc; release
+  notes; VERSION 0.1.4 pins (VERSION, common.sh, install.sh, README badge and one-liners, help see-also,
+  AGENTS.md; drop the two "arrive with the next release" notes); gate under both ages; `/ship`.
+
+Carried (not fixed here, with why):
+- Restoring with the RECOVERY key leaves the old Mac's primary as the store's other recipient. Restore now
+  warns; dropping that key or minting a new pair is a design change this plan does not describe, and
+  `rekey` refuses an already post-quantum store. Needs a ruling.
+- An exported tracing option still traces the dispatcher's own argument loop before common.sh turns
+  tracing off (round-1 C5, low): the fix is one `set +o xtrace` line at the top of each `bin/` script,
+  and the agent cannot read or write `bin/` (Phase 2 learning). Operator-applied.
+- Ordinary reads (`run`) stay down in the key-file-swap window under file custody until a rekey re-run;
+  putting the previous key into the `SOPS_AGE_KEY_CMD` output would hand old sops a hybrid line.
+
+Learnings:
+- Six reviewers found what two self-gated sessions did not, and each fix round found new defects in the
+  previous round's fixes (round 1 found 6 highs in fixes, among them a seam check that path aliases
+  defeated and a crash-safety fix that still truncated on ENOSPC). Budget at least two re-audit rounds.
+- Test seams that weaken a security gate must be impossible in the installed artifact, not merely hard
+  to reach: tie them to files the release tarball excludes, and compare paths by identity (`-ef`).
+- bats owns fd 3; a test that spawns a background reader must close it (`3>&-`) or a failing assertion
+  hangs the run. `SHELLOPTS` is readonly inside bash, so tests must pass it with `env`.
+- A red check against the pre-fix tree is necessary but not sufficient for a test that guards an already
+  fixed property: check those against a mutant instead (the tests audit's method).
+- Round-1 fixes were committed by area (six commits listing their findings) rather than strictly one per
+  root cause, because each fix touched shared files several findings also touched.
 
 ## Known unknowns carried forward
 
