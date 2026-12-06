@@ -432,3 +432,42 @@ _wire_env() {
   [ "$(grep -c . "$(agsec_age_key_file)")" -eq 1 ]               # the identity only: no comments, no CR
   grep -qE '^AGE-SECRET-KEY-PQ-1[0-9A-Z]+$' "$(agsec_age_key_file)"
 }
+
+# ---- 2026-12-06 review: restore verifies the pasted key itself before custody changes -------------------
+_restore_cli() { env -u CLAUDECODE -u CLAUDE_CODE -u CURSOR_AGENT -u CURSOR_TRACE_ID -u TERM_PROGRAM bash "$REPO_ROOT/bin/agent-secrets" setup --restore; }
+
+@test "restore refuses an unrelated key even when sops can open the store with another identity, and changes nothing" {
+  setup_store
+  local cfg="$AGENT_SECRETS_HOME/.config/secrets" before
+  age-keygen -pq -o "$BATS_TEST_TMPDIR/other.key" 2>/dev/null
+  kc_populate_stdin >/dev/null 2>&1 || true
+  before="$(cd "$cfg" && shasum age.key age.pub recovery.pub secrets.env; shasum <"$AGENT_SECRETS_HOME/.mock-keychain")"
+  # The real identity reaches sops through SOPS_AGE_KEY (as an old Keychain item or keys.txt would).
+  run env SOPS_AGE_KEY="$(grep '^AGE-SECRET-KEY-' "$cfg/age.key")" bash -c "$(declare -f _restore_cli); _restore_cli <'$BATS_TEST_TMPDIR/other.key'"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"could NOT decrypt"* ]] || return 1
+  [ "$(cd "$cfg" && shasum age.key age.pub recovery.pub secrets.env; shasum <"$AGENT_SECRETS_HOME/.mock-keychain")" = "$before" ]
+}
+
+@test "a truncated paste never replaces the key file or the Keychain item" {
+  setup_store
+  local cfg="$AGENT_SECRETS_HOME/.config/secrets" before
+  kc_populate_stdin >/dev/null 2>&1 || true
+  before="$(shasum <"$cfg/age.key"; shasum <"$AGENT_SECRETS_HOME/.mock-keychain")"
+  run bash -c "$(declare -f _restore_cli); printf 'AGE-SECRET-KEY-1TEST\n' | _restore_cli"
+  [ "$status" -ne 0 ]
+  [ "$(shasum <"$cfg/age.key"; shasum <"$AGENT_SECRETS_HOME/.mock-keychain")" = "$before" ]
+}
+
+@test "restore finds the store's key in a note that holds another identity first" {
+  setup_store
+  local cfg="$AGENT_SECRETS_HOME/.config/secrets" saved="$BATS_TEST_TMPDIR/note"
+  age-keygen -pq -o "$BATS_TEST_TMPDIR/other.key" 2>/dev/null
+  cat "$BATS_TEST_TMPDIR/other.key" "$cfg/age.key" >"$saved"
+  grep '^AGE-SECRET-KEY-' "$cfg/age.key" >"$BATS_TEST_TMPDIR/want"
+  rm -f "$cfg/age.key"
+  run bash -c "$(declare -f _restore_cli); _restore_cli <'$saved'"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"restore verified"* ]] || return 1
+  [ "$(grep '^AGE-SECRET-KEY-' "$cfg/age.key")" = "$(cat "$BATS_TEST_TMPDIR/want")" ]
+}

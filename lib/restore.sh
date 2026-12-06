@@ -15,12 +15,30 @@ restore_returning_user_check() {
   fi
 }
 
-# The first age identity in pasted key material — a bare identity line or a whole key file with its
-# comment lines, classical (AGE-SECRET-KEY-1…) or post-quantum (AGE-SECRET-KEY-PQ-1…) — CRs stripped.
-# Prints nothing when there is none. The value goes to stdout for the caller's pipe only.
-_restore_identity() {
+# Every age identity in pasted key material, one per line — bare identity lines or whole key files with
+# their comment lines, classical (AGE-SECRET-KEY-1…) or post-quantum (AGE-SECRET-KEY-PQ-1…) — CRs
+# stripped. Prints nothing when there is none. The values go to stdout for the caller's pipe only.
+_restore_identities() {
   local k; k="$(cat)"; k="${k//$'\r'/}"
-  printf '%s\n' "$k" | grep -m1 -oE 'AGE-SECRET-KEY-(PQ-)?1[0-9A-Z]+' || true
+  printf '%s\n' "$k" | grep -oE 'AGE-SECRET-KEY-(PQ-)?1[0-9A-Z]+' || true
+}
+
+# Of the identities on STDIN, write to KEYFILE the first one whose public key is a recipient recorded in
+# the store AND that alone opens it (no Keychain, no other key source: sops would otherwise decrypt with
+# whatever identity it finds and "verify" a key that opens nothing). rc 1 = none does; KEYFILE removed.
+_restore_pick_key() {  # KEYFILE
+  local out="$1" id pub recorded rc=1
+  recorded="$(store_recorded_recipients)"
+  while IFS= read -r id; do
+    [ -n "$id" ] || continue
+    pub="$(printf '%s\n' "$id" | age-keygen -y 2>/dev/null | tr -d '[:space:]')" || pub=""
+    if [ -z "$pub" ] || ! grep -qxF -- "$pub" <<<"$recorded"; then continue; fi
+    ( umask 077; printf '%s\n' "$id" >"$out" ) || break
+    if store_decrypt_with "$out" "$(agsec_store_file)" >/dev/null 2>&1; then rc=0; break; fi
+  done
+  unset id
+  [ "$rc" -eq 0 ] || rm -f "$out"
+  return "$rc"
 }
 
 # After a VERIFIED restore, make the public keys match the store (R§4.8). The installer runs setup, which
@@ -50,7 +68,7 @@ _restore_repair_pubkeys() {
 # existing store decrypts. Age private key: STDIN if piped (testable), else a hidden terminal read.
 restore_flow() {
   agsec_secure_umask
-  local key line ident
+  local key line ids cand
   if agsec_stdin_is_tty; then
     # Read the paste NON-canonically, line by line, until a line holds an identity. A canonical read
     # cannot take a post-quantum key file: its "# public key:" comment line is 1973 bytes, and macOS
@@ -78,21 +96,28 @@ restore_flow() {
   else
     key="$(cat)"   # a bare identity line or a whole key file (comment lines + identity)
   fi
-  ident="$(printf '%s' "$key" | _restore_identity)"
+  ids="$(printf '%s' "$key" | _restore_identities)"
   unset key
-  [ -n "$ident" ] || { agsec_warn "no age private key (AGE-SECRET-KEY-…) found in what was pasted — cannot restore"; return 1; }
-  printf '%s\n' "$ident" | kc_add      # writes the 0600 fallback (+ best-effort Keychain)
-  unset ident
-  kc_write_selector                     # SOPS_AGE_KEY_CMD target
+  [ -n "$ids" ] || { agsec_warn "no age private key (AGE-SECRET-KEY-…) found in what was pasted — cannot restore"; return 1; }
   if [ ! -f "$(agsec_store_file)" ]; then
-    agsec_warn "no store file present — restore the encrypted store copy first, then re-run"
+    unset ids
+    agsec_warn "no store file present — restore the encrypted store copy first, then re-run (nothing was changed)"
     return 1
   fi
-  if store_extract "$AGENT_SECRETS_CANARY_NAME" >/dev/null 2>&1; then
-    _restore_repair_pubkeys || { agsec_warn "restore decrypted the store but could not repair its public keys — run: agent-secrets doctor"; return 1; }
-    agsec_receipt "restore verified — your store decrypts with the pasted key"
-    return 0
+  # Verify BEFORE custody changes: age.key and the Keychain item may be the only working copies, so a
+  # truncated or unrelated paste must never replace them.
+  mkdir -p "$(agsec_config_dir)"
+  cand="$(mktemp "$(agsec_config_dir)/.restore.XXXXXX")" || { unset ids; agsec_warn "restore: cannot create a temp file in $(agsec_config_dir)"; return 1; }
+  if ! printf '%s\n' "$ids" | _restore_pick_key "$cand"; then
+    unset ids; rm -f "$cand"
+    agsec_warn "restore could NOT decrypt the store — the pasted key may be wrong (no pasted key is one the store is encrypted to and opens it alone). Nothing was changed."
+    return 1
   fi
-  agsec_warn "restore could NOT decrypt the store — the pasted key may be wrong"
-  return 1
+  unset ids
+  kc_add <"$cand"                       # writes the 0600 fallback (+ best-effort Keychain)
+  rm -f "$cand"
+  kc_write_selector                     # SOPS_AGE_KEY_CMD target
+  _restore_repair_pubkeys || { agsec_warn "restore decrypted the store but could not repair its public keys — run: agent-secrets doctor"; return 1; }
+  agsec_receipt "restore verified — your store decrypts with the pasted key"
+  return 0
 }
