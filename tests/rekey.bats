@@ -84,7 +84,7 @@ _kc_pub() {
 
 @test "rekey: refused in an agent session and without a terminal, nothing changed; --check works headless" {
   _classical
-  _answers 'y\n'
+  _answers 'y\n\n'
   local before; before="$(_snap)"
   run env CLAUDECODE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
   [ "$status" -eq 1 ]
@@ -104,7 +104,7 @@ _kc_pub() {
 
 @test "rekey: happy path — both keys post-quantum, same plaintext, old key out, saved recovery key in, names-only" {
   _classical
-  _answers 'y\n'
+  _answers 'y\n\n'
   local plain_before; plain_before="$(_names_with "$CFG/age.key" | shasum)"
   run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
   [ "$status" -eq 0 ]
@@ -131,7 +131,7 @@ _kc_pub() {
 @test "rekey: a wrong paste or a declined save changes nothing live, and the re-run reuses the staged keys" {
   _classical
   local before rec1; before="$(_snap)"
-  _answers 'y\nAGE-SECRET-KEY-1WRONG\nAGE-SECRET-KEY-1WRONGAGAIN\n'
+  _answers 'y\n\nAGE-SECRET-KEY-1WRONG\n\nAGE-SECRET-KEY-1WRONGAGAIN\n'
   run rk
   [ "$status" -eq 1 ]
   [[ "$output" == *"not proven saved"* ]] || return 1
@@ -142,7 +142,7 @@ _kc_pub() {
   [ "$status" -eq 1 ]
   [ "$(_snap | grep -v '\./\.rekey/')" = "$(printf '%s\n' "$before" | grep -v '\./\.rekey/')" ]
   [ "$(cat "$CFG/.rekey/recovery.pub")" = "$rec1" ]
-  _answers 'y\n'
+  _answers 'y\n\n'
   run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
   [ "$status" -eq 0 ]
   [ "$(tr -d '[:space:]' <"$CFG/recovery.pub")" = "$rec1" ]      # the key first shown is the one kept
@@ -156,7 +156,7 @@ _kc_pub() {
     --filename-override secrets.env --age "$recips" >"$CFG/s.tmp"
   mv "$CFG/s.tmp" "$CFG/secrets.env"
   [ "$(_count "$CFG/secrets.env")" = "3 0" ]
-  _answers 'y\n'
+  _answers 'y\n\n'
   run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
   [ "$status" -eq 0 ]
   [ "$(_count "$CFG/secrets.env")" = "2 2" ]
@@ -171,7 +171,7 @@ _kc_pub() {
     >"$AGENT_SECRETS_HOME/sopsbin/sops"
   chmod +x "$AGENT_SECRETS_HOME/sopsbin/sops"
   local before; before="$(_snap)"
-  _answers 'y\n'
+  _answers 'y\n\n'
   run env PATH="$AGENT_SECRETS_HOME/sopsbin:$PATH" RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
   [ "$status" -ne 0 ]
   [[ "$output" == *"nothing live was changed"* ]] || return 1
@@ -183,7 +183,7 @@ _kc_pub() {
 # Crash windows: SIGKILL right after the key-file swap, then right after the public-key swap.
 _crash_and_resume() {  # POINT
   _classical
-  _answers 'y\n'
+  _answers 'y\n\n'
   run env RK_AUTOPASTE=1 AGSEC_TEST_REKEY_CRASH="$1" bash "$REPO_ROOT/bin/agent-secrets" rekey
   [ "$status" -eq 137 ] || { echo "crash at $1 did not happen: $status"; return 1; }
   run bash "$REPO_ROOT/bin/agent-secrets" run -- printenv API_TOKEN
@@ -207,7 +207,7 @@ _crash_and_resume() {  # POINT
 
 @test "rekey: a secret added while the recovery gate is open survives the swap (compare-and-swap)" {
   _classical
-  _answers 'y\n'
+  _answers 'y\n\n'
   run env RK_AUTOPASTE=1 RK_ON_COPY="printf conc | bash '$REPO_ROOT/bin/agent-secrets' add CONCURRENT" \
     bash "$REPO_ROOT/bin/agent-secrets" rekey
   [ "$status" -eq 0 ]
@@ -235,7 +235,7 @@ _crash_and_resume() {  # POINT
   printf '#!/usr/bin/env bash\n[ "$1" = --version ] && { echo "sops 3.11.0 (latest)"; exit 0; }\nexec "%s" "$@"\n' "$real" \
     >"$AGENT_SECRETS_HOME/sopsbin/sops"
   chmod +x "$AGENT_SECRETS_HOME/sopsbin/sops"
-  _answers 'y\n'
+  _answers 'y\n\n'
   run env PATH="$AGENT_SECRETS_HOME/sopsbin:$PATH" bash "$REPO_ROOT/bin/agent-secrets" rekey
   [ "$status" -eq 1 ]
   [[ "$output" == *"3.11.0"* ]] || return 1
@@ -250,7 +250,7 @@ _crash_and_resume() {  # POINT
 
 @test "rekey: afterwards age.key derives one public key, and add works from a cwd with a foreign .sops.yaml" {
   _classical
-  _answers 'y\n'
+  _answers 'y\n\n'
   run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
   [ "$status" -eq 0 ]
   [ "$(age-keygen -y "$CFG/age.key" 2>/dev/null | wc -l | tr -d ' ')" -eq 1 ]
@@ -263,7 +263,7 @@ _crash_and_resume() {  # POINT
 
 @test "rekey: --rollback keeps later secrets and restores the old keys; after --finish it is refused" {
   _classical
-  _answers 'y\n'
+  _answers 'y\n\n'
   run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
   [ "$status" -eq 0 ]
   printf 'post' | store_add POST
@@ -276,14 +276,14 @@ _crash_and_resume() {  # POINT
   [ "$(_kc_pub)" = "$(cat "$CFG/age.pub")" ]
   [ ! -e "$CFG/.rekey" ] && [ ! -e "$CFG/age.key.legacy" ]
   # Again, then finish: declined keeps the previous key (130); accepted deletes it and ends rollback.
-  _answers 'y\n'
+  _answers 'y\n\n'
   run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
   [ "$status" -eq 0 ]
   _answers 'n\n'
   run rk --finish
   [ "$status" -eq 130 ]
   [ -e "$CFG/age.key.legacy" ]
-  _answers 'y\n'
+  _answers 'y\n\n'
   run rk --finish
   [ "$status" -eq 0 ]
   [ ! -e "$CFG/age.key.legacy" ] && [ ! -e "$CFG/.rekey" ]
@@ -297,7 +297,7 @@ _crash_and_resume() {  # POINT
   printf 'me/agent-secrets-store\n' >"$CFG/backup-repo"
   printf 'v' | store_add SHARED_ONE
   store_manifest_set_sharing SHARED_ONE shared_with="sha256:abc" shared_at="2026-12-01" direction="sent"
-  _answers 'y\n'
+  _answers 'y\n\n'
   run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
   [ "$status" -eq 0 ]
   [[ "$output" == *"me/agent-secrets-store"* ]] || return 1
@@ -308,7 +308,7 @@ _crash_and_resume() {  # POINT
 
 @test "rekey: setup afterwards mints nothing and starts no recovery handoff" {
   _classical
-  _answers 'y\n'
+  _answers 'y\n\n'
   run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
   [ "$status" -eq 0 ]
   local key; key="$(shasum "$CFG/age.key")"
@@ -358,7 +358,7 @@ _race_wait() {
 @test "rekey: an add that waited on the swap encrypts to the new pair, never the retired one" {
   _classical
   _race_shims
-  _answers 'y\n'
+  _answers 'y\n\n'
   run env PATH="$AGENT_SECRETS_HOME/racebin:$PATH" RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   [ -d "$AGENT_SECRETS_HOME/raced" ]
@@ -369,7 +369,7 @@ _race_wait() {
 
 @test "rekey: an add that waited on a rollback encrypts to the restored pair, so age.key still opens the store" {
   _classical
-  _answers 'y\n'
+  _answers 'y\n\n'
   run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
   [ "$status" -eq 0 ]
   _race_shims
@@ -385,7 +385,7 @@ _race_wait() {
 
 @test "rekey: per-key checks ignore sops's default keys.txt, so a classical key kept there cannot block rollback" {
   _classical
-  _answers 'y\n'
+  _answers 'y\n\n'
   run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
   [ "$status" -eq 0 ]
   mkdir -p "$AGENT_SECRETS_HOME/xdg/sops/age"
@@ -399,7 +399,7 @@ _race_wait() {
 @test "rekey: with file custody (Keychain unreadable) a crash after the key-file swap resumes; --check reports" {
   _classical
   export AGENT_SECRETS_MOCK_KC_FAIL=1   # both sops identity sources now yield the file key alone
-  _answers 'y\n'
+  _answers 'y\n\n'
   run env RK_AUTOPASTE=1 AGSEC_TEST_REKEY_CRASH=key bash "$REPO_ROOT/bin/agent-secrets" rekey
   [ "$status" -eq 137 ] || { echo "no crash: $output"; return 1; }
   # No pooled copy of the private keys survives the crash.
@@ -433,7 +433,7 @@ _race_wait() {
   sleep 120 & local holder=$!
   mkdir "$CFG/.rekey.lock"; printf '%s\n' "$holder" >"$CFG/.rekey.lock/pid"
   local before; before="$(_snap)"
-  _answers 'y\n'
+  _answers 'y\n\n'
   run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
   kill "$holder" 2>/dev/null || true
   [ "$status" -eq 1 ] || { echo "$output"; return 1; }
@@ -453,10 +453,10 @@ _kc_write_fails() {
 @test "rekey --finish refuses while the Keychain still holds the previous key, then works once it is mirrored" {
   _classical
   _kc_write_fails
-  _answers 'y\n'
+  _answers 'y\n\n'
   run env PATH="$AGENT_SECRETS_HOME/kcbin:$PATH" RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
   [ "$status" -eq 1 ]
-  _answers 'y\n'
+  _answers 'y\n\n'
   run rk --finish
   [ "$status" -ne 0 ] || { echo "$output"; return 1; }
   [[ "$output" == *"Keychain still holds the previous key"* ]] || return 1
@@ -464,7 +464,7 @@ _kc_write_fails() {
   _answers ''
   run rk
   [ "$status" -eq 0 ]
-  _answers 'y\n'
+  _answers 'y\n\n'
   run rk --finish
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   [ ! -e "$CFG/age.key.legacy" ]
@@ -472,13 +472,13 @@ _kc_write_fails() {
 
 @test "rekey --finish after an interrupted rollback deletes nothing, and the rollback then resumes" {
   _classical
-  _answers 'y\n'
+  _answers 'y\n\n'
   run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
   [ "$status" -eq 0 ]
   _answers ''
   run env AGSEC_TEST_REKEY_CRASH=pub bash "$REPO_ROOT/bin/agent-secrets" rekey --rollback
   [ "$status" -eq 137 ] || { echo "no crash: $output"; return 1; }
-  _answers 'y\n'
+  _answers 'y\n\n'
   run rk --finish
   [ "$status" -ne 0 ]
   [ -s "$CFG/.rekey/age.key" ]                                  # the post-quantum primary is kept
@@ -491,7 +491,7 @@ _kc_write_fails() {
 
 @test "rekey --finish killed between its two deletes can be re-run, and leaves no private-key temp behind" {
   _classical
-  _answers 'y\n'
+  _answers 'y\n\n'
   run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
   [ "$status" -eq 0 ]
   # What a kill inside _rk_copy (after cp, before the rename) leaves: hidden private-key copies.
@@ -501,10 +501,10 @@ _kc_write_fails() {
   printf '#!/usr/bin/env bash\n"%s" "$@"; rc=$?\nfor a; do case "$a" in */.rekey) kill -KILL $PPID ;; esac; done\nexit $rc\n' "$real" \
     >"$AGENT_SECRETS_HOME/rmbin/rm"
   chmod +x "$AGENT_SECRETS_HOME/rmbin/rm"
-  _answers 'y\n'
+  _answers 'y\n\n'
   run env PATH="$AGENT_SECRETS_HOME/rmbin:$PATH" bash "$REPO_ROOT/bin/agent-secrets" rekey --finish
   if [ -e "$CFG/age.key.legacy" ]; then
-    _answers 'y\n'
+    _answers 'y\n\n'
     run rk --finish
     [ "$status" -eq 0 ] || { echo "re-run: $output"; return 1; }
   fi
@@ -514,7 +514,7 @@ _kc_write_fails() {
 
 @test "rekey: a rollback whose Keychain write failed is not reported as a rekey, and its re-run finishes it" {
   _classical
-  _answers 'y\n'
+  _answers 'y\n\n'
   run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
   [ "$status" -eq 0 ]
   _kc_write_fails
@@ -526,7 +526,7 @@ _kc_write_fails() {
   [[ "$output" == *"classical (2/2)"* ]] || return 1
   [[ "$output" != *"Re-keyed"* ]] || return 1
   [[ "$output" == *"rekey --rollback"* ]] || return 1
-  _answers 'y\n'
+  _answers 'y\n\n'
   run rk
   [ "$status" -ne 0 ]
   [[ "$output" != *"already re-keyed"* ]] || return 1
@@ -540,7 +540,7 @@ _kc_write_fails() {
 
 @test "rekey --rollback with a backup set up says to KEEP the post-quantum recovery key, never to delete it" {
   _classical
-  _answers 'y\n'
+  _answers 'y\n\n'
   run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
   [ "$status" -eq 0 ]
   printf 'me/agent-secrets-store\n' >"$CFG/backup-repo"
@@ -554,7 +554,7 @@ _kc_write_fails() {
 @test "rekey --rollback restores the old recovery recipient from the pre-rekey store when recovery.pub was gone" {
   _classical
   rm -f "$CFG/recovery.pub"                        # the store still carries the saved recovery key
-  _answers 'y\n'
+  _answers 'y\n\n'
   run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
   [ "$status" -eq 0 ]
   _answers ''

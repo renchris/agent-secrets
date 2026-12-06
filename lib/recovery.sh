@@ -18,8 +18,8 @@ _two_key_model() {  # [HEADLINE]
 #   * The 0600 file at $1 is the AUTHORITATIVE copy and stays on disk until the user PROVES the
 #     offline copy — so a screenshot, a stray Cmd-C, or an interrupt can never destroy the only
 #     copy (the measured first-run loss). The clipboard is a CONVENIENCE copy, re-issuable at will.
-#   * Deletion fires ONLY on a verified paste-back. Every verification read happens with a
-#     freshly-SCRUBBED clipboard, so a match proves the key came from somewhere durable (the
+#   * Deletion fires ONLY on a verified paste-back. The user says when the copy is saved (Enter), and
+#     only then is the clipboard scrubbed: every verification read happens with a freshly-SCRUBBED clipboard, so a match proves the key came from somewhere durable (the
 #     password manager), not from the copy this wizard just issued — unlike the old public-key
 #     echo-back, which verified nothing (F2).
 #   * Two empty entries = keep the file and move on (doctor carries the reminder row). Names-only:
@@ -61,8 +61,17 @@ _recovery_handoff() {  # FILE [RESUME_CMD]
     ui_say "  $rec"
     ui_say "It stays there until you prove the save."
   fi
+  local _saved
   for try in 1 2; do
-    agsec_have pbcopy && printf '' | pbcopy    # scrub: the paste-back must come from the SAVED copy
+    if agsec_have pbcopy; then
+      # Wait for the save BEFORE the scrub: cleared straight after the copy, the clipboard was empty by the
+      # time the user switched to their password manager. Hidden, in case they paste the key here.
+      printf 'Press Enter once it is saved (the clipboard is cleared next): ' >&2
+      IFS= read -rs _saved || true
+      unset _saved
+      printf '\n' >&2
+      printf '' | pbcopy                        # scrub: the paste-back must come from the SAVED copy
+    fi
     ui_say ""
     ui_say "Clipboard cleared. Prove the save: copy the key from your password"
     ui_say "manager entry (not this screen) and paste it below."

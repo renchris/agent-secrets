@@ -96,7 +96,7 @@ _mint_rec() {
   _mint_rec >/dev/null
   # Pre-rebuild, a bare default-y confirm deleted the file with zero verification.
   # 'y' clears the opt-in gate ("Save it off this Mac now?"), then two wrong pastes.
-  run _wiz 'y\nAGE-SECRET-KEY-1WRONGWRONGWRONG\nAGE-SECRET-KEY-1WRONGAGAIN\n' \
+  run _wiz 'y\n\nAGE-SECRET-KEY-1WRONGWRONGWRONG\n\nAGE-SECRET-KEY-1WRONGAGAIN\n' \
       _recovery_handoff "$AGENT_SECRETS_HOME/.config/secrets/recovery.key"
   [ "$status" -eq 0 ]
   [ -f "$AGENT_SECRETS_HOME/.config/secrets/recovery.key" ]        # NOT deleted
@@ -106,7 +106,7 @@ _mint_rec() {
 
 @test "F2: two EMPTY entries keep recovery.key on disk (skip is safe, never destructive)" {
   _mint_rec >/dev/null
-  run _wiz 'y\n\n\n' _recovery_handoff "$AGENT_SECRETS_HOME/.config/secrets/recovery.key"
+  run _wiz 'y\n\n\n\n\n' _recovery_handoff "$AGENT_SECRETS_HOME/.config/secrets/recovery.key"
   [ "$status" -eq 0 ]
   [ -f "$AGENT_SECRETS_HOME/.config/secrets/recovery.key" ]
   [[ "$output" == *"nothing was pasted"* ]] || return 1
@@ -114,11 +114,26 @@ _mint_rec() {
 
 @test "F2: a VERIFIED paste-back deletes the on-disk copy (and never echoes the key)" {
   local keyline; keyline="$(_mint_rec)"
-  run _wiz "y\n${keyline}\n" _recovery_handoff "$AGENT_SECRETS_HOME/.config/secrets/recovery.key"
+  run _wiz "y\n\n${keyline}\n" _recovery_handoff "$AGENT_SECRETS_HOME/.config/secrets/recovery.key"
   [ "$status" -eq 0 ]
   [ ! -f "$AGENT_SECRETS_HOME/.config/secrets/recovery.key" ]      # verified ⇒ removed
   [[ "$output" == *"verified saved"* ]] || return 1
   [[ "$output" != *"$keyline"* ]] || return 1                      # names-only: key never surfaced
+}
+
+@test "recovery: the clipboard is cleared only after the user says the copy is saved (review P20)" {
+  local keyline; keyline="$(_mint_rec)"
+  run _wiz "y\n\n${keyline}\n" _recovery_handoff "$AGENT_SECRETS_HOME/.config/secrets/recovery.key"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"verified saved"* ]] || return 1
+  # copy → "once it is saved" prompt → clear, in that order (before the fix the clear came straight away).
+  local copied saved cleared
+  copied="$(printf '%s\n' "$output" | grep -n 'on your clipboard now' | head -1 | cut -d: -f1)"
+  saved="$(printf '%s\n' "$output" | grep -n 'Press Enter once it is saved' | head -1 | cut -d: -f1)"
+  cleared="$(printf '%s\n' "$output" | grep -n 'Clipboard cleared' | head -1 | cut -d: -f1)"
+  [ -n "$copied" ] && [ -n "$saved" ] && [ -n "$cleared" ] || { echo "$output"; return 1; }
+  [ "$copied" -lt "$saved" ]
+  [ "$saved" -lt "$cleared" ]
 }
 
 @test "recovery: declining the offer is a first-class answer — file kept, no failure tone, no prompts" {
@@ -151,7 +166,9 @@ spawn env -u CLAUDECODE -u CLAUDE_CODE -u CURSOR_AGENT -u CURSOR_TRACE_ID -u TER
 # input, so an answer sent in the µs between prompt-print and read-start is silently discarded
 # (measured — the race hung the wizard at the second prove-read).
 expect "Save it off this Mac now?" { send "y\r" }
+expect "Press Enter once it is saved" { sleep 1; send "\r" }
 expect "RECOVERY key (from where you saved it)" { sleep 1; send "\r" }
+expect "Press Enter once it is saved" { sleep 1; send "\r" }
 expect "RECOVERY key (from where you saved it)" { sleep 1; send "\r" }
 expect -ex {choose [1-4, Enter = 1]:} { send "3\r" }
 expect "name:" { send "CODA_API_TOKEN\r" }
@@ -189,6 +206,7 @@ set keyline ""
 while {[gets $fh l] >= 0} { if {[string match AGE-SECRET-KEY-* $l]} { set keyline $l } }
 close $fh
 send "y\r"
+expect "Press Enter once it is saved" { sleep 1; send "\r" }
 expect "RECOVERY key (from where you saved it)" { sleep 1; send -- "$keyline\r" }
 expect -ex {choose [1-4, Enter = 1]:} { send "1\r" }
 expect "Value for ANTHROPIC_API_KEY" { sleep 1; send "e2e-val-regression\r" }
