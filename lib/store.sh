@@ -58,6 +58,12 @@ store_rekey_state() {
 
 _store_recipients() {
   local pub rec kf p r derived
+  # An unfinished restore: the public keys may not match the store yet (a run stopped before it wrote
+  # recovery.pub), and re-encrypting now could drop the saved recovery key for good (R13-R1). Refuse.
+  if [ -e "$(agsec_config_dir)/.restore-pending" ]; then
+    agsec_warn "a restore is unfinished, so the public keys may not match the store yet. $(_store_fix "agent-secrets setup --restore")"
+    return 3
+  fi
   pub="$(agsec_age_pub_file)"; rec="$(agsec_config_dir)/recovery.pub"; kf="$(agsec_age_key_file)"
   [ -s "$pub" ] || return 1
   if [ "$(grep -c '[^[:space:]]' "$pub" 2>/dev/null)" -gt 1 ]; then

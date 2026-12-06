@@ -666,3 +666,24 @@ _old_mac_store() {  # → $old (dir with age.key, recovery.key, secrets.env), $k
   [[ "$output" == *"you restored with your RECOVERY key"* ]] || { echo "$output"; return 1; }
   [ "$(tr -d '[:space:]' <"$cfg/former-primary.pub")" = "$(age-keygen -y "$old/age.key")" ]
 }
+
+# Round 13 (R13-R1): a restore stopped after it wrote age.key but before the public keys (no age.pub on a
+# fresh Mac) must not let add or setup re-derive age.pub and re-encrypt the store to the primary alone,
+# which dropped the saved recovery key for good. Both refuse; the restore re-run finishes the repair.
+@test "an interrupted restore never lets add or setup drop the saved recovery key (R13-R1)" {
+  local old k1 r1 cfg="$AGENT_SECRETS_HOME/.config/secrets" before
+  _old_mac_store
+  mkdir -p "$cfg"; cp "$old/secrets.env" "$cfg/secrets.env"
+  grep '^AGE-SECRET-KEY-' "$old/age.key" >"$cfg/age.key"; chmod 600 "$cfg/age.key"
+  : >"$cfg/.restore-pending"                                     # stopped before age.pub / recovery.pub
+  before="$(shasum -a 256 <"$cfg/secrets.env")"
+  run bash -c "printf 'v' | bash '$REPO_ROOT/bin/agent-secrets' add SOME_NAME"
+  [ "$status" -ne 0 ] || { echo "add ran: $output"; return 1; }
+  run env -u CLAUDECODE -u CLAUDE_CODE AGENT_SECRETS_UNATTENDED=1 bash "$REPO_ROOT/bin/agent-secrets" setup </dev/null
+  [ "$(shasum -a 256 <"$cfg/secrets.env")" = "$before" ] || { echo "store re-encrypted: $output"; return 1; }
+  grep -qxF -- "$r1" <<<"$(bash -c ". '$REPO_ROOT/lib/common.sh'; . '$REPO_ROOT/lib/store.sh'; store_recorded_recipients")"
+  run bash -c "$(declare -f _restore_cli); _restore_cli <'$old/age.key'"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$(tr -d '[:space:]' <"$cfg/recovery.pub")" = "$r1" ]
+  [ ! -e "$cfg/.restore-pending" ]
+}

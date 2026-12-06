@@ -67,6 +67,9 @@ _key_ceremony() {
     # NOTE: do NOT sweep a lingering recovery.key here. A recovery.key on disk means a previous
     # run's handoff never VERIFIED (interrupt, or the user kept it) — deleting it would destroy a
     # possibly-unsaved private key (the F2 loss). Instead, resume the verified handoff below.
+    # An unfinished restore owns the key files: re-deriving age.pub here and re-encrypting would drop the
+    # saved recovery key (R13-R1). Only the restore may finish them.
+    [ ! -e "$cfg/.restore-pending" ] || agsec_die "a restore is unfinished — finish it first: agent-secrets setup --restore"
     [ -s "$pf" ] || age-keygen -y "$kf" >"$pf"      # re-derive the public recipient when it's absent
     ui_ok "key already exists — not minting a second one"; kc_write_selector; store_init
     if [ -s "$cfg/recovery.key" ]; then

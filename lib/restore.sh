@@ -78,6 +78,9 @@ _restore_repair_pubkeys() {
        fi ;;
   esac
   printf '%s\n' "$mine" | agsec_atomic_write "$pub" || { agsec_unlock "$lock"; agsec_warn "restore: cannot write $pub"; return 1; }
+  # Both public keys now match the store: from here an add may re-encrypt (store_init's canary seed below
+  # is one), so the unfinished-restore marker that makes every add refuse goes now, under the lock.
+  rm -f "$cfg/.restore-pending"
   agsec_unlock "$lock"
   recovery_set_aside_stray
   store_init >/dev/null
