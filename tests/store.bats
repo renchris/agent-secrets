@@ -380,3 +380,28 @@ _add_refused() {  # MESSAGE-FRAGMENT — add must fail naming it, store unchange
   run grep -c '^sops_age__list_[0-9]*__map_recipient=age1pq1' "$AGENT_SECRETS_HOME/.config/secrets/secrets.env"
   [ "$output" -eq 0 ]
 }
+
+# 2026-12-06 review P2: sops takes extra key groups from SOPS_PGP_FP, SOPS_KMS_ARN, SOPS_VAULT_URIS … on
+# every encrypt, whatever --config says. A Vault URI on loopback port 9 (refused, nothing external) makes
+# an encrypt that reads it fail; one that ignores it succeeds with age stanzas only.
+@test "add ignores sops key-source variables in the caller's environment (Vault, PGP, KMS, keyservice)" {
+  setup_store
+  run bash -c "printf '%s' '$FAKE_VALUE' | SOPS_VAULT_URIS=http://127.0.0.1:9/v1/transit/keys/x \
+    SOPS_KEYSERVICE=tcp://127.0.0.1:9 bash '$REPO_ROOT/bin/agent-secrets' add ENV_SOURCES"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  local store="$AGENT_SECRETS_HOME/.config/secrets/secrets.env"
+  [ "$(grep -c '^sops_[a-z0-9_]*__list_' "$store")" -eq "$(grep -c '^sops_age__list_' "$store")" ]
+}
+
+@test "the ciphertext assertion refuses a store wrapped to a non-age key group" {
+  setup_store
+  local cfg="$AGENT_SECRETS_HOME/.config/secrets"
+  printf 'X=v\n' >"$BATS_TEST_TMPDIR/plain"
+  _store_encrypt "$(_store_recipients)" "$BATS_TEST_TMPDIR/plain" "$BATS_TEST_TMPDIR/out"
+  _store_assert_ciphertext "$BATS_TEST_TMPDIR/plain" "$BATS_TEST_TMPDIR/out"
+  printf 'sops_pgp__list_0__map_fp=0123456789ABCDEF\n' >>"$BATS_TEST_TMPDIR/out"
+  run _store_assert_ciphertext "$BATS_TEST_TMPDIR/plain" "$BATS_TEST_TMPDIR/out"
+  [ "$status" -ne 0 ]
+  [ "$(store_foreign_key_groups "$BATS_TEST_TMPDIR/out")" -eq 1 ]
+  [ "$(store_foreign_key_groups "$cfg/secrets.env")" -eq 0 ]
+}

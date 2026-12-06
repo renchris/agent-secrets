@@ -93,7 +93,24 @@ _store_shred() { local f; for f in "$@"; do [ -e "$f" ] && rm -f "$f"; done; ret
 # `encrypted_regex` that matches no key, and then sops exits 0 with the values in PLAINTEXT. The
 # recipients are always passed explicitly, so no creation rule is ever needed here.
 _store_encrypt() {
-  sops --config /dev/null -e --input-type dotenv --output-type dotenv --age "$1" "$2" >"$3"
+  _store_sops_encrypt_env sops --config /dev/null -e --input-type dotenv --output-type dotenv --age "$1" "$2" >"$3"
+}
+
+# Run an encrypting sops with no key source but the --age flag. `--config /dev/null` covers .sops.yaml
+# only: sops also takes extra key groups from these variables on every encrypt (a PGP fingerprint, a KMS
+# ARN, a Vault URI, a remote keyservice), and each one alone would open the store, classical whatever
+# the age keys are. A sops user's shell profile commonly exports SOPS_PGP_FP or SOPS_KMS_ARN.
+_store_sops_encrypt_env() {
+  env -u SOPS_PGP_FP -u SOPS_KMS_ARN -u SOPS_GCP_KMS_IDS -u SOPS_AZURE_KEYVAULT_URLS -u SOPS_VAULT_URIS \
+    -u SOPS_HUAWEICLOUD_KMS_IDS -u SOPS_KEYSERVICE -u SOPS_ENABLE_LOCAL_KEYSERVICE -u SOPS_AGE_RECIPIENTS \
+    -u SOPS_CONFIG "$@"
+}
+
+# Number of key groups in a sops dotenv FILE that are not age (pgp, kms, gcp_kms, azure_kv, hc_vault, …).
+store_foreign_key_groups() {  # [FILE]
+  local f="${1:-$(agsec_store_file)}"
+  [ -s "$f" ] || { printf '0\n'; return 0; }
+  sed -n 's/^\(sops_[a-z0-9_]*__list_[0-9]*\)__map_.*/\1/p' "$f" 2>/dev/null | grep -v '^sops_age__' | sort -u | grep -c . || true
 }
 
 # Encrypt plaintext dotenv read from STDIN to OUT for an EXACT recipient list, with no plaintext file:
@@ -103,15 +120,17 @@ _store_encrypt() {
 # about). Needs sops >= 3.10.0 (stdin encrypt); the caller runs it under pipefail and checks a digest,
 # because a decrypt that dies mid-stream would otherwise feed a truncated plaintext.
 _store_reencrypt() {  # RECIPIENTS OUT
-  sops --config /dev/null encrypt --input-type dotenv --output-type dotenv \
+  _store_sops_encrypt_env sops --config /dev/null encrypt --input-type dotenv --output-type dotenv \
     --filename-override secrets.env --age "$1" >"$2"
 }
 
-# 0 iff OUT (a sops dotenv) carries ciphertext for every entry: a sops MAC, no non-metadata line without
-# an ENC[ value, and each NAME in the plaintext FILE present as NAME=ENC[…]. Reads names only.
+# 0 iff OUT (a sops dotenv) carries ciphertext for every entry: a sops MAC, no key group but age, no
+# non-metadata line without an ENC[ value, and each NAME in the plaintext FILE present as NAME=ENC[…].
+# Reads names only.
 _store_assert_ciphertext() {
   local plain="$1" out="$2" n
   grep -q '^sops_mac=ENC\[' "$out" 2>/dev/null || return 1
+  [ "$(store_foreign_key_groups "$out")" -eq 0 ] || return 1
   if grep -vE '^(#|$)|^sops_' "$out" | grep -vqE '^[A-Za-z_][A-Za-z0-9_]*=ENC\['; then return 1; fi
   while IFS= read -r n; do
     grep -q "^${n}=ENC\[" "$out" || return 1

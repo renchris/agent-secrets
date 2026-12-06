@@ -245,3 +245,11 @@ _key_class_row() {  # → $row = "status|detail" of the store "key class" row
   run bash "$REPO_ROOT/bin/agent-secrets" doctor --json
   printf '%s\n' "$output" | tail -1 | jq -e '.checks | map(select(.category=="store" and .check=="public key")) | .[0].status=="bad"' >/dev/null
 }
+
+@test "doctor key class: a store also wrapped to a PGP or KMS key group is bad, whatever its age keys" {
+  setup_store
+  printf 'sops_pgp__list_0__map_fp=0123456789ABCDEF\nsops_kms__list_0__map_arn=arn:aws:kms:x\n' \
+    >>"$AGENT_SECRETS_HOME/.config/secrets/secrets.env"
+  _key_class_row
+  [[ "$row" == "bad|"*"2 non-age key group"* ]] || return 1
+}

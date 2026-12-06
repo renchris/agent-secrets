@@ -209,14 +209,17 @@ _scan_rotate() {  # manifest.toml rotate_by scan — names + days only, never va
 
 # Key class of the store, from the recipients recorded in the file itself (public; no key needed).
 _check_key_class() {
-  local r n=0 pq=0 cl=0 pub
+  local r n=0 pq=0 cl=0 f pub
   while IFS= read -r r; do
     [ -n "$r" ] || continue
     n=$((n + 1))
     if [ "$(store_key_class "$r")" = pq ]; then pq=$((pq + 1)); else cl=$((cl + 1)); fi
   done < <(store_recorded_recipients)
   [ "$n" -gt 0 ] || return 0
-  if [ "$pq" -gt 0 ] && [ "$cl" -gt 0 ]; then
+  f="$(store_foreign_key_groups)"
+  if [ "$f" -gt 0 ]; then
+    _row store bad "key class" "the store is also wrapped to $f non-age key group(s) (PGP, KMS, Vault…), and each alone opens it — an old add ran with SOPS_PGP_FP or SOPS_KMS_ARN set. The next add re-encrypts to your age keys only"
+  elif [ "$pq" -gt 0 ] && [ "$cl" -gt 0 ]; then
     _row store bad "key class" "MIXED ($pq post-quantum, $cl classical) — the classical key alone opens the store. Make age.pub and recovery.pub the same class; the next add re-encrypts to them"
   elif [ "$pq" -gt 0 ]; then
     _row store ok "key class" "post-quantum (hybrid ML-KEM-768 + X25519)"

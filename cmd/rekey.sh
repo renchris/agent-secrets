@@ -66,7 +66,9 @@ _rk_class() {
     [ -n "$r" ] || continue
     n=$((n + 1)); [ "$(store_key_class "$r")" = pq ] && pq=$((pq + 1))
   done < <(store_recorded_recipients)
-  if [ "$n" -eq 0 ]; then printf 'unknown (no recipients recorded)\n'
+  local f; f="$(store_foreign_key_groups)"
+  if [ "$f" -gt 0 ]; then printf 'MIXED (%s post-quantum, %s classical, %s non-age key groups)\n' "$pq" "$((n - pq))" "$f"
+  elif [ "$n" -eq 0 ]; then printf 'unknown (no recipients recorded)\n'
   elif [ "$pq" -eq "$n" ]; then printf 'post-quantum (%s/%s)\n' "$pq" "$n"
   elif [ "$pq" -eq 0 ]; then printf 'classical (%s/%s)\n' "$n" "$n"
   else printf 'MIXED (%s post-quantum, %s classical)\n' "$pq" "$((n - pq))"; fi
