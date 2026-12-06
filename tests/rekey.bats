@@ -479,7 +479,7 @@ _kc_write_fails() {
   _answers 'y\n\n'
   run rk --finish
   [ "$status" -ne 0 ] || { echo "$output"; return 1; }
-  [[ "$output" == *"Keychain still holds the previous key"* ]] || return 1
+  [[ "$output" == *"the Keychain holds the previous key"* ]] || return 1
   [ -s "$CFG/age.key.legacy" ]
   [ -d "$CFG/.rekey" ]
   _answers ''
@@ -796,4 +796,14 @@ _rolled_back_mid_swap() {  # a rekey, then a rollback SIGKILLed after its key an
   run env PATH="$AGENT_SECRETS_HOME/clipbin:$PATH" bash "$REPO_ROOT/bin/agent-secrets" rekey
   [ "$status" -eq 1 ]
   [ "$(cat "$AGENT_SECRETS_HOME/clip")" = unrelated ]
+}
+
+@test "rekey refuses while a restore is unfinished (round-3 L4)" {
+  _classical
+  : >"$CFG/.restore-pending"
+  _answers 'y\n\n'
+  run rk
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"setup --restore"* ]] || return 1
+  [ ! -e "$CFG/.rekey" ]
 }

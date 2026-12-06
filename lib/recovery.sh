@@ -90,6 +90,8 @@ _recovery_handoff() {  # FILE [RESUME_CMD]
       unset pasted
       ui_ok "recovery key verified saved — removing the on-disk copy (offline is its home)"
       rm -f "$rec"
+      # The paste-back came from the password manager, so the clipboard holds the key again: clear it.
+      agsec_have pbcopy && { printf '' | pbcopy 2>/dev/null || true; }
       _recovery_restore_traps "$_prev_traps"
       return 0
     fi

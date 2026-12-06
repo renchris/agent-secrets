@@ -50,7 +50,7 @@ CFG="$(agsec_config_dir)"
 STAGE="$CFG/.rekey"            # 0700: staged keys, staged store, the pre-rekey snapshot, state markers
 LEGACY="$CFG/age.key.legacy"   # the previous primary identity, kept for rollback until --finish
 RK_LOCK="$CFG/.rekey.lock"     # held for the whole of a mutating run: one rekey, rollback or finish at a time
-RK_HELD=""
+RK_HELD="" RK_SWAP_MARK="" MODE_SUFFIX=""   # never inherited from the environment
 
 # --- small helpers ------------------------------------------------------------------------------------
 _rk_sha() { shasum -a 256 <"$1" 2>/dev/null | awk '{print $1}'; }
@@ -260,8 +260,7 @@ _rk_swap() {  # NEW_KEY PUB REC_PUB STAGED OK_KEYS BAD_KEYS
   local newkey="$1" pub="$2" recpub="$3" staged="$4" store kf lock recips
   store="$(agsec_store_file)"; kf="$(agsec_age_key_file)"; lock="$(_store_lock_dir)"
   recips="$pub${recpub:+,$recpub}"
-  _store_lock "agent-secrets rekey"
-  [ -z "${RK_SWAP_MARK:-}" ] || : >"$RK_SWAP_MARK"
+  _store_lock "agent-secrets rekey${MODE_SUFFIX:-}"
   trap 'agsec_unlock "$lock"; exit 130' INT
   trap 'agsec_unlock "$lock"; exit 143' TERM
   trap 'agsec_unlock "$lock"; exit 129' HUP
@@ -270,8 +269,10 @@ _rk_swap() {  # NEW_KEY PUB REC_PUB STAGED OK_KEYS BAD_KEYS
   if [ "$(_rk_recips_of "$store")" != "$(_rk_sorted "$recips")" ] \
      && { [ ! -s "$staged" ] || [ "$(_rk_sha "$store")" != "${RK_L0:-}" ]; }; then
     _rk_stage "$recips" "$staged" "$5" "$6" \
-      || { agsec_unlock "$lock"; agsec_die "the store changed while you were saving the key, and re-staging it failed — nothing live was changed. Re-run: agent-secrets rekey"; }
+      || { agsec_unlock "$lock"; agsec_die "the store changed while you were saving the key, and re-staging it failed — nothing live was changed. Re-run: agent-secrets rekey${MODE_SUFFIX:-}"; }
   fi
+  # Nothing live has changed up to here; a rollback marks itself from its first live change on.
+  [ -z "${RK_SWAP_MARK:-}" ] || : >"$RK_SWAP_MARK"
   # 1. Key file. The previous identity moves to its own file first; age.key is replaced in one rename, so
   #    there is never a moment without a key file.
   if ! cmp -s "$newkey" "$kf"; then
@@ -369,6 +370,8 @@ _rk_run() {
   _rk_gate ""
   _rk_preflight
   _rk_exclusive
+  [ ! -e "$CFG/.restore-pending" ] \
+    || agsec_die "a restore has not finished. Nothing was changed." 1 "agent-secrets setup --restore" "Finish it first with"
   ui_title "agent-secrets rekey"
   if [ -e "$STAGE/rolledback" ] || [ -e "$STAGE/rollingback" ]; then
     agsec_die "a rollback has not finished. Nothing was changed." 1 "agent-secrets rekey --rollback" "Finish it first with"

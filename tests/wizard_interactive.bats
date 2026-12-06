@@ -146,9 +146,11 @@ _until() { local _; for _ in $(seq 200); do eval "$1" && return 0; sleep 0.1; do
   printf '\n' >&5
   _h _until 'grep -q "RECOVERY key (from where you saved it)" "$AGENT_SECRETS_HOME/out"' || return 1
   _h [ ! -s "$AGENT_SECRETS_HOME/clip" ] || return 1                    # cleared before the paste-back
+  printf '%s' "$keyline" >"$AGENT_SECRETS_HOME/clip"                # copied back out of the password manager
   printf '%s\n' "$keyline" >&5
   wait "$HPID"
   grep -q "verified saved" "$AGENT_SECRETS_HOME/out"
+  [ ! -s "$AGENT_SECRETS_HOME/clip" ]                              # and not left there afterwards (M1)
 }
 
 @test "recovery: a hangup while the key is on the clipboard clears the clipboard (K5)" {
