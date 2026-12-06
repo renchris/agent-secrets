@@ -611,6 +611,11 @@ Sharing a value is the last resort. If they truly can't mint their own, re-run:
 - **Mandatory hybrid PQ on every share.** *Killed by disproportion:* the ≤180-day rotation window already
   bounds HNDL exposure; PQ adds a v1.3.0+ age requirement on both ends for a threat rotation already caps.
   Reserve `-pq` for blobs known to sit in retained chat beyond the window.
+  *CORRECTED (2026-12-05): both premises have moved. There is no ≤180-day key-rotation window (`rotate`
+  is reserved; `rotate_by` tracks secrets, not keys), and age v1.4.0 made hybrid keys its default and
+  warns on every classical recipient. New stores now mint hybrid keys, and `share` names the recipient's
+  key class and notes a classical one, without refusing it
+  (`docs/research/post-quantum-readiness-2026-12-05.md` §4.6, §5).*
 - **A network-fetched provider capability table.** *Killed by the zero-network invariant:* any freshness
   mechanism is a network dependency the design forbids. A hardcoded, knowingly-stale table + a "confirm you
   checked" human step is the honest ceiling.

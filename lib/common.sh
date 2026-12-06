@@ -62,7 +62,7 @@ AGENT_SECRETS_CANARY_PLACEHOLDER="canary-INERT-arm-me-with-a-real-tripwire-token
 # apiKeyHelper never silently feeds a placeholder credential (a non-empty value passes the naive
 # "returns a credential" check). Names-only: comparing against this known constant leaks nothing.
 AGENT_SECRETS_UNATTENDED_PLACEHOLDER="unattended-placeholder-value"
-AGENT_SECRETS_ROTATE_DAYS_DEFAULT=180                 # age key rotation cadence
+AGENT_SECRETS_ROTATE_DAYS_DEFAULT=180                 # default rotate_by for each SECRET (days); not an age-key rotation
 AGSEC_SHARE_ENVELOPE_VERSION="v1"                     # colleague-share envelope; receive rejects unknown versions
 AGENT_SECRETS_DISCOVERY_MARKER="agent-secrets"        # marker for the opt-in ~/.claude/CLAUDE.md discovery block (install writes, doctor greps, uninstall strips)
 # Private-key SHAPE (ERE), not a bare prefix: classical AGE-SECRET-KEY-1…, hybrid AGE-SECRET-KEY-PQ-1…,

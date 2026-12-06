@@ -40,11 +40,11 @@ If your network filters egress (Cisco Umbrella, Zscaler, a TLS-inspecting proxy)
 | Host | Why |
 |---|---|
 | `raw.githubusercontent.com` | fetches `install.sh` |
-| `github.com`, `objects.githubusercontent.com` | the pinned release tarball **and** the pinned `age` / `sops` / `gum` / `jq` static binaries (all GitHub Releases 302-redirect to `objects.githubusercontent.com` — allow it, not just `github.com`) |
+| `github.com`, `objects.githubusercontent.com` | the pinned release tarball **and** the pinned `age` / `sops` / `jq` static binaries (all GitHub Releases 302-redirect to `objects.githubusercontent.com` — allow it, not just `github.com`) |
 | `github.com/Homebrew`, `formulae.brew.sh`, `ghcr.io` | **only if Homebrew is already installed** — an accelerator. The installer needs no Homebrew and no `sudo`; without brew it uses the pinned downloads above. |
 | `canarytokens.org` | runtime only, and only if you arm the in-store canary with a token you mint there |
 
-**No Homebrew, no `sudo`.** The toolchain (`age`, `sops`, `gum`, `jq`) is resolved without admin: any
+**No Homebrew, no `sudo`.** The toolchain (`age`, `sops`, `jq`) is resolved without admin: any
 copy already on your `PATH` is reused, Homebrew is used only if it's already present, and otherwise the
 installer downloads **pinned, SHA-256-verified** static binaries into `~/.agent-secrets/vendor/`. If a
 strict binary-allowlisting agent (Santa / EDR in lockdown) blocks un-notarized binaries, it blocks
@@ -58,7 +58,7 @@ installs it into the System keychain) system `curl` validates the inspected TLS 
 **Internal mirror / air-gapped (no public egress):** mirror the release assets (`install.sh` +
 `agent-secrets-v0.1.1.tar.gz` + `.sha256`, under a `releases/download/v0.1.1/` path) onto your
 internal Git / Artifactory / Nexus, fetch `install.sh` from there, and point it back at the mirror.
-To also mirror the toolchain, host the `age` / `sops` / `gum` / `jq` release assets under the same
+To also mirror the toolchain, host the `age` / `sops` / `jq` release assets under the same
 `<org>/<repo>/releases/download/<tag>/` layout and set `AGENT_SECRETS_DEPS_BASE_URL`:
 
 ```sh
@@ -123,6 +123,23 @@ file — that dumps the decrypted secret straight to disk, exactly the leak this
 prevent. `receive` decrypts only into a private `0600` temp inside the encrypted-config dir that is
 removed the instant the value lands in their sops store (on a FileVault volume `rm` gives cryptographic
 erasure) — no durable plaintext file to forget, and nothing in their scrollback, stdout, or argv.
+
+### Are my secrets safe against a quantum computer?
+
+For the copies that matter, yes on a new install. `setup` gives a new store **post-quantum hybrid**
+keys (ML-KEM-768 + X25519, an `age1pq1…` public key), whichever `age` version you have. That protects
+the copies that leave your Mac without the key: your `backup` repository and any `share` blob sitting in
+chat history. It changes nothing for the store on your Mac, where the key sits beside the ciphertext.
+
+Three things to know:
+
+- **A store made before this keeps classical keys** and works exactly as before. `agent-secrets doctor`
+  shows which you have; an attended re-key is planned.
+- **A copy already made under classical keys stays classical.** Old backup commits and blobs you already
+  sent cannot be re-encrypted after the fact. If one of those secrets matters, rotate it at the provider:
+  that is the only thing that retires a copy that already left.
+- **Sending to a post-quantum key needs `age` 1.3.0 or later** on the sender's Mac (agent-secrets
+  installs it). `share` tells you when the person you are sending to has a classical key; it still sends.
 
 ### How do I remove everything?
 

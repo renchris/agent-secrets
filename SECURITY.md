@@ -30,17 +30,19 @@ and returned to Claude Code's `apiKeyHelper` on demand — and never to a termin
   this, and the canary to detect a whole-store sweep — but a package that survives to runtime still
   executes with the injected environment. This is bounded and detected, not eliminated.
 - **Toolchain provenance (no-Homebrew install).** When neither Homebrew nor an existing copy is
-  present, the installer downloads `age`, `sops`, `gum`, and `jq` as static binaries and verifies each
+  present, the installer downloads `age`, `sops`, and `jq` as static binaries and verifies each
   against a **SHA-256 digest pinned in `lib/deps.sh`** (fail-closed — a mismatch aborts, and a custom
   `AGENT_SECRETS_DEPS_BASE_URL` mirror cannot substitute a different binary because the pin, not the
   mirror's own checksum file, is the check). Honest ceiling: those pins are the maintainer's assertion
-  of the correct bytes. `sops`/`gum`/`jq` publish upstream checksums (and cosign/attestation) the pins
-  were cross-checked against; **`age` publishes no signed checksums**, so its pin is trust-on-first-pin.
+  of the correct bytes. `sops`/`jq` publish upstream checksums (and cosign/attestation) the pins were
+  cross-checked against. `age` publishes no checksum file, but its releases from v1.3.1 on carry a
+  Sigsum transparency-log `.proof` per asset; the pinned v1.3.1 digest matches GitHub's published
+  asset digest and that proof's leaf signature (checked 2026-12-05).
   A downloaded unsigned Go binary runs because `curl` sets no `com.apple.quarantine` xattr (Gatekeeper
   is never consulted); a binary-allowlisting agent (Santa/EDR lockdown) will block it — as it would a
   Homebrew bottle — and the installer fails loud rather than working around it.
 - **No free-tier audit trail.** The $0 design has no per-access log. Detection rests on the in-store
-  canary, firewall egress logs, and short key-rotation windows. A real audit trail requires the
+  canary, firewall egress logs, and short secret-rotation windows. A real audit trail requires the
   paid upgrade path (1Password Business Events API).
 - **Exfiltration via an allowed host.** The egress allowlist (below) and any system-wide firewall
   bound where a compromised agent can send data, but cannot stop exfiltration through a host the agent
@@ -174,8 +176,9 @@ read from the `0600` file in-process and handed to `security -i` on stdin, so it
 on the clipboard, or on a terminal (primary custody; prompt-free thereafter). If that write does not
 take, custody stays on the `0600` FileVault-backed file — a normal, `doctor`-tracked state shown as
 "file custody", fully supported, not an outage; `setup --keychain` retries. Only the test mode
-(`AGENT_SECRETS_UNATTENDED`) deliberately skips the Keychain. Rotate the key every 180 days
-(tracked by a `rotate_by` row and the weekly smoke job). Your **recovery key** (a second age
+(`AGENT_SECRETS_UNATTENDED`) deliberately skips the Keychain. There is no age-key rotation command
+yet (`rotate` is a reserved, refused verb); a manifest `rotate_by` row tracks when to rotate each
+**secret** at its provider, not the key. Your **recovery key** (a second age
 recipient) is what makes a full-machine restore possible — the `agent-secrets setup --restore` path
 (paste the saved key over a restored store copy) and the documented restore drill verify it. An
 attended setup offers to save it off-machine on the spot; a headless setup **keeps it on disk**
@@ -190,6 +193,26 @@ secret enters only via `--import-env` from a variable already in the caller's en
 moves `${!NAME}` → pipe → store, never argv), and the output is names, paths and status. Nothing in
 that path reaches a file descriptor the harness records, so the refusal's premise is gone and an agent
 may run it. `share` keeps its refusal: it extracts a plaintext value by design.
+
+## Post-quantum keys — what they protect, and what they do not
+
+A new store gets **post-quantum hybrid** keys (ML-KEM-768 + X25519, `age1pq1…` recipients), chosen by
+`setup` itself rather than by whichever `age` is on `PATH`. `doctor` shows the store's key class.
+
+- **What they protect:** copies of the ciphertext that leave the Mac **without** the private key — the
+  `backup` repository and `share` blobs pasted into chat. Those are what an attacker can record now and
+  try to decrypt later with a quantum computer ("harvest now, decrypt later").
+- **What they do not:** the local store. The `0600` key file and the Keychain item sit beside the
+  ciphertext, so anything that can read the store can read the key (the honest ceiling above), whatever
+  the key class. Nor do they change the symmetric layers (sops AES-256-GCM, age ChaCha20-Poly1305).
+- **Recorded copies stay what they were.** A backup commit or share blob made under classical (X25519)
+  keys stays X25519-wrapped forever; re-encrypting the store later does not reach it. **Only rotating the
+  secret at its provider retires a copy that already left.** A store created before post-quantum keys
+  keeps working unchanged on classical keys; `doctor` names it, and an attended re-key is planned.
+- **Never mixed.** A store's two keys must be the same class: a classical key beside a post-quantum one
+  would open the store alone, so `add` refuses that set.
+- **Sharing.** `share` names the recipient's key class in its confirm and notes a classical recipient
+  once; it does not refuse one. A colleague sending to your `age1pq1…` key needs `age` 1.3.0 or later.
 
 ## Reporting a vulnerability
 
