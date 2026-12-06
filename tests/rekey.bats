@@ -851,14 +851,17 @@ _rolled_back_mid_swap() {  # a rekey, then a rollback SIGKILLed after its key an
   run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   : >"$CFG/.restore-pending"
-  local before; before="$(shasum -a 256 <"$CFG/age.key")"
+  local before; before="$(_snap)"
   _answers 'y\n\n'
   run bash "$REPO_ROOT/bin/agent-secrets" rekey --rollback
   [ "$status" -ne 0 ] && [[ "$output" == *"setup --restore"* ]] || { echo "rollback: $output"; return 1; }
   _answers 'y\n\n'
   run bash "$REPO_ROOT/bin/agent-secrets" rekey --finish
   [ "$status" -ne 0 ] && [[ "$output" == *"setup --restore"* ]] || { echo "finish: $output"; return 1; }
-  [ "$(shasum -a 256 <"$CFG/age.key")" = "$before" ] && [ -e "$CFG/.rekey/swapped" ]
+  # Every key file, public key, .sops.yaml and the store unchanged. Separate statements: a failing first
+  # operand of a mid-test `&&` fails nothing (R15-K1).
+  [ "$(_snap)" = "$before" ] || { echo "the config dir changed"; return 1; }
+  [ -e "$CFG/.rekey/swapped" ]
   run bash "$REPO_ROOT/bin/agent-secrets" rekey --check
   [[ "$output" == *"A restore has not finished"* ]] || { echo "$output"; return 1; }
 }
