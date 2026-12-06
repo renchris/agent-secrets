@@ -32,6 +32,9 @@ printf '%sYour age recipient (public key — safe to share):%s\n' "$E_BOLD" "$E_
 printf '%s\n' "$recip"
 agsec_plan "fingerprint: $fp"   # an ID, so never faint
 agsec_note "hand this to whoever will \`share\` a secret with you — it carries no secret."
+case "$recip" in
+  age1pq1*) agsec_note "post-quantum key: the sender needs age >= 1.3.0 (agent-secrets installs it; age 1.2.x cannot encrypt to it)." ;;
+esac
 
 if [ "$copy" -eq 1 ]; then
   if agsec_have pbcopy; then

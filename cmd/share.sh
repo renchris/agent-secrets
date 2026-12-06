@@ -9,6 +9,8 @@ case "${1:-}" in -h|--help) . "$AGENT_SECRETS_LIB/help.sh"; agsec_help_render sh
 . "$AGENT_SECRETS_LIB/store.sh"
 # shellcheck source=lib/ladder.sh
 . "$AGENT_SECRETS_LIB/ladder.sh"
+# shellcheck source=lib/deps.sh
+. "$AGENT_SECRETS_LIB/deps.sh"
 
 # --- parse ----------------------------------------------------------------------
 name="" to="" singleton="" verify="" sign="" rename=""
@@ -113,6 +115,10 @@ case "$to" in
       || agsec_die "share: $ghuser has no age-usable public keys on GitHub (empty/cert/FIDO2-only) — ask them to run 'agent-secrets pubkey' and paste the age1… string"
     recip="$(cat "$usable")"; label="$ghuser"; age_args=(-R "$usable")
     agsec_warn ".keys returns ALL of $ghuser's authorized keys — the blob is decryptable by any of them; prefer a native age1… recipient" ;;
+  age1pq1*|age1tagpq1*)
+    # A post-quantum recipient is ~1959 chars: show its head and tail; the fingerprint carries identity.
+    case "$to" in age1pq1*) label="age1pq1…${to: -8}" ;; *) label="age1tagpq1…${to: -8}" ;; esac
+    recip="$to"; age_args=(-r "$recip") ;;
   age1*)
     recip="$to"; label="$to"; age_args=(-r "$recip") ;;
   ssh-*)
@@ -124,17 +130,39 @@ esac
 # fingerprint of the resolved recipient (round-trips the resolved key into the confirm; §4 paste-fidelity)
 fingerprint="$(printf '%s' "$recip" | agsec_digest)"
 
+# --- key class: post-quantum (hybrid ML-KEM-768 + X25519) or classical -----------------------------
+# A share blob is the one copy that leaves the Mac without its key and may sit in chat history, which is
+# exactly what a post-quantum key protects. github: keys must ALL be post-quantum to count as one.
+recip_pq=0
+case "$recip" in age1pq1*|age1tagpq1*) recip_pq=1 ;; esac
+if [ "${to%%:*}" = github ]; then recip_pq=0; grep -qv '^age1pq1' "$usable" || recip_pq=1; fi
+if [ "$recip_pq" = 1 ]; then
+  key_class="post-quantum key"
+  # Encrypting TO a post-quantum key needs age >= 1.3.0 here; fail before the confirm, not after it.
+  deps_age_pq_ok || agsec_die "share: your age ($(command -v age)) cannot encrypt to a post-quantum key (needs age >= 1.3.0). Re-run the installer (it vendors age $DEPS_AGE_VER), or: brew upgrade age"
+else
+  key_class="classical key"
+  agsec_note "\"$label\" is a classical (not post-quantum) key: a blob that stays in chat history could be opened by a future quantum computer. A post-quantum key from \`agent-secrets pubkey\` (age >= 1.3) avoids that."
+fi
+
 # --- 7. the ONE confirm (from confirm_src; skipped only under AGENT_SECRETS_UNATTENDED) ---
 if [ -z "${AGENT_SECRETS_UNATTENDED:-}" ]; then
-  printf 'Share the VALUE of %s → "%s" (%s)? [y/N] ' "$name" "$label" "$fingerprint" >&2
+  printf 'Share the VALUE of %s → "%s" (%s, %s)? [y/N] ' "$name" "$label" "$fingerprint" "$key_class" >&2
   read -r _ans < "$confirm_src" || _ans=""
   case "$_ans" in [yY]*) : ;; *) agsec_canceled "aborted — nothing shared (canceled; nothing was changed)" ;; esac
 fi
 
 # --- 8. encrypt (value: STDIN → age → armor; never argv/var/stdout) -------------
 armor="$workdir/blob.age"
-store_extract "$name" | age "${age_args[@]}" -a >"$armor" \
-  || agsec_die "share: age encryption failed"
+# age >= 1.4.0 warns on stderr for a classical recipient; the line above already said so, once, in our
+# words, so silence the duplicate on THIS call only (an older age ignores the variable).
+if [ "$recip_pq" = 1 ]; then
+  store_extract "$name" | age "${age_args[@]}" -a >"$armor" \
+    || agsec_die "share: age encryption failed"
+else
+  store_extract "$name" | AGE_PQC_WARNINGS=SILENCE_I_KNOW_ITS_NOT_SAFE age "${age_args[@]}" -a >"$armor" \
+    || agsec_die "share: age encryption failed"
+fi
 
 # --- 9. digest over base64-DECODED ciphertext (reflow-stable) -------------------
 digest="$(sed -n '/-----BEGIN AGE ENCRYPTED FILE-----/,/-----END AGE ENCRYPTED FILE-----/p' "$armor" \

@@ -383,3 +383,41 @@ EOF
   [[ "$mm_pty" != *"Share the VALUE"* ]] || return 1
   [[ "$mm_pty" != *"BEGIN AGE ENCRYPTED FILE"* ]] || return 1
 }
+
+# Task 1.6: the confirm names the recipient's key class; a classical recipient gets ONE informational
+# line (ours), never age 1.4.0's duplicate warning, and never a refusal.
+@test "a post-quantum recipient: the confirm says so, the label is shortened, no classical note" {
+  _share_fixture; _confirm y
+  [[ "$RECIP" == age1pq1* ]] || return 1
+  _sh TEAM_WEBHOOK_SECRET --to "$RECIP"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"post-quantum key)? [y/N]"* ]] || return 1
+  [[ "$output" == *"\"age1pq1…${RECIP: -8}\""* ]] || return 1
+  [[ "$output" != *"$RECIP"* ]] || return 1                   # the 1959-char key is not echoed whole
+  [[ "$output" != *"classical (not post-quantum)"* ]] || return 1
+  [[ "$output" == *"BEGIN AGENT-SECRETS SHARE v1"* ]] || return 1
+}
+
+@test "a classical recipient: one informational line, the confirm says classical, still shared" {
+  _share_fixture; _confirm y
+  local classical; age-keygen -pq=false -o "$BATS_TEST_TMPDIR/c.key" 2>/dev/null
+  classical="$(age-keygen -y "$BATS_TEST_TMPDIR/c.key")"
+  _sh TEAM_WEBHOOK_SECRET --to "$classical"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"classical key)? [y/N]"* ]] || return 1
+  [ "$(printf '%s\n' "$output" | grep -c 'classical (not post-quantum)')" -eq 1 ]
+  [[ "$output" != *"age: warning"* ]] || return 1             # age >= 1.4.0's duplicate is silenced
+  [[ "$output" == *"BEGIN AGENT-SECRETS SHARE v1"* ]] || return 1
+}
+
+@test "a post-quantum recipient with an age that cannot use it fails before the confirm" {
+  _share_fixture; _confirm y
+  local shim="$BATS_TEST_TMPDIR/oldage" real; mkdir -p "$shim"; real="$(command -v age-keygen)"
+  printf '#!/bin/sh\ncase "$1" in --help|-h) echo "Usage: age-keygen [-o OUTPUT]" >&2; exit 0;; esac\nexec "%s" "$@"\n' "$real" >"$shim/age-keygen"
+  chmod +x "$shim/age-keygen"
+  PATH="$shim:$PATH" _sh TEAM_WEBHOOK_SECRET --to "$RECIP"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"cannot encrypt to a post-quantum key"* ]] || return 1
+  [[ "$output" != *"[y/N]"* ]] || return 1
+  [[ "$output" != *"BEGIN AGE ENCRYPTED FILE"* ]] || return 1
+}

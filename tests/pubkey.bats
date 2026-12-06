@@ -111,3 +111,17 @@ load mode_matrix
   [ "$mm_status" -eq 2 ]
   [[ "$mm_pty" == *"Unknown option '--json' for pubkey."* ]] || return 1
 }
+
+@test "pubkey names the sender's age requirement for a post-quantum key" {
+  setup_store
+  run agsec pubkey
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"age >= 1.3.0"* ]] || return 1
+}
+
+@test "pubkey adds no sender requirement for a classical key" {
+  setup_store classical
+  run agsec pubkey
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"age >= 1.3.0"* ]] || return 1
+}
