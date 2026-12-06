@@ -261,7 +261,7 @@ _check_key_class() {
   elif [ "$(store_rekey_state)" = midswap ]; then
     _row store attn "rekey" "a rekey was interrupted mid-swap (live keys partly changed); resume it in a terminal" core "agent-secrets rekey"
   elif [ "$(store_rekey_state)" = staged ]; then
-    _row store attn "rekey" "a rekey is staged but nothing live changed; resume it in a terminal, or discard it (rm -rf $stage)" core "agent-secrets rekey"
+    _row store attn "rekey" "a rekey is staged but nothing live changed; resume it in a terminal, or discard it (rm -rf \"$stage\")" core "agent-secrets rekey"
   elif [ -e "$(agsec_config_dir)/age.key.legacy" ] && [ -e "$stage/swapped" ]; then
     _row store attn "previous key" "kept after a rekey so --rollback works; delete it once all is well" optional "agent-secrets rekey --finish"
   elif [ -e "$(agsec_config_dir)/age.key.legacy" ]; then
