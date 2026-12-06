@@ -446,3 +446,11 @@ EOF
   [[ "$output" != *"age: warning"* ]] || return 1
   [[ "$output" == *"BEGIN AGENT-SECRETS SHARE v1"* ]] || return 1
 }
+
+@test "a truncated post-quantum recipient is named malformed, not blamed on age's version (S6)" {
+  _share_fixture; _confirm y
+  _sh TEAM_WEBHOOK_SECRET --to "${RECIP:0:1500}"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"malformed"* ]] || { echo "$output"; return 1; }
+  [[ "$output" != *"needs age >= 1.3.0"* ]] || return 1
+}

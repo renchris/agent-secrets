@@ -141,7 +141,14 @@ if [ "$recip_pq" = 1 ]; then
   # Encrypting TO a post-quantum key needs age >= 1.3.0 here; fail before the confirm, not after it. Probe
   # the `age` that will encrypt, with these recipients and an empty input (public data only): age-keygen
   # may come from another install on PATH.
-  printf '' | age "${age_args[@]}" >/dev/null 2>&1 || agsec_die "share: your age ($(command -v age)) cannot encrypt to a post-quantum key (needs age >= 1.3.0). Re-run the installer (it vendors age $DEPS_AGE_VER), or: brew upgrade age"
+  # A malformed recipient (a key clipped by a chat client) is named as such, not blamed on age's version.
+  if ! probe_err="$(printf '' | age "${age_args[@]}" 2>&1 >/dev/null)"; then
+    case "$probe_err" in
+      *"malformed recipient"*|*"invalid checksum"*)
+        agsec_die "share: age rejects the recipient key as malformed (truncated or mistyped?). Ask for it again: agent-secrets pubkey prints it in one piece" ;;
+    esac
+    agsec_die "share: your age ($(command -v age)) cannot encrypt to a post-quantum key (needs age >= 1.3.0). Re-run the installer (it vendors age $DEPS_AGE_VER), or: brew upgrade age"
+  fi
 else
   key_class="classical key"
   agsec_note "\"$label\" is a classical (not post-quantum) key: a blob that stays in chat history could be opened by a future quantum computer. A post-quantum key from \`agent-secrets pubkey\` (age >= 1.3) avoids that."
