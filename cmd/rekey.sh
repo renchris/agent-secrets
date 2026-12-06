@@ -75,17 +75,15 @@ _rk_class() {
 }
 _rk_live_is_pq() { case "$(_rk_class)" in post-quantum*) return 0 ;; esac; return 1; }
 
-# Decrypt a store with exactly the identities in $IDS (no Keychain, no caller-provided age key), so the
+# Decrypt a store with exactly the identities in $IDS (no Keychain, no caller or default key source), so the
 # result does not depend on which custody sink holds which key mid-swap.
 _rk_decrypt() {  # STORE
-  env -u SOPS_AGE_KEY -u SOPS_AGE_KEY_CMD -u SOPS_AGE_SSH_PRIVATE_KEY_FILE SOPS_AGE_KEY_FILE="$IDS" \
-    sops -d --input-type dotenv --output-type dotenv "$1"
+  store_decrypt_with "$IDS" "$1"
 }
 # The plaintext digest of STORE as KEYFILE alone opens it; non-zero (and no digest) when it cannot.
 _rk_digest() {  # STORE KEYFILE
   ( set -o pipefail
-    env -u SOPS_AGE_KEY -u SOPS_AGE_KEY_CMD -u SOPS_AGE_SSH_PRIVATE_KEY_FILE SOPS_AGE_KEY_FILE="$2" \
-      sops -d --input-type dotenv --output-type dotenv "$1" 2>/dev/null | shasum -a 256 | awk '{print $1}' )
+    store_decrypt_with "$2" "$1" 2>/dev/null | shasum -a 256 | awk '{print $1}' )
 }
 
 # Gather every identity line this run may need into $IDS: the live key, the staged new key, the legacy key.

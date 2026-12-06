@@ -138,6 +138,20 @@ _store_assert_ciphertext() {
   return 0
 }
 
+# Decrypt sops dotenv STORE to stdout with the identities in KEYFILE and nothing else. Unsetting the
+# SOPS_AGE_* variables is not enough: sops also loads its default keys.txt (under $XDG_CONFIG_HOME or
+# ~/Library/Application Support) and ~/.ssh/id_ed25519 / id_rsa, so HOME and XDG_CONFIG_HOME point at an
+# empty directory for this one process. VALUES on stdout: callers digest or re-encrypt, never print.
+store_decrypt_with() {  # KEYFILE STORE
+  local empty rc=0
+  empty="$(mktemp -d "${TMPDIR:-/tmp}/agsec-nokeys.XXXXXX")" || return 1
+  env -u SOPS_AGE_KEY -u SOPS_AGE_KEY_CMD -u SOPS_AGE_SSH_PRIVATE_KEY_FILE -u SOPS_KEYSERVICE \
+    HOME="$empty" XDG_CONFIG_HOME="$empty" SOPS_AGE_KEY_FILE="$1" \
+    sops -d --input-type dotenv --output-type dotenv "$2" || rc=$?
+  rmdir "$empty" 2>/dev/null || true
+  return "$rc"
+}
+
 # Decrypt the whole store to a plaintext dotenv on stdout (VALUES present — internal use only,
 # never surfaced to a terminal; consumers are store_has/store_names/store_add which never echo).
 _store_decrypt() {

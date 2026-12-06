@@ -382,3 +382,16 @@ _race_wait() {
   [ "$(_names_with "$CFG/age.key" | grep -x 'RACE\|API_TOKEN' | sort)" = "$want" ]
   [ "$(_names_with "$AGENT_SECRETS_HOME/old-recovery.key" | grep -x 'RACE\|API_TOKEN' | sort)" = "$want" ]
 }
+
+@test "rekey: per-key checks ignore sops's default keys.txt, so a classical key kept there cannot block rollback" {
+  _classical
+  _answers 'y\n'
+  run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -eq 0 ]
+  mkdir -p "$AGENT_SECRETS_HOME/xdg/sops/age"
+  cp "$AGENT_SECRETS_HOME/old-primary.key" "$AGENT_SECRETS_HOME/xdg/sops/age/keys.txt"
+  _answers ''
+  run env XDG_CONFIG_HOME="$AGENT_SECRETS_HOME/xdg" bash "$REPO_ROOT/bin/agent-secrets" rekey --rollback
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$(_count "$CFG/secrets.env")" = "2 0" ]
+}
