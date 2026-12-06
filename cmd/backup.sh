@@ -162,6 +162,26 @@ else
   agsec_receipt "encrypted store backed up to $REPO (ciphertext only)"
 fi
 
+# History check, names and counts only: how many commits of the backup still hold a store wrapped to keys
+# other than this store's current ones (a rekey cannot reach them; rotating a secret at its provider is
+# what retires an old copy). Reads public recipient lines from the clone's history; nothing is decrypted.
+_backup_retired_report() {
+  local cur c r total=0 old=0 classical=0
+  cur="$(store_recorded_recipients | sort)"
+  [ -n "$cur" ] || return 0
+  while IFS= read -r c; do
+    r="$(git -C "$stage" show "$c:secrets.env" 2>/dev/null | sed -n 's/^sops_age__list_[0-9]*__map_recipient=//p' | sort)"
+    [ -n "$r" ] || continue
+    total=$((total + 1))
+    [ "$r" != "$cur" ] || continue
+    old=$((old + 1))
+    grep -qv '^age1\(tag\)\{0,1\}pq1' <<<"$r" && classical=$((classical + 1))
+  done < <(git -C "$stage" rev-list HEAD -- secrets.env 2>/dev/null)
+  [ "$old" -gt 0 ] || return 0
+  agsec_receipt_attn "backup history: $old of $total commits hold the store wrapped to keys other than your current ones ($classical with a classical key). Those copies stay readable by the old keys; only rotating a secret at its provider retires them."
+}
+_backup_retired_report
+
 # Record the target so doctor can report the off-machine second copy.
 printf '%s\n' "$REPO" | agsec_atomic_write "$marker" || agsec_die "could not record the backup target in $marker"
 printf '%s\n' "$REPO"

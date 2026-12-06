@@ -492,3 +492,24 @@ SH
   [[ "$output" == *"private age key material"* ]] || { echo "$output"; return 1; }
   _rm_remote
 }
+
+@test "backup reports how many history commits are wrapped to keys other than the current ones (counts only)" {
+  setup_store classical
+  _mk_remote
+  run agsec backup --repo me/store --yes
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"backup history:"* ]] || return 1          # one commit, current keys: nothing to say
+  # New keys, as a rekey leaves them: re-encrypt the store to a fresh post-quantum pair.
+  local cfg; cfg="$(agsec_config_dir)"
+  age-keygen -pq -o "$BATS_TEST_TMPDIR/k.key" 2>/dev/null; age-keygen -pq -o "$BATS_TEST_TMPDIR/r.key" 2>/dev/null
+  _store_decrypt 2>/dev/null | sops --config /dev/null encrypt --input-type dotenv --output-type dotenv \
+    --filename-override secrets.env --age "$(age-keygen -y "$BATS_TEST_TMPDIR/k.key"),$(age-keygen -y "$BATS_TEST_TMPDIR/r.key")" >"$cfg/s.new"
+  mv "$cfg/s.new" "$cfg/secrets.env"
+  cp "$BATS_TEST_TMPDIR/k.key" "$cfg/age.key"; age-keygen -y "$cfg/age.key" >"$cfg/age.pub"; age-keygen -y "$BATS_TEST_TMPDIR/r.key" >"$cfg/recovery.pub"
+  run agsec backup --repo me/store --yes
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"backup history: 1 of 2 commits"* ]] || { echo "$output"; return 1; }
+  [[ "$output" == *"(1 with a classical key)"* ]] || return 1
+  [[ "$output" != *"AGE-SECRET-KEY-"* ]] || return 1
+  _rm_remote
+}
