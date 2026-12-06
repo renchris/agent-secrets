@@ -464,3 +464,10 @@ _add_refused() {  # MESSAGE-FRAGMENT — add must fail naming it, store unchange
   printf '%s\n%s\n' "$r" "$r" >"$rec"
   _add_refused "holds more than one key"
 }
+
+@test "add names a key file holding two private keys instead of calling age.pub stale" {
+  setup_store
+  age-keygen -pq -o "$BATS_TEST_TMPDIR/x.key" 2>/dev/null
+  grep '^AGE-SECRET-KEY-' "$BATS_TEST_TMPDIR/x.key" >>"$AGENT_SECRETS_HOME/.config/secrets/age.key"
+  _add_refused "holds more than one private key"
+}

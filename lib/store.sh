@@ -40,6 +40,10 @@ _store_recipients() {
     return 3
   fi
   p="$(tr -d '[:space:]' <"$pub")"
+  if [ -s "$kf" ] && [ "$(grep -c '^AGE-SECRET-KEY-' "$kf" 2>/dev/null)" -gt 1 ]; then
+    agsec_warn "$kf holds more than one private key; it must hold only yours (age-keygen -y would print a public key for each, so age.pub can never match). Fix: keep only the key whose public half is in $pub"
+    return 3
+  fi
   if [ -s "$kf" ]; then
     # An unreadable key (or an age too old for its class) skips this check; decrypt reports that itself.
     derived="$(age-keygen -y "$kf" 2>/dev/null | tr -d '[:space:]')" || derived=""
