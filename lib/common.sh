@@ -296,7 +296,12 @@ agsec_synthetic_store() {
   local h real root d t ok="" errs
   root="${AGSEC_SELF_ROOT:-/nonexistent-agsec}"
   [ -f "$root/tests/test_helper.bash" ] || return 1
-  h="$(cd -P "${AGENT_SECRETS_HOME:-/nonexistent-agsec}" 2>/dev/null && pwd -P)" || return 1
+  # The home vetted must be the one every command then uses (agsec_home): an absolute path with no newline,
+  # resolved with CDPATH cleared (a relative home under CDPATH, or `-` for $OLDPWD, would vet a decoy).
+  case "${AGENT_SECRETS_HOME:-}" in /*) ;; *) return 1 ;; esac
+  case "$AGENT_SECRETS_HOME" in *$'\n'*) return 1 ;; esac
+  h="$(CDPATH='' cd -P -- "$AGENT_SECRETS_HOME" >/dev/null 2>&1 && pwd -P)" || return 1
+  [ -n "$h" ] && [ "$(agsec_home)" -ef "$h" ] || return 1
   # The login Keychain is one per user, shared by every home, so a seam may run only with the suite's mock
   # in play: its directory on PATH and `security` resolving to it or to a shim inside the throwaway home.
   # Compared by identity / physical path: on macOS $TMPDIR and /tmp are themselves symlinks.
@@ -330,6 +335,9 @@ agsec_synthetic_store() {
       t="$(/usr/bin/perl -MCwd=abs_path -e '$p = abs_path($ARGV[0]); print $p if defined $p' "$d" 2>/dev/null)" || return 1
       [ -n "$t" ] || return 1
       roots="$roots$t"$'\n'
+      # A dangling link: its target does not exist yet, so -ef could never match it; protect the dir it
+      # would be created in.
+      [ -e "$t" ] || roots="$roots${t%/*}"$'\n'
     done < <(/usr/bin/find -L "$p" 2>/dev/null)
   done <<<"$prot"
   paths="$h"

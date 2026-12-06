@@ -307,6 +307,26 @@ PERL
   _seamh "$dots" "$real/.config/secrets"; [ "$status" -ne 0 ] || { echo "dotfile-linked store passed"; return 1; }
 }
 
+# Round 6 (C4-r6, DR-r6): the home the seam vets must be the home the command uses. A relative home found
+# through CDPATH, `-` (cd's $OLDPWD) or a trailing newline each vetted a decoy; a link in the protected dir
+# to a file not created yet must still protect the dir that file would be created in.
+@test "agsec_src_is_tty: the seam vets the very home the command uses, and dangling protected links count" {
+  local f="$BATS_TEST_TMPDIR/y" h="$AGENT_SECRETS_HOME" decoy="$BATS_TEST_TMPDIR/decoy"
+  printf 'y\n' >"$f"; mkdir -p "$decoy/rel"
+  _seamraw() { run env "$@" AGSEC_TEST_CONFIRM=1 bash -c ". '$REPO_ROOT/lib/common.sh'; agsec_src_is_tty '$f'"; }
+  _seamraw AGENT_SECRETS_HOME="$h"; [ "$status" -eq 0 ] || { echo "control refused"; return 1; }
+  run bash -c "cd '$BATS_TEST_TMPDIR' && env CDPATH='$decoy' AGENT_SECRETS_HOME=rel AGSEC_TEST_CONFIRM=1 bash -c \". '$REPO_ROOT/lib/common.sh'; agsec_src_is_tty '$f'\""
+  [ "$status" -ne 0 ] || { echo "relative home under CDPATH passed"; return 1; }
+  run bash -c "cd '$decoy' && cd '$BATS_TEST_TMPDIR' && env AGENT_SECRETS_HOME=- AGSEC_TEST_CONFIRM=1 bash -c \". '$REPO_ROOT/lib/common.sh'; agsec_src_is_tty '$f'\""
+  [ "$status" -ne 0 ] || { echo "home '-' passed"; return 1; }
+  _seamraw AGENT_SECRETS_HOME="$h"$'\n'; [ "$status" -ne 0 ] || { echo "home with a trailing newline passed"; return 1; }
+  # A protected store file linked to a dotfiles file that does not exist yet; the home is that dotfiles dir.
+  local real; real="$(cd -P "$BATS_TEST_TMPDIR" && pwd -P)/real6"; local dots="$BATS_TEST_TMPDIR/dots6"
+  mkdir -p "$real/.config/secrets" "$dots/.config/secrets"; ln -s "$dots/secrets.env" "$real/.config/secrets/secrets.env"
+  _seamraw AGENT_SECRETS_HOME="$dots" AGSEC_TEST_PROTECT="$real/.config/secrets"
+  [ "$status" -ne 0 ] || { echo "dangling protected link passed"; return 1; }
+}
+
 # --- HIGH re-audit-r2: install-dir record rolled back LAST so vendored jq survives ------
 # A re-install re-records the install-dir; move-to-tail floats it to the front of reverse order.
 # If it were removed first, the vendored jq (inside it) would vanish and every later jq-parsed record
