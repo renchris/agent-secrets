@@ -49,7 +49,15 @@ _recovery_handoff() {  # FILE [RESUME_CMD]
     ui_say "  $resume"
     return 0
   fi
+  local _prev_traps=""
   if agsec_have pbcopy; then
+    # While the key may be on the clipboard, a signal (a closed window is SIGHUP) scrubs it before exiting;
+    # the caller's own handlers come back when the handoff returns.
+    _prev_traps="$(trap -p INT TERM HUP QUIT)"
+    trap 'printf "" | pbcopy 2>/dev/null; exit 130' INT
+    trap 'printf "" | pbcopy 2>/dev/null; exit 143' TERM
+    trap 'printf "" | pbcopy 2>/dev/null; exit 129' HUP
+    trap 'printf "" | pbcopy 2>/dev/null; exit 131' QUIT
     printf '%s' "$line" | pbcopy
     ui_say ""
     ui_say "It is on your clipboard now — paste it where you keep it."
@@ -73,7 +81,8 @@ _recovery_handoff() {  # FILE [RESUME_CMD]
       printf '' | pbcopy                        # scrub: the paste-back must come from the SAVED copy
     fi
     ui_say ""
-    ui_say "Clipboard cleared. Prove the save: copy the key from your password"
+    if agsec_have pbcopy; then ui_say "Clipboard cleared. Prove the save: copy the key from your password"
+    else ui_say "Prove the save: copy the key from your password"; fi
     ui_say "manager entry (not this screen) and paste it below."
     pasted="$(ui_read_secret 'RECOVERY key (from where you saved it)')"
     was_empty=0; [ -n "$pasted" ] || was_empty=1
@@ -81,6 +90,7 @@ _recovery_handoff() {  # FILE [RESUME_CMD]
       unset pasted
       ui_ok "recovery key verified saved — removing the on-disk copy (offline is its home)"
       rm -f "$rec"
+      _recovery_restore_traps "$_prev_traps"
       return 0
     fi
     unset pasted
@@ -89,7 +99,7 @@ _recovery_handoff() {  # FILE [RESUME_CMD]
       if agsec_have pbcopy; then
         printf '%s' "$line" | pbcopy
         ui_say "  It is back on your clipboard. Save it, then paste it once more."
-        ui_say "  Press Enter on its own to stop and keep the file instead."
+        ui_say "  To stop and keep the file instead, press Enter at both prompts."
       else
         ui_say "  Copy it again from the file above, save it, then paste once more."
         ui_say "  Press Enter on its own to stop and keep the file instead."
@@ -97,6 +107,7 @@ _recovery_handoff() {  # FILE [RESUME_CMD]
     fi
   done
   agsec_have pbcopy && printf '' | pbcopy      # scrub — the file remains the retrievable copy
+  _recovery_restore_traps "$_prev_traps"
   ui_say ""
   ui_say "Not verified, so the key stays where it is safe — this file:"
   ui_say "  $rec"
@@ -104,6 +115,12 @@ _recovery_handoff() {  # FILE [RESUME_CMD]
   ui_say "the file — no rush, and doctor will remind you meanwhile:"
   ui_say "  $resume"
   return 0
+}
+
+# Put back the signal handlers the caller had before the handoff (trap -p output), or none.
+_recovery_restore_traps() {  # SAVED
+  trap - INT TERM HUP QUIT
+  [ -z "${1:-}" ] || eval "$1"
 }
 
 # A recovery.key on disk whose public half is not a recipient of the store opens nothing in it: the

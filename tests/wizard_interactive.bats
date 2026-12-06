@@ -121,19 +121,47 @@ _mint_rec() {
   [[ "$output" != *"$keyline"* ]] || return 1                      # names-only: key never surfaced
 }
 
-@test "recovery: the clipboard is cleared only after the user says the copy is saved (review P20)" {
+# The handoff on a FIFO (fd 5 holds it open: bats owns fd 3; stdin stays open, so each read blocks like a terminal) with a pbcopy that keeps the
+# clipboard in a file: the test sees the clipboard at each prompt. Bounded waits poll a condition.
+_handoff_live() {  # → starts the handoff in the background; $HPID, fd 5 = its stdin
+  local h="$AGENT_SECRETS_HOME"
+  mkdir -p "$h/clipbin"; : >"$h/clip"
+  printf '#!/usr/bin/env bash\ncat >"%s/clip"\n' "$h" >"$h/clipbin/pbcopy"; chmod +x "$h/clipbin/pbcopy"
+  mkfifo "$h/in"; exec 5<>"$h/in"
+  PATH="$h/clipbin:$PATH" bash -c '. "$REPO_ROOT/lib/common.sh"; . "$REPO_ROOT/lib/ui.sh"; . "$REPO_ROOT/lib/recovery.sh"
+    _recovery_handoff "$1"' _ "$h/.config/secrets/recovery.key" <"$h/in" >"$h/out" 2>&1 3>&- &
+  HPID=$!
+}
+# Assertion wrapper: on failure, stop the handoff first so no blocked child outlives the test.
+_h() { "$@" && return 0; kill "$HPID" 2>/dev/null; return 1; }
+_until() { local _; for _ in $(seq 200); do eval "$1" && return 0; sleep 0.1; done; echo "timed out: $1"; return 1; }
+
+@test "recovery: the key stays on the clipboard until the user says it is saved, then is cleared (P20, K6)" {
   local keyline; keyline="$(_mint_rec)"
-  run _wiz "y\n\n${keyline}\n" _recovery_handoff "$AGENT_SECRETS_HOME/.config/secrets/recovery.key"
-  [ "$status" -eq 0 ]
-  [[ "$output" == *"verified saved"* ]] || return 1
-  # copy → "once it is saved" prompt → clear, in that order (before the fix the clear came straight away).
-  local copied saved cleared
-  copied="$(printf '%s\n' "$output" | grep -n 'on your clipboard now' | head -1 | cut -d: -f1)"
-  saved="$(printf '%s\n' "$output" | grep -n 'Press Enter once it is saved' | head -1 | cut -d: -f1)"
-  cleared="$(printf '%s\n' "$output" | grep -n 'Clipboard cleared' | head -1 | cut -d: -f1)"
-  [ -n "$copied" ] && [ -n "$saved" ] && [ -n "$cleared" ] || { echo "$output"; return 1; }
-  [ "$copied" -lt "$saved" ]
-  [ "$saved" -lt "$cleared" ]
+  _handoff_live
+  printf 'y\n' >&5
+  _h _until 'grep -q "Press Enter once it is saved" "$AGENT_SECRETS_HOME/out"' || return 1
+  sleep 1                                                          # the handoff is now blocked at that prompt
+  _h [ "$(cat "$AGENT_SECRETS_HOME/clip")" = "$keyline" ] || return 1   # still there: the user can paste it
+  printf '\n' >&5
+  _h _until 'grep -q "RECOVERY key (from where you saved it)" "$AGENT_SECRETS_HOME/out"' || return 1
+  _h [ ! -s "$AGENT_SECRETS_HOME/clip" ] || return 1                    # cleared before the paste-back
+  printf '%s\n' "$keyline" >&5
+  wait "$HPID"
+  grep -q "verified saved" "$AGENT_SECRETS_HOME/out"
+}
+
+@test "recovery: a hangup while the key is on the clipboard clears the clipboard (K5)" {
+  _mint_rec >/dev/null
+  _handoff_live
+  printf 'y\n' >&5
+  _h _until 'grep -q "Press Enter once it is saved" "$AGENT_SECRETS_HOME/out"' || return 1
+  sleep 1
+  _h [ -s "$AGENT_SECRETS_HOME/clip" ] || return 1
+  kill -HUP "$HPID"
+  local rc=0; wait "$HPID" || rc=$?
+  [ "$rc" -eq 129 ]
+  [ ! -s "$AGENT_SECRETS_HOME/clip" ]
 }
 
 @test "recovery: declining the offer is a first-class answer — file kept, no failure tone, no prompts" {
