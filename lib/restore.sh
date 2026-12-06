@@ -131,8 +131,9 @@ restore_flow() {
   [ -n "$ids" ] || { agsec_warn "no age private key (AGE-SECRET-KEY-…) found in what was pasted — cannot restore"; return 1; }
   # An unfinished rekey or rollback owns the key files; a restore over it mislabels this Mac's own previous
   # key and leaves the resume confused. Finish that first.
-  local _st; _st="$(agsec_config_dir)/.rekey"
-  if [ -e "$_st/rollingback" ] || [ -e "$_st/rolledback" ] || { [ -d "$_st" ] && [ ! -e "$_st/swapped" ]; }; then
+  # A rekey only STAGED (its save declined) changed nothing live and does not block: that is the state in
+  # which a lost age.key most needs this restore, and a later rekey re-run still reuses the staging.
+  if case "$(store_rekey_state)" in rollback|midswap) true ;; *) false ;; esac; then
     unset ids
     agsec_warn "a rekey or rollback is unfinished on this Mac; finish it first (agent-secrets rekey, or agent-secrets rekey --rollback). Nothing was changed."
     return 1

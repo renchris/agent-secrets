@@ -431,8 +431,7 @@ _keychain_screen() {
   [ -s "$kf" ] || agsec_die "no key on this machine yet — run: agent-secrets setup"
   # Mid-rekey or mid-rollback the Keychain may hold the one key that still opens the store; only resuming
   # that run may replace it.
-  if [ -d "$(agsec_config_dir)/.rekey" ] && [ ! -e "$(agsec_config_dir)/.rekey/swapped" ] \
-     || [ -e "$(agsec_config_dir)/.rekey/rollingback" ] || [ -e "$(agsec_config_dir)/.rekey/rolledback" ]; then
+  if case "$(store_rekey_state)" in rollback|midswap) true ;; *) false ;; esac; then
     agsec_die "a rekey or rollback is unfinished, and the Keychain may hold the only key that still opens the store — nothing was changed. Resume it first: agent-secrets rekey (or agent-secrets rekey --rollback)"
   fi
   if [ "$(kc_status)" = primary ]; then

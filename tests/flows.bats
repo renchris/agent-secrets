@@ -614,12 +614,37 @@ _old_mac_store() {  # → $old (dir with age.key, recovery.key, secrets.env), $k
   printf '%s\n' "$output" | tail -1 | jq -e '[.checks[] | select(.check=="former primary")] | length == 1' >/dev/null
 }
 
-@test "restore refuses, changing nothing, while a rekey is unfinished on this Mac (R3-R3)" {
+@test "restore refuses, changing nothing, while a rekey is mid-swap on this Mac (R3-R3)" {
   setup_store
   local cfg="$AGENT_SECRETS_HOME/.config/secrets" before
-  mkdir -p "$cfg/.rekey"; before="$(shasum <"$cfg/age.key")"
+  before="$(shasum <"$cfg/age.key")"
+  # Mid-swap, either way rekey --check reads it: the previous key set aside, or the staged key already live.
+  mkdir -p "$cfg/.rekey"; cp "$cfg/age.key" "$cfg/age.key.legacy"
+  run bash -c "$(declare -f _restore_cli); _restore_cli <'$cfg/age.key'"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"rekey or rollback is unfinished"* ]] || { echo "$output"; return 1; }
+  rm -f "$cfg/age.key.legacy"; cp "$cfg/age.key" "$cfg/.rekey/age.key"
   run bash -c "$(declare -f _restore_cli); _restore_cli <'$cfg/age.key'"
   [ "$status" -ne 0 ]
   [[ "$output" == *"rekey or rollback is unfinished"* ]] || { echo "$output"; return 1; }
   [ "$(shasum <"$cfg/age.key")" = "$before" ]
+}
+
+# R4-S1: a rekey only STAGED (its save declined) changed nothing live. With age.key then lost, restore is the
+# way back and must run; doctor names the staging as resumable or discardable, and setup --keychain works.
+@test "a rekey only staged does not block restore when age.key is lost; doctor names the discard (R4-S1)" {
+  setup_store
+  local cfg="$AGENT_SECRETS_HOME/.config/secrets" saved="$BATS_TEST_TMPDIR/saved.key"
+  cp "$cfg/age.key" "$saved"
+  mkdir -p "$cfg/.rekey"; age-keygen -pq -o "$cfg/.rekey/age.key" 2>/dev/null
+  age-keygen -pq=false -o "$cfg/age.key.new" 2>/dev/null; mv -f "$cfg/age.key.new" "$cfg/age.key"   # lost
+  run bash -c "$(declare -f _restore_cli); _restore_cli <'$saved'"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" != *"unfinished"* ]] || return 1
+  [ "$(age-keygen -y "$cfg/age.key")" = "$(age-keygen -y "$saved")" ]
+  run bash "$REPO_ROOT/bin/agent-secrets" doctor --summary
+  [[ "$output" == *"nothing live changed"* ]] || { echo "$output"; return 1; }
+  [[ "$output" == *"discard it (rm -rf"* ]] || { echo "$output"; return 1; }
+  run bash "$REPO_ROOT/bin/agent-secrets" setup --keychain
+  [[ "$output" != *"unfinished"* ]] || { echo "$output"; return 1; }
 }

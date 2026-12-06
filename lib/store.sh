@@ -34,16 +34,26 @@ _store_export_key() {
 # The "Fix:" a refusal prints. While a rekey or rollback is unfinished the key files legitimately disagree
 # and only resuming it repairs them; editing them by hand (as the default fixes say) can drop a recipient.
 _store_fix() {  # DEFAULT_FIX
-  local st; st="$(agsec_config_dir)/.rekey"
   if [ -e "$(agsec_config_dir)/.restore-pending" ]; then
     printf 'Fix: a restore is unfinished; finish it first: agent-secrets setup --restore'
-  elif [ -e "$st/rollingback" ] || [ -e "$st/rolledback" ]; then
-    printf 'Fix: a rollback is unfinished; finish it first: agent-secrets rekey --rollback'
-  elif [ -d "$st" ] && [ ! -e "$st/swapped" ]; then
-    printf 'Fix: a rekey is unfinished; resume it first: agent-secrets rekey'
-  else
-    printf 'Fix: %s' "$1"
-  fi
+  else case "$(store_rekey_state)" in
+    rollback) printf 'Fix: a rollback is unfinished; finish it first: agent-secrets rekey --rollback' ;;
+    midswap)  printf 'Fix: a rekey is unfinished; resume it first: agent-secrets rekey' ;;
+    *)        printf 'Fix: %s' "$1" ;;
+  esac; fi
+}
+
+# Where a rekey stands, from the files alone (the test `rekey --check` reports): rollback = a rollback has
+# not finished; midswap = live keys are partly changed (the previous key is set aside, or the staged key is
+# already age.key); staged = staged only, nothing live changed (a declined save; .rekey/ may be resumed or
+# discarded); swapped = re-keyed, --finish pending; none.
+store_rekey_state() {
+  local cfg st; cfg="$(agsec_config_dir)"; st="$cfg/.rekey"
+  if [ -e "$st/rolledback" ] || [ -e "$st/rollingback" ]; then echo rollback
+  elif [ -e "$st/swapped" ]; then echo swapped
+  elif [ -d "$st" ] && { [ -s "$cfg/age.key.legacy" ] || cmp -s "$st/age.key" "$(agsec_age_key_file)"; }; then echo midswap
+  elif [ -d "$st" ]; then echo staged
+  else echo none; fi
 }
 
 _store_recipients() {
