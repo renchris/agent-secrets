@@ -207,9 +207,34 @@ _scan_rotate() {  # manifest.toml rotate_by scan — names + days only, never va
   if [ "$flagged" = 0 ]; then _row store ok "rotation scan" "none due ≤14d" optional; fi
 }
 
+# Key class of the store, from the recipients recorded in the file itself (public; no key needed).
+_check_key_class() {
+  local r n=0 pq=0 cl=0 pub
+  while IFS= read -r r; do
+    [ -n "$r" ] || continue
+    n=$((n + 1))
+    if [ "$(store_key_class "$r")" = pq ]; then pq=$((pq + 1)); else cl=$((cl + 1)); fi
+  done < <(store_recorded_recipients)
+  [ "$n" -gt 0 ] || return 0
+  if [ "$pq" -gt 0 ] && [ "$cl" -gt 0 ]; then
+    _row store bad "key class" "MIXED ($pq post-quantum, $cl classical) — the classical key alone opens the store. Make age.pub and recovery.pub the same class; the next add re-encrypts to them"
+  elif [ "$pq" -gt 0 ]; then
+    _row store ok "key class" "post-quantum (hybrid ML-KEM-768 + X25519)"
+  else
+    # Informational until an attended re-key exists: nothing on this Mac is at risk from it, but a copy
+    # that already left (backup repo, share blob) stays X25519-wrapped whatever happens here later.
+    _row store ok "key class" "classical (X25519) — for anything already backed up or shared, only rotating it at the provider retires those copies" optional
+  fi
+  pub="$(tr -d '[:space:]' <"$(agsec_age_pub_file)" 2>/dev/null)" || pub=""
+  if [ -n "$pub" ] && ! store_recorded_recipients | grep -qxF -- "$pub"; then
+    _row store bad "public key" "age.pub is not a recipient of the store — the next add would lock out the key that opens it" core "agent-secrets setup --restore"
+  fi
+}
+
 check_store() {
   local sf v; sf=$(agsec_store_file)
-  if [ -f "$sf" ]; then _row store ok "store file" "present"; else _row store bad "store file" "absent"; fi
+  if [ -f "$sf" ]; then _row store ok "store file" "present"; _check_key_class
+  else _row store bad "store file" "absent"; fi
   if _try v store_extract "$AGENT_SECRETS_CANARY_NAME" && [ -n "$v" ]; then
     _row store ok "decrypt self-test" "canary readable"
     # Armed-canary status: comparing against the known placeholder constant leaks nothing. Both states

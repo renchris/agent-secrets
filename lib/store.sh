@@ -25,13 +25,45 @@ _store_export_key() {
 }
 
 # Age public recipients: primary (required) + recovery (optional). Public keys — safe in argv.
+# rc 1 = no age.pub (silent). rc 3 = a recipient set that would weaken or strand the store, refused with
+# a message naming the fix:
+#   * age.pub holds more than one key line (the lines are joined with no comma; sops: "invalid checksum")
+#   * age.pub is not the public half of age.key (an encrypt to it locks the key out — the restore strand)
+#   * one public key is post-quantum and the other classical: sops accepts the mix, and the classical
+#     key alone would then open the store (age itself refuses to mix them, R§4.3)
 _store_recipients() {
-  local pub rec out=""
-  pub="$(agsec_age_pub_file)"; rec="$(agsec_config_dir)/recovery.pub"
+  local pub rec kf p r derived
+  pub="$(agsec_age_pub_file)"; rec="$(agsec_config_dir)/recovery.pub"; kf="$(agsec_age_key_file)"
   [ -s "$pub" ] || return 1
-  out="$(tr -d '[:space:]' <"$pub")"
-  [ -s "$rec" ] && out="$out,$(tr -d '[:space:]' <"$rec")"
-  printf '%s\n' "$out"
+  if [ "$(grep -c '[^[:space:]]' "$pub" 2>/dev/null)" -gt 1 ]; then
+    agsec_warn "$pub holds more than one line; it must hold only your public key. Fix: age-keygen -y $kf > $pub"
+    return 3
+  fi
+  p="$(tr -d '[:space:]' <"$pub")"
+  if [ -s "$kf" ]; then
+    # An unreadable key (or an age too old for its class) skips this check; decrypt reports that itself.
+    derived="$(age-keygen -y "$kf" 2>/dev/null | tr -d '[:space:]')" || derived=""
+    if [ -n "$derived" ] && [ "$derived" != "$p" ]; then
+      agsec_warn "$pub is not the public key of $kf, so encrypting to it would lock your key out of the store. Fix: age-keygen -y $kf > $pub"
+      return 3
+    fi
+  fi
+  if [ -s "$rec" ]; then
+    r="$(tr -d '[:space:]' <"$rec")"
+    if [ "$(store_key_class "$p")" != "$(store_key_class "$r")" ]; then
+      agsec_warn "your public key is $(store_key_class "$p") but $rec is $(store_key_class "$r"); a store must not mix post-quantum and classical keys (the classical key alone would open it). Fix: put back the recovery.pub that matches your key, or remove $rec to encrypt to your key only"
+      return 3
+    fi
+    p="$p,$r"
+  fi
+  printf '%s\n' "$p"
+}
+
+# The recipients recorded in the store file itself, one per line (public data, readable with no key).
+store_recorded_recipients() {
+  local sf; sf="$(agsec_store_file)"
+  [ -s "$sf" ] || return 0
+  sed -n 's/^sops_age__list_[0-9]*__map_recipient=//p' "$sf"
 }
 
 # Key class of one age recipient string: pq (post-quantum hybrid) | classical | other.
@@ -88,8 +120,9 @@ store_init() {
   agsec_secure_umask
   agsec_require age; agsec_require sops
   local cfg; cfg="$(agsec_config_dir)"; mkdir -p "$cfg"; chmod 700 "$cfg" 2>/dev/null || true
-  local recips; recips="$(_store_recipients)" \
-    || agsec_die "store_init: missing age public key $(agsec_age_pub_file) — wizard must write it first"
+  local recips rrc=0; recips="$(_store_recipients)" || rrc=$?
+  [ "$rrc" -ne 3 ] || agsec_die "store_init: refusing to write the store config (see above)"
+  [ "$rrc" -eq 0 ] || agsec_die "store_init: missing age public key $(agsec_age_pub_file) — wizard must write it first"
   case "$recips" in *,*) : ;; *) agsec_warn "recovery.pub absent — encrypting to the primary age key only";; esac
   # .sops.yaml (2 recipients) — the committed recipient record + interactive `sops` edit config.
   local sops_cfg; sops_cfg="$(agsec_sops_config)"
@@ -139,7 +172,9 @@ store_add() {
     # escape hatch (no pipe) — never just "got end of input", which reads as a plumbing bug.
     agsec_die "add takes a NON-EMPTY single-line value on STDIN (got end of input). If you copied a command from the docs, replace the placeholder (e.g. \$YOUR_REAL_KEY) with your real value first — or run 'agent-secrets add $name' with NO pipe for a hidden prompt." 2
   fi
-  local recips; recips="$(_store_recipients)" || agsec_die "store_add: no age recipients (run setup)"
+  local recips rrc=0; recips="$(_store_recipients)" || rrc=$?
+  [ "$rrc" -ne 3 ] || agsec_die "store_add: refusing to re-encrypt the store (see above); nothing was changed"
+  [ "$rrc" -eq 0 ] || agsec_die "store_add: no age recipients (run setup)"
   local store lock plain new=""; store="$(agsec_store_file)"; lock="$(_store_lock_dir)"
   # Read-modify-write under one lock: two concurrent adds would otherwise each decrypt the same old
   # store and the second commit would drop the first one's name.

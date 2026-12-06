@@ -340,3 +340,43 @@ _swap_age_key() {
   # jq's pretty spacing; an older jq colors a terminal even under NO_COLOR, so strip SGR first.
   [[ "$(printf '%s' "$mm_pty" | perl -pe 's/\e\[[0-9;]*m//g')" == *"\"name\": \"$AGENT_SECRETS_CANARY_NAME\""* ]] || return 1
 }
+
+# Task 1.4 (R§4.3, R§4.8): _store_recipients refuses a set that would weaken or strand the store, and
+# leaves the live store untouched when it does.
+_add_refused() {  # MESSAGE-FRAGMENT — add must fail naming it, store unchanged
+  local store="$AGENT_SECRETS_HOME/.config/secrets/secrets.env" before
+  before="$(shasum -a 256 "$store")"
+  run bash -c "printf '%s' fake-value | bash '$REPO_ROOT/bin/agent-secrets' add REFUSED_ONE"
+  [ "$status" -ne 0 ] || return 1
+  [[ "$output" == *"$1"* ]] || return 1
+  [[ "$output" == *"Fix:"* ]] || return 1
+  [ "$(shasum -a 256 "$store")" = "$before" ]
+}
+
+@test "add refuses a post-quantum age.pub beside a classical recovery.pub" {
+  setup_store
+  age-keygen -pq=false -o "$BATS_TEST_TMPDIR/c.key" 2>/dev/null
+  age-keygen -y "$BATS_TEST_TMPDIR/c.key" >"$AGENT_SECRETS_HOME/.config/secrets/recovery.pub"
+  _add_refused "must not mix post-quantum and classical"
+}
+
+@test "add refuses an age.pub that is not the public key of age.key" {
+  setup_store
+  age-keygen -pq -o "$BATS_TEST_TMPDIR/other.key" 2>/dev/null
+  age-keygen -y "$BATS_TEST_TMPDIR/other.key" >"$AGENT_SECRETS_HOME/.config/secrets/age.pub"
+  _add_refused "is not the public key of"
+}
+
+@test "add refuses an age.pub holding more than one line" {
+  setup_store
+  age-keygen -y "$(agsec_age_key_file)" >>"$AGENT_SECRETS_HOME/.config/secrets/age.pub"
+  _add_refused "more than one line"
+}
+
+@test "a classical store keeps working: add succeeds with both keys classical" {
+  setup_store classical
+  run bash -c "printf '%s' fake-value | bash '$REPO_ROOT/bin/agent-secrets' add CLASSIC_OK"
+  [ "$status" -eq 0 ]
+  run grep -c '^sops_age__list_[0-9]*__map_recipient=age1pq1' "$AGENT_SECRETS_HOME/.config/secrets/secrets.env"
+  [ "$output" -eq 0 ]
+}

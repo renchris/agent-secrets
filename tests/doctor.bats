@@ -207,3 +207,41 @@ _sops_reports() {  # VERSION → $shim holds a sops that reports VERSION and oth
   run env PATH="$shim:$PATH" bash "$REPO_ROOT/bin/agent-secrets" doctor --json
   echo "$output" | tail -1 | jq -e '.checks | map(select(.category=="toolchain" and .check=="sops")) | .[0] | .status=="bad" and (.detail | test("3.12.1"))' >/dev/null
 }
+
+# Task 1.4: the store's key class, read from its own recipient lines.
+_key_class_row() {  # → $row = "status|detail" of the store "key class" row
+  run bash "$REPO_ROOT/bin/agent-secrets" doctor --json
+  row="$(printf '%s\n' "$output" | tail -1 | jq -r '.checks[] | select(.category=="store" and .check=="key class") | "\(.status)|\(.detail)"')"
+}
+
+@test "doctor key class: a post-quantum store reads post-quantum" {
+  setup_store
+  _key_class_row
+  [[ "$row" == "ok|post-quantum"* ]] || return 1
+}
+
+@test "doctor key class: a classical store reads classical and names provider rotation" {
+  setup_store classical
+  _key_class_row
+  [[ "$row" == "ok|classical"* ]] || return 1
+  [[ "$row" == *"rotating it at the provider"* ]] || return 1
+}
+
+@test "doctor key class: a MIXED store is bad" {
+  setup_store
+  local cfg="$AGENT_SECRETS_HOME/.config/secrets" c
+  age-keygen -pq=false -o "$BATS_TEST_TMPDIR/c.key" 2>/dev/null; c="$(age-keygen -y "$BATS_TEST_TMPDIR/c.key")"
+  printf 'AWS_BACKUP_ACCESS_KEY_ID=fake\n' >"$BATS_TEST_TMPDIR/plain"
+  sops --config /dev/null -e --input-type dotenv --output-type dotenv \
+    --age "$(tr -d '[:space:]' <"$cfg/age.pub"),$c" "$BATS_TEST_TMPDIR/plain" >"$cfg/secrets.env"
+  _key_class_row
+  [[ "$row" == "bad|MIXED"* ]] || return 1
+}
+
+@test "doctor flags an age.pub that is not a recipient of the store" {
+  setup_store
+  age-keygen -pq -o "$BATS_TEST_TMPDIR/other.key" 2>/dev/null
+  age-keygen -y "$BATS_TEST_TMPDIR/other.key" >"$AGENT_SECRETS_HOME/.config/secrets/age.pub"
+  run bash "$REPO_ROOT/bin/agent-secrets" doctor --json
+  printf '%s\n' "$output" | tail -1 | jq -e '.checks | map(select(.category=="store" and .check=="public key")) | .[0].status=="bad"' >/dev/null
+}
