@@ -542,6 +542,8 @@ _old_mac_store() {  # → $old (dir with age.key, recovery.key, secrets.env), $k
   [ "$status" -ne 0 ]
   [[ "$output" == *"could not write"* ]] || { echo "$output"; return 1; }
   [[ "$output" != *"restore verified — "* ]] || return 1
+  # Nothing changed, so the marker this run wrote is gone too (else add and setup refuse; R15-R1).
+  [ ! -e "$cfg/.restore-pending" ] || { echo "marker left"; return 1; }
 }
 
 @test "restore says when the Keychain still holds another key after its write failed" {
