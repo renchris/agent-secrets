@@ -188,8 +188,13 @@ Status at the time of writing (update as it moves):
 - Re-audit round 5: 1 high / 2 medium / 10 low; fixed in `93e2703` (the seam identity check parsed a
   PATH `stat`, so GNU coreutils opened it; rebuilt on `-ef` ancestor walks), `6747e4b` (the high: a parent
   that does not exec, as install.sh runs setup, still stopped on Ctrl-Z; hidden reads now turn the
-  terminal's suspend keys off), lows `d52cfaf`, `5cd8869`, `90136f4`. Next: round 6 (briefs in
-  /tmp/pq-reaudit-r6/, each sourcing /tmp/pq-reaudit-r5/safe-env.sh first).
+  terminal's suspend keys off), lows `d52cfaf`, `5cd8869`, `90136f4`. Full gate on `dd114b0`: 664/664
+  under age 1.3.1.
+- Re-audit round 6: 0 high / 1 medium / 17 low. The medium (the seam vetted a resolved home while
+  commands used the raw text; on main since 92c23ba) fixed in `0529f36`; lows fixed in `5904a1b` (the
+  staging dir is renamed aside before deletion), `5713815` (hidden reads use `stty -echo` + `read -r`,
+  since bash's `read -s` re-applied its saved modes after a signal trap; add and setup guard the terminal
+  in their own shell), `8283aa3`. Next: round 7 (/tmp/pq-reaudit-r7/).
 - INCIDENT (round 5, 2026-12-06): the store reviewer built a scratch copy with `git archive` (no tests/,
   so no mock) and its repro ran `kc_populate_stdin` against the REAL login Keychain: the item
   `agent-age-key` most likely now holds a throwaway classical key. ~/.config/secrets was not touched; the
@@ -200,7 +205,7 @@ Status at the time of writing (update as it moves):
   draft with {ROUNDS} to fill, release-notes-draft.md, p4b.py + p4b-test.bats = the backup report,
   gate.sh TAG SHA [AGE_DIR] = full gate in a detached worktree, red.sh/mut.sh/mut2.sh), the reviewers'
   files in /tmp/pq-reaudit-r{1,2,3}/, the verified age v1.4.0 binaries in /tmp/pqh-age14bin.PeKO2d/age.
-- Next: round 6 → if clean: age pin, backup
+- Next: round 7 → if clean: age pin, backup
   report, findings doc, VERSION 0.1.4 + release notes, gate under 1.3.1 and 1.4.0 → /ship. Rounds and the full findings table go to `docs/research/post-quantum-review-2026-12-06.md`.
 - Remaining after a clean round: `chore(deps)` age pin v1.4.0 (both digests verified against GitHub and
   Sigsum proofs with sigsum-verify v0.13.1: arm64 `4df1e454…4876`, amd64 `1e857878…fade`); backup's
