@@ -233,6 +233,11 @@ _check_key_class() {
   done < <(store_recorded_recipients)
   [ "$n" -gt 0 ] || return 0
   f="$(store_foreign_key_groups)"
+  # Every rekey mode refuses while a restore is unfinished (R14-K1), so every row below that would name a
+  # rekey command names the restore instead, as the custody row does (R15-S1, R16-K1). _doc_rkfix FIX
+  # prints FIX, or the restore while one is pending.
+  local rkp=""; [ ! -e "$(agsec_config_dir)/.restore-pending" ] || rkp=1
+  _doc_rkfix() { if [ -n "$rkp" ]; then printf 'agent-secrets setup --restore'; else printf '%s' "$1"; fi; }
   if [ "$f" -gt 0 ]; then
     _row store bad "key class" "the store is also wrapped to $f non-age key group(s) (PGP, KMS, Vault…), and each alone opens it — an old add ran with SOPS_PGP_FP or SOPS_KMS_ARN set. The next add re-encrypts to your age keys only"
   elif [ "$pq" -gt 0 ] && [ "$cl" -gt 0 ]; then
@@ -242,23 +247,18 @@ _check_key_class() {
   else
     # Informational: nothing on this Mac is at risk from it. `rekey` moves the store (attended), but a copy
     # that already left (backup repo, share blob) stays X25519-wrapped whatever happens here later.
-    _row store ok "key class" "classical (X25519) — move to post-quantum in a terminal; for anything already backed up or shared, only rotating it at the provider retires those copies" optional "agent-secrets rekey"
+    _row store ok "key class" "classical (X25519) — move to post-quantum in a terminal; for anything already backed up or shared, only rotating it at the provider retires those copies" optional "$(_doc_rkfix "agent-secrets rekey")"
   fi
   local stage fp; stage="$(agsec_config_dir)/.rekey"; fp="$(agsec_config_dir)/former-primary.pub"
-  # Every rekey mode refuses while a restore is unfinished (R14-K1), so the rekey rows below point there
-  # too, as the custody row does (R15-S1). _doc_rkfix FIX prints FIX, or the restore while one is pending.
-  local rkp=""
-  if [ -e "$(agsec_config_dir)/.restore-pending" ]; then
-    rkp=1
+  if [ -n "$rkp" ]; then
     _row store attn "restore" "a restore stopped before it repaired the public keys; finish it" core "agent-secrets setup --restore"
   fi
-  _doc_rkfix() { if [ -n "$rkp" ]; then printf 'agent-secrets setup --restore'; else printf '%s' "$1"; fi; }
   if [ -s "$fp" ] && grep -qxF -- "$(tr -d '[:space:]' <"$fp")" <<<"$(store_recorded_recipients)"; then
     # Restored with the recovery key: the Mac the store came from still holds a key that opens it.
     if store_any_hybrid; then
       _row store attn "former primary" "the primary key of the Mac this store was restored from still opens it; if that Mac is lost or stolen, rotate the secrets that matter at their provider" optional
     else
-      _row store attn "former primary" "the primary key of the Mac this store was restored from still opens it; move to new keys" optional "agent-secrets rekey"
+      _row store attn "former primary" "the primary key of the Mac this store was restored from still opens it; move to new keys" optional "$(_doc_rkfix "agent-secrets rekey")"
     fi
   fi
   if [ -e "$stage/rolledback" ] || [ -e "$stage/rollingback" ]; then

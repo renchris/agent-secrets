@@ -392,6 +392,25 @@ _rekey_answers() {
     || { echo "$rows"; return 1; }
 }
 
+# Round 16 (R16-K1): the classical store's "key class" and "former primary" rows named rekey too.
+@test "with a restore unfinished on a classical store, the key-class and former-primary rows name setup --restore (R16-K1)" {
+  setup_store classical
+  local cfg="$AGENT_SECRETS_HOME/.config/secrets"
+  cp "$cfg/recovery.pub" "$cfg/former-primary.pub"
+  : >"$cfg/.restore-pending"
+  _doctor_rows
+  printf '%s' "$rows" | jq -e '[.checks[] | select(.check=="key class")][0].detail | endswith("run: agent-secrets setup --restore")' >/dev/null \
+    || { echo "$rows"; return 1; }
+  printf '%s' "$rows" | jq -e '[.checks[] | select(.check=="former primary")][0].detail | endswith("run: agent-secrets setup --restore")' >/dev/null \
+    || { echo "$rows"; return 1; }
+  printf '%s' "$rows" | jq -e '[.checks[] | select(.detail | test("run: agent-secrets rekey"))] | length == 0' >/dev/null \
+    || { echo "$rows"; return 1; }
+  rm -f "$cfg/.restore-pending"
+  _doctor_rows
+  printf '%s' "$rows" | jq -e '[.checks[] | select(.check=="former primary")][0].detail | endswith("run: agent-secrets rekey")' >/dev/null \
+    || { echo "$rows"; return 1; }
+}
+
 @test "doctor --summary still shows how to resume an interrupted rekey (R3-S1)" {
   setup_store classical
   unset CLAUDECODE CLAUDE_CODE CURSOR_AGENT CURSOR_TRACE_ID TERM_PROGRAM
