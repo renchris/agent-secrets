@@ -432,3 +432,17 @@ EOF
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   [[ "$output" == *"BEGIN AGENT-SECRETS SHARE v1"* ]] || return 1
 }
+
+# The silencing above is live only under age >= 1.4.0 (1.3.x never warns). This shim warns as 1.4.0
+# does unless AGE_PQC_WARNINGS is set, so the assertion holds under any installed age.
+@test "a classical share silences age's own classical-recipient warning (age 1.4 behavior, shimmed)" {
+  _share_fixture; _confirm y
+  local classical shim="$BATS_TEST_TMPDIR/age14" real; mkdir -p "$shim"; real="$(command -v age)"
+  age-keygen -pq=false -o "$BATS_TEST_TMPDIR/c.key" 2>/dev/null; classical="$(age-keygen -y "$BATS_TEST_TMPDIR/c.key")"
+  printf '#!/bin/sh\n[ -n "$AGE_PQC_WARNINGS" ] || echo "age: warning: encrypting to a non-post-quantum recipient" >&2\nexec "%s" "$@"\n' "$real" >"$shim/age"
+  chmod +x "$shim/age"
+  PATH="$shim:$PATH" _sh TEAM_WEBHOOK_SECRET --to "$classical"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"age: warning"* ]] || return 1
+  [[ "$output" == *"BEGIN AGENT-SECRETS SHARE v1"* ]] || return 1
+}

@@ -403,6 +403,7 @@ _wire_env() {
   [ ! -e "$cfg/recovery.key" ]
   [ "$(shasum <"$cfg/recovery.key.unused")" = "$(printf '%s\n' "$stray" | awk '{print $1"  -"}')" ]   # moved, not lost
   run bash "$REPO_ROOT/bin/agent-secrets" doctor --json
+  printf '%s\n' "$output" | tail -1 | jq -e '.checks | length > 0' >/dev/null      # doctor really ran
   [[ "$output" != *"recovery key on disk"* ]] || return 1
 }
 

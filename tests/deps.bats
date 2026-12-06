@@ -205,3 +205,16 @@ _resolve_offline() {  # TOOL
   _resolve_offline sops
   [ "$status" -ne 0 ]
 }
+
+@test "a pinned fetch that still leaves an age without -pq fails the gate (the post-fetch re-check)" {
+  _fake_age "$BATS_TEST_TMPDIR/old" 0 "v1.2.1"
+  export AGENT_SECRETS_VENDOR_BIN="$AGENT_SECRETS_HOME/vendor/bin" AGENT_SECRETS_DEPS_NO_BREW=1
+  cat >"$BATS_TEST_TMPDIR/drive.sh" <<'SH'
+. "$REPO_ROOT/lib/common.sh"; . "$REPO_ROOT/lib/deps.sh"
+_stub_fetch() { _fake_age "$AGENT_SECRETS_VENDOR_BIN" 0 v1.2.1; PATH="$AGENT_SECRETS_VENDOR_BIN:$PATH"; hash -r; }
+_deps_resolve age required _stub_fetch
+SH
+  run env PATH="$BATS_TEST_TMPDIR/old:$PATH" bash -c "$(declare -f _fake_age); . '$BATS_TEST_TMPDIR/drive.sh'"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"could not install required dependency: age"* ]] || return 1
+}
