@@ -271,7 +271,7 @@ spawn bash --norc --noprofile -c {cd "$REPO_ROOT"; ( . lib/common.sh; . lib/ui.s
 # a SIGINT that lands while it reaps a subshell, and then blocks in read, so wait a second and repeat
 # the Ctrl-C every 20 s until restore_flow returns. The repeat stops at RC= so it cannot hit stty -a.
 proc again {} { global again_id; catch { send "\003" }; set again_id [after 20000 again] }
-expect "then press Enter:" { send "AGE-SECRET-KEY-1PARTIAL"; sleep 1; send "\003"; set again_id [after 20000 again] }
+expect "then press Enter" { send "AGE-SECRET-KEY-1PARTIAL"; sleep 1; send "\003"; set again_id [after 20000 again] }
 expect "RC=" { after cancel $again_id }
 expect eof { }
 catch wait result
@@ -302,7 +302,7 @@ after 900000 { puts "\nDESYNC-TIMEOUT"; exit 90 }
 set fh [open $env(SAVED_KEY) r]; set content [read -nonewline $fh]; close $fh
 spawn bash --norc --noprofile -c {cd "$REPO_ROOT"; ( . lib/common.sh; . lib/ui.sh; . lib/keychain.sh; . lib/store.sh; . lib/restore.sh; restore_flow ); echo "RC=$?"}
 # A terminal paste sends CR line ends; the tty's ICRNL turns them into newlines for the reader.
-expect "then press Enter:" { sleep 1; send -- "[string map [list "\n" "\r"] $content]\r" }
+expect "then press Enter" { sleep 1; send -- "[string map [list "\n" "\r"] $content]\r" }
 expect "RC=" { }
 expect eof { }
 catch wait result
@@ -326,7 +326,7 @@ set timeout -1
 after ${2:-900000} { puts "\nDESYNC-TIMEOUT"; exit 90 }
 set fh [open \$env(PASTE) r]; set content [read \$fh]; close \$fh
 spawn bash --norc --noprofile -c {cd "\$REPO_ROOT"; ( . lib/common.sh; . lib/ui.sh; . lib/keychain.sh; . lib/store.sh; . lib/restore.sh; restore_flow ); echo "RC=\$?"; IFS= read -r -t 2 x; echo "LEFTOVER=\${#x}"}
-expect "then press Enter:" { sleep 1; send -- [string map [list "\n" "\r"] \$content] }
+expect "then press Enter" { sleep 1; send -- [string map [list "\n" "\r"] \$content] }
 expect "LEFTOVER=" { }
 expect eof { }
 catch wait result
@@ -378,7 +378,7 @@ set timeout -1
 after 900000 { puts "\nDESYNC-TIMEOUT"; exit 90 }
 spawn bash --norc --noprofile -c {cd "$REPO_ROOT"; ( . lib/common.sh; . lib/ui.sh; . lib/keychain.sh; . lib/store.sh; . lib/restore.sh; restore_flow ); echo "RC=$?"; stty -a}
 proc again {} { global again_id; catch { send "\034" }; set again_id [after 20000 again] }
-expect "then press Enter:" { send "AGE-SECRET-KEY-1PARTIAL"; sleep 1; send "\034"; set again_id [after 20000 again] }
+expect "then press Enter" { send "AGE-SECRET-KEY-1PARTIAL"; sleep 1; send "\034"; set again_id [after 20000 again] }
 expect "RC=" { after cancel $again_id }
 expect eof { }
 catch wait result

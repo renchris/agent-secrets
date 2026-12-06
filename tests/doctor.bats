@@ -346,3 +346,26 @@ _rekey_answers() {
   _doctor_rows
   printf '%s' "$rows" | jq -e '[.checks[] | select(.check=="keychain custody")][0].status == "ok"' >/dev/null
 }
+
+@test "mid-rekey, doctor's Keychain row names the resume, and setup --keychain refuses to touch the Keychain" {
+  setup_store classical
+  kc_populate_stdin >/dev/null 2>&1 || true
+  unset CLAUDECODE CLAUDE_CODE CURSOR_AGENT CURSOR_TRACE_ID TERM_PROGRAM
+  _rekey_answers 'y\n\n'
+  run env AGSEC_TEST_REKEY_CRASH=pub bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -eq 137 ] || { echo "$output"; return 1; }
+  local kc; kc="$(kc_pub)"
+  _doctor_rows
+  printf '%s' "$rows" | jq -e '[.checks[] | select(.detail | endswith("run: agent-secrets setup --keychain"))] | length == 0' >/dev/null
+  run bash "$REPO_ROOT/bin/agent-secrets" setup --keychain
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"unfinished"* ]] || return 1
+  [ "$(kc_pub)" = "$kc" ]
+}
+
+@test "a leftover age.key.legacy with no rekey under way names no command that refuses (R2-S3)" {
+  setup_store
+  cp "$AGENT_SECRETS_HOME/.config/secrets/age.key" "$AGENT_SECRETS_HOME/.config/secrets/age.key.legacy"
+  _doctor_rows
+  printf '%s' "$rows" | jq -e '[.checks[] | select(.check=="previous key")][0].detail | endswith("rekey --finish") | not' >/dev/null
+}

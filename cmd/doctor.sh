@@ -138,9 +138,9 @@ check_custody() {
         kpub="$(security find-generic-password -s "$AGENT_SECRETS_KC_SERVICE" -w 2>/dev/null | age-keygen -y 2>/dev/null | tr -d '[:space:]')" || kpub=""
         [ -s "$(agsec_age_pub_file)" ] && fpub="$(tr -d '[:space:]' <"$(agsec_age_pub_file)")"
         if [ -n "$kpub" ] && [ -n "$fpub" ] && [ "$kpub" != "$fpub" ]; then
-          local kfix="agent-secrets setup --keychain"
-          if [ -e "$(agsec_config_dir)/.rekey/rollingback" ] || [ -e "$(agsec_config_dir)/.rekey/rolledback" ]; then kfix="agent-secrets rekey --rollback"
-          elif [ -e "$(agsec_config_dir)/.rekey/swapped" ]; then kfix="agent-secrets rekey"; fi
+          local kfix="agent-secrets setup --keychain" st; st="$(agsec_config_dir)/.rekey"
+          if [ -e "$st/rollingback" ] || [ -e "$st/rolledback" ]; then kfix="agent-secrets rekey --rollback"
+          elif [ -d "$st" ]; then kfix="agent-secrets rekey"; fi
           _row custody bad "keychain custody" "the Keychain holds a different key than age.pub names (receive reads only the Keychain)" core "$kfix"
         else
           _row custody ok "keychain custody" "primary"
@@ -241,13 +241,26 @@ _check_key_class() {
     # that already left (backup repo, share blob) stays X25519-wrapped whatever happens here later.
     _row store ok "key class" "classical (X25519) — move to post-quantum in a terminal; for anything already backed up or shared, only rotating it at the provider retires those copies" optional "agent-secrets rekey"
   fi
-  local stage; stage="$(agsec_config_dir)/.rekey"
+  local stage fp; stage="$(agsec_config_dir)/.rekey"; fp="$(agsec_config_dir)/former-primary.pub"
+  if [ -e "$(agsec_config_dir)/.restore-pending" ]; then
+    _row store attn "restore" "a restore stopped before it repaired the public keys; finish it" optional "agent-secrets setup --restore"
+  fi
+  if [ -s "$fp" ] && grep -qxF -- "$(tr -d '[:space:]' <"$fp")" <<<"$(store_recorded_recipients)"; then
+    # Restored with the recovery key: the Mac the store came from still holds a key that opens it.
+    if store_any_hybrid; then
+      _row store attn "former primary" "the primary key of the Mac this store was restored from still opens it; if that Mac is lost or stolen, rotate the secrets that matter at their provider" optional
+    else
+      _row store attn "former primary" "the primary key of the Mac this store was restored from still opens it; move to new keys" optional "agent-secrets rekey"
+    fi
+  fi
   if [ -e "$stage/rolledback" ] || [ -e "$stage/rollingback" ]; then
     _row store attn "rekey" "a rollback has not finished; finish it in a terminal (nothing else repairs this state)" optional "agent-secrets rekey --rollback"
   elif [ -d "$stage" ] && [ ! -e "$stage/swapped" ]; then
     _row store attn "rekey" "a rekey is staged or was interrupted mid-swap; resume it in a terminal" optional "agent-secrets rekey"
-  elif [ -e "$(agsec_config_dir)/age.key.legacy" ]; then
+  elif [ -e "$(agsec_config_dir)/age.key.legacy" ] && [ -e "$stage/swapped" ]; then
     _row store attn "previous key" "kept after a rekey so --rollback works; delete it once all is well" optional "agent-secrets rekey --finish"
+  elif [ -e "$(agsec_config_dir)/age.key.legacy" ]; then
+    _row store attn "previous key" "age.key.legacy is left over from a finished rekey; delete it once doctor is otherwise clean (rollback is no longer possible)" optional
   fi
   pub=""; [ -s "$(agsec_age_pub_file)" ] && pub="$(tr -d '[:space:]' <"$(agsec_age_pub_file)")"
   # Mid-rekey or mid-rollback the public keys and the store legitimately disagree; the rekey row above names

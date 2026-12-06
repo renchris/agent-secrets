@@ -579,3 +579,37 @@ _old_mac_store() {  # → $old (dir with age.key, recovery.key, secrets.env), $k
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   [[ "$output" == *"restore verified"* ]] || return 1
 }
+
+# ---- re-audit round 2 (restore) -------------------------------------------------------------------------
+@test "a restore interrupted before its public-key repair makes add name the re-run, not a file edit (R2-2)" {
+  local old k1 r1 cfg="$AGENT_SECRETS_HOME/.config/secrets" real
+  _old_mac_store
+  run bash -c "printf '%s' fakeseed | AGENT_SECRETS_UNATTENDED=1 bash '$REPO_ROOT/bin/agent-secrets' setup"
+  [ "$status" -eq 0 ]
+  cp "$old/secrets.env" "$cfg/secrets.env"
+  real="$(command -v mv)"; mkdir -p "$BATS_TEST_TMPDIR/mvbin"
+  printf '#!/usr/bin/env bash\ncase "${!#}" in */age.pub) exit 1 ;; esac\nexec "%s" "$@"\n' "$real" >"$BATS_TEST_TMPDIR/mvbin/mv"
+  chmod +x "$BATS_TEST_TMPDIR/mvbin/mv"
+  run bash -c "$(declare -f _restore_cli); PATH='$BATS_TEST_TMPDIR/mvbin:$PATH' _restore_cli <'$old/age.key'"
+  [ "$status" -ne 0 ]
+  run bash -c "printf v | bash '$REPO_ROOT/bin/agent-secrets' add MID_RESTORE"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"a restore is unfinished; finish it first: agent-secrets setup --restore"* ]] || { echo "$output"; return 1; }
+  run bash -c "$(declare -f _restore_cli); _restore_cli <'$old/age.key'"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ ! -e "$cfg/.restore-pending" ]
+}
+
+@test "the recovery-key warning outlives an add: a second restore and doctor still say the old primary opens it (R2-3)" {
+  local old k1 r1 cfg="$AGENT_SECRETS_HOME/.config/secrets"
+  _old_mac_store
+  mkdir -p "$cfg"; cp "$old/secrets.env" "$cfg/secrets.env"
+  run bash -c "$(declare -f _restore_cli); _restore_cli <'$old/recovery.key'"
+  [ "$status" -eq 0 ]
+  run bash -c "printf v | bash '$REPO_ROOT/bin/agent-secrets' add AFTER_RESTORE"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  run bash -c "$(declare -f _restore_cli); _restore_cli <'$old/recovery.key'"
+  [[ "$output" == *"you restored with your RECOVERY key"* ]] || return 1
+  run bash "$REPO_ROOT/bin/agent-secrets" doctor --json
+  printf '%s\n' "$output" | tail -1 | jq -e '[.checks[] | select(.check=="former primary")] | length == 1' >/dev/null
+}
