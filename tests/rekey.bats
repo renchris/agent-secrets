@@ -511,3 +511,29 @@ _kc_write_fails() {
   [ ! -e "$CFG/age.key.legacy" ] && [ ! -e "$CFG/.rekey" ]
   [ -z "$(ls -A "$CFG" | grep '^\.age\.key\.')" ]
 }
+
+@test "rekey: a rollback whose Keychain write failed is not reported as a rekey, and its re-run finishes it" {
+  _classical
+  _answers 'y\n'
+  run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -eq 0 ]
+  _kc_write_fails
+  _answers ''
+  run env PATH="$AGENT_SECRETS_HOME/kcbin:$PATH" bash "$REPO_ROOT/bin/agent-secrets" rekey --rollback
+  [ "$status" -eq 1 ]
+  run rk --check
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"classical (2/2)"* ]] || return 1
+  [[ "$output" != *"Re-keyed"* ]] || return 1
+  [[ "$output" == *"rekey --rollback"* ]] || return 1
+  _answers 'y\n'
+  run rk
+  [ "$status" -ne 0 ]
+  [[ "$output" != *"already re-keyed"* ]] || return 1
+  _answers ''
+  run rk --rollback
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ ! -e "$CFG/.rekey" ]
+  [ ! -e "$CFG/age.key.legacy" ]
+  [ "$(_kc_pub)" = "$(cat "$CFG/age.pub")" ]
+}

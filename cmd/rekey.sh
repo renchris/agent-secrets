@@ -168,7 +168,9 @@ _rk_check() {
   [ -s "$(agsec_store_file)" ] || agsec_die "no store at $(agsec_config_dir) — run: agent-secrets setup"
   local class v; class="$(_rk_class)"
   printf 'key class: %s\n' "$class"
-  if [ -e "$STAGE/swapped" ]; then
+  if [ -e "$STAGE/rolledback" ]; then
+    ui_say "Rolled back, but its Keychain step or cleanup did not finish. In a terminal:  agent-secrets rekey --rollback"
+  elif [ -e "$STAGE/swapped" ]; then
     ui_say "Re-keyed; the previous key is kept for rollback until:  agent-secrets rekey --finish"
   elif [ -d "$STAGE" ]; then
     ui_say "A rekey is staged but not swapped yet (nothing live changed). Resume in a terminal:  agent-secrets rekey"
@@ -341,6 +343,8 @@ _rk_run() {
   _rk_preflight
   _rk_exclusive
   ui_title "agent-secrets rekey"
+  [ ! -e "$STAGE/rolledback" ] \
+    || agsec_die "a rollback has not finished (its Keychain step or cleanup). Nothing was changed." 1 "agent-secrets rekey --rollback" "Finish it first with"
   if [ -e "$STAGE/swapped" ]; then
     # Swapped in an earlier run; finish the tail (Keychain) and report again.
     ui_ok "already re-keyed: $(_rk_class)"
@@ -416,22 +420,29 @@ _rk_grace_note() {
 # kept) to the previous primary + the previous recovery key from the pre-rekey snapshot.
 _rk_rollback() {
   _rk_gate --rollback
-  [ -e "$STAGE/swapped" ] && [ -s "$LEGACY" ] \
-    || agsec_die "no rekey to roll back (rollback works after a rekey and until rekey --finish). Nothing was changed."
+  # `rolledback`: an earlier run swapped back and stopped before its Keychain step or its cleanup.
+  if [ ! -e "$STAGE/rolledback" ]; then
+    [ -e "$STAGE/swapped" ] && [ -s "$LEGACY" ] \
+      || agsec_die "no rekey to roll back (rollback works after a rekey and until rekey --finish). Nothing was changed."
+  fi
   _rk_preflight
   _rk_exclusive
   ui_title "agent-secrets rekey --rollback"
   rm -f "$STAGE/.ids"
-  local pub recpub="" recips ok bad
-  pub="$(_rk_pub "$LEGACY")"; [ -n "$pub" ] || agsec_die "cannot read the previous key at $LEGACY — nothing was changed"
-  [ -s "$STAGE/pre/recovery.pub" ] && recpub="$(tr -d '[:space:]' <"$STAGE/pre/recovery.pub")"
-  recips="$pub${recpub:+,$recpub}"
-  _rk_opener "$(agsec_store_file)" >/dev/null || agsec_die "no key file opens the store — run: agent-secrets doctor"
-  ok="$LEGACY"; bad="$STAGE/age.key"
-  _rk_stage "$recips" "$STAGE/rollback.env" "$ok" "$bad" \
-    || agsec_die "could not stage a verified copy under the previous keys — nothing was changed"
   MODE_SUFFIX=" --rollback"
-  _rk_swap "$LEGACY" "$pub" "$recpub" "$STAGE/rollback.env" "$ok" "$bad"
+  if [ ! -e "$STAGE/rolledback" ]; then
+    local pub recpub="" recips ok bad
+    pub="$(_rk_pub "$LEGACY")"; [ -n "$pub" ] || agsec_die "cannot read the previous key at $LEGACY — nothing was changed"
+    [ -s "$STAGE/pre/recovery.pub" ] && recpub="$(tr -d '[:space:]' <"$STAGE/pre/recovery.pub")"
+    recips="$pub${recpub:+,$recpub}"
+    _rk_opener "$(agsec_store_file)" >/dev/null || agsec_die "no key file opens the store — run: agent-secrets doctor"
+    ok="$LEGACY"; bad="$STAGE/age.key"
+    _rk_stage "$recips" "$STAGE/rollback.env" "$ok" "$bad" \
+      || agsec_die "could not stage a verified copy under the previous keys — nothing was changed"
+    _rk_swap "$LEGACY" "$pub" "$recpub" "$STAGE/rollback.env" "$ok" "$bad"
+    # From here --check, rekey and --finish must not read this as a finished rekey.
+    : >"$STAGE/rolledback"; rm -f "$STAGE/swapped"
+  fi
   ui_ok "rolled back: the store is $(_rk_class) again, with every secret it held"
   local krc=0; _rk_keychain || krc=$?
   [ "$krc" -eq 0 ] || return "$krc"
@@ -439,7 +450,8 @@ _rk_rollback() {
   # exactly the restored pair's store: the post-quantum keys in $STAGE are otherwise the way back in.
   local lock; lock="$(_store_lock_dir)"; _store_lock "agent-secrets rekey --rollback"
   _rk_live_ok || { agsec_unlock "$lock"; agsec_die "the store does not open with the restored key alone, so nothing was deleted (the post-quantum keys stay in $STAGE). Run: agent-secrets doctor"; }
-  rm -rf "$STAGE"; rm -f "$LEGACY"
+  # The previous key first: interrupted in between, .rekey/rolledback lets a re-run finish the cleanup.
+  rm -f "$LEGACY"; rm -rf "$STAGE"
   agsec_unlock "$lock"
   ui_say ""
   ui_say "Your OLD recovery key (the entry you relabelled legacy) is the one that counts again."
