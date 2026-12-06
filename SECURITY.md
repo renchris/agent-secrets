@@ -176,9 +176,10 @@ read from the `0600` file in-process and handed to `security -i` on stdin, so it
 on the clipboard, or on a terminal (primary custody; prompt-free thereafter). If that write does not
 take, custody stays on the `0600` FileVault-backed file — a normal, `doctor`-tracked state shown as
 "file custody", fully supported, not an outage; `setup --keychain` retries. Only the test mode
-(`AGENT_SECRETS_UNATTENDED`) deliberately skips the Keychain. There is no age-key rotation command
-yet (`rotate` is a reserved, refused verb); a manifest `rotate_by` row tracks when to rotate each
-**secret** at its provider, not the key. Your **recovery key** (a second age
+(`AGENT_SECRETS_UNATTENDED`) deliberately skips the Keychain. Key rotation is event-driven, not
+scheduled: `agent-secrets rekey` (attended) replaces both keys and re-encrypts the store; `rotate` stays
+a reserved, refused verb. A manifest `rotate_by` row tracks when to rotate each **secret** at its
+provider, not the key. Your **recovery key** (a second age
 recipient) is what makes a full-machine restore possible — the `agent-secrets setup --restore` path
 (paste the saved key over a restored store copy) and the documented restore drill verify it. An
 attended setup offers to save it off-machine on the spot; a headless setup **keeps it on disk**
@@ -208,7 +209,14 @@ A new store gets **post-quantum hybrid** keys (ML-KEM-768 + X25519, `age1pq1…`
 - **Recorded copies stay what they were.** A backup commit or share blob made under classical (X25519)
   keys stays X25519-wrapped forever; re-encrypting the store later does not reach it. **Only rotating the
   secret at its provider retires a copy that already left.** A store created before post-quantum keys
-  keeps working unchanged on classical keys; `doctor` names it, and an attended re-key is planned.
+  keeps working unchanged on classical keys; `doctor` names it, and `agent-secrets rekey` moves it.
+- **`rekey` is attended.** It refuses inside an agent session and without a terminal (`rekey --check`
+  is read-only and works anywhere), because it invalidates a recovery key a human saved: nothing live
+  changes until the new one is proven saved. It re-encrypts from plaintext over a pipe (no plaintext file)
+  to exactly the new pair, never `sops updatekeys` (which keeps the old data key) nor `sops rotate` (whose
+  removal list keeps any recipient it was not told about). The swap runs under the store lock and resumes
+  after a crash; the previous key stays in `age.key.legacy` for `--rollback` until `--finish`. It ends by
+  naming the secrets that already left under the old keys.
 - **Never mixed.** A store's two keys must be the same class: a classical key beside a post-quantum one
   would open the store alone, so `add` refuses that set.
 - **Sharing.** `share` names the recipient's key class in its confirm and notes a classical recipient

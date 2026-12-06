@@ -134,7 +134,9 @@ chat history. It changes nothing for the store on your Mac, where the key sits b
 Three things to know:
 
 - **A store made before this keeps classical keys** and works exactly as before. `agent-secrets doctor`
-  shows which you have; an attended re-key is planned.
+  shows which you have. To move it, run `agent-secrets rekey` in a terminal: you save one new recovery
+  key, and nothing changes until that save is proven. Keep your old recovery key; it still opens backups
+  made before the move.
 - **A copy already made under classical keys stays classical.** Old backup commits and blobs you already
   sent cannot be re-encrypted after the fact. If one of those secrets matters, rotate it at the provider:
   that is the only thing that retires a copy that already left.

@@ -126,6 +126,7 @@ writes, names_only }`. Each `flags[]` entry has `flag` and `description`, plus `
 | `share <NAME> --to <age1…\|github:user\|self>` | encrypt a secret to a colleague | **refuses in an agent session** (extracts a plaintext value); `--sign` emits a signature the recipient verifies manually |
 | `receive` | ingest a pasted blob | **tty-gated** — refuses with no controlling terminal; blob on STDIN, confirm on `/dev/tty` |
 | `backup [--repo owner/name] [--yes]` | push an off-machine copy | **ciphertext only** to a private GitHub repo via `gh`; never the age private key; safe in a session |
+| `rekey [--check \| --rollback \| --finish]` | move the store to post-quantum keys | **`--check` is safe in an agent session** (read-only); the rest **refuses in an agent session** — ask the user to run `agent-secrets rekey` in a terminal (they save a new recovery key) |
 | `uninstall [--dry-run]` | remove everything | human-gated; `--dry-run` previews |
 
 Wrappers `claude-agent` / `cursor-agent` are `run` specialized for those tools. `rotate` and `demo`

@@ -20,6 +20,7 @@
 - `share <NAME> --to <recipient>` — encrypt one secret to a colleague's key as a paste-able blob (human-gated; refuses in agent sessions).
 - `receive` — decrypt a colleague's pasted blob into your store (tty-gated; blob on STDIN, confirm on /dev/tty).
 - `backup [--repo owner/name]` — push your ENCRYPTED store (ciphertext only, never the age key) to a private GitHub repo (off-machine copy).
+- `rekey [--check|--rollback|--finish]` — move an existing store to post-quantum keys. `--check` is read-only and safe in agent sessions; the rest needs a human at a terminal.
 - `uninstall [--dry-run]` — total, manifest-driven removal (human-gated).
 
 ## Docs
