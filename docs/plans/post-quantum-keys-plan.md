@@ -53,25 +53,48 @@ re-grep each site before editing. Two deltas change the work: a store lock now e
 re-reproduced against the rewritten installer (`install.sh:1007`) before it is fixed. The Phase 1 worktree
 was branched from the stale base and was told to rebase onto `origin/main` before continuing.
 
-## Phase 1 — do-now set (one release)
+## Phase 1 — do-now set — DONE (`9fb3b57`..`7b0d7ad`, landed on origin/main 2026-12-05)
 
-Order matters: 1.0 and 1.1 are independent fixes and land first. 1.2 and 1.3 land in the same commit or
-not at all (R§5: `-pq` minting with an old sops on PATH leaves `setup` stuck). If 1.3 cannot be finished,
-ship `-pq=false` at the mint instead; never a bare `age-keygen`.
+Ran in worktree `pq-phase1`, rebased onto `ec1adb5`+docs before any code landed. One commit per task;
+1.2 and 1.3 together, as required (a `-pq` mint against an old sops leaves `setup` stuck, R§5). Gate on
+`7b0d7ad`: shellcheck clean, telemetry gate PASS, `bats -r tests` **552/552 under age v1.3.1 and
+552/552 under age v1.4.0** (release tarball, sha256 `4df1e454…4876` matching GitHub's published asset
+digest, first on PATH for that run only; the installed age untouched).
 
-| Task | Change | Sites | Acceptance |
-|---|---|---|---|
-| 1.0 | `--config /dev/null` on every store encrypt; assert every value in the output is `ENC[` before the `mv` | `lib/store.sh:107`, the `store_init` encrypt | bats: `add` succeeds from a cwd holding a non-matching `.sops.yaml`; with a catch-all `encrypted_regex` rule the store is still ciphertext |
-| 1.1 | Private-key guards by shape: `AGE-SECRET-KEY-(PQ-)?1[0-9A-Z]{50,}` and `AGE-PLUGIN-[0-9A-Z-]*1[0-9A-Z]{20,}`, `--exclude-dir=.git` | `cmd/backup.sh:97`, `.github/workflows/ci.yml:41`, `tests/headless.bats:198` | bats: a staged hybrid identity is refused; a classical one is refused; a README containing the bare prefix in prose passes |
-| 1.2 | `-pq` on the mint call only; never on `age-keygen -y` | `cmd/setup.sh:91`, `scripts/record-demo.sh:19`, `tests/test_helper.bash:36,38`, `tests/share.bats:16`, `tests/receive.bats:262`, `tests/wizard_interactive.bats:67` (keep one classical fixture via `-pq=false`) | A fresh `setup` yields `age1pq1` for both public keys under age 1.3.1 and under 1.4.0 |
-| 1.3 | Capability gate `age-keygen --help 2>&1 \| grep -q -- '-pq'` (version string is display only); sops hybrid floor 3.12.1 for new installs, hard floor stays 3.10.0; doctor reports the hybrid floor `bad` only when the store or a public key is hybrid; fix the `lib/store.sh:15-20` comment | `lib/deps.sh:34,85-91`, `cmd/doctor.sh:146-166`, `tests/deps.bats:49-58` pattern | bats: an age without `-pq` is treated as inadequate and the pinned binary is vendored; `(devel)` and `v`-prefixed version strings pass; doctor stays green on a classical store with sops 3.11 |
-| 1.4 | `_store_recipients` refuses mixed classes, `age.pub` not derived from `age.key`, and a multi-line `age.pub`, each naming its fix. Doctor `check_store` row from `sops_age__list_N__map_recipient`: hybrid / classical (informational, names the interim action: rotate at the provider anything already backed up or shared) / MIXED (`bad`); `bad` when `age.pub` is not a store recipient | `lib/store.sh:26-33,53`, `cmd/doctor.sh` | bats: a hybrid `age.pub` with a classical `recovery.pub` refuses `add`; doctor shows each of the three states |
-| 1.5 | Restore: non-canonical read until an identity line; extract with `grep -oE 'AGE-SECRET-KEY-(PQ-)?1[0-9A-Z]+'`, strip `\r`; after verification re-derive `age.pub`, rebuild `recovery.pub` from the store's recipients or drop it, run `store_init` (R§4.8) | `lib/restore.sh:22-46` | pty test: pasting a full hybrid key file restores; bats: restore onto a home with freshly minted stray keys, then `add`, leaves a store the restored key and the saved recovery key both open |
-| 1.6 | `share`: key class inside the confirm prompt; one informational line for a non-post-quantum recipient; `AGE_PQC_WARNINGS` silenced on share's own `age` call only, after that line is printed; `-pq` capability probe before encrypting to `age1pq1`; label shortened to `age1pq1…<last 8>` plus fingerprint; sender requirement (age ≥ 1.3.0) in `pubkey` and help | `cmd/share.sh:103-124`, `cmd/pubkey.sh`, `lib/help.sh:114-118` | `tests/share.bats:77` still passes; new cases for hybrid and classical recipients |
-| 1.7 | Docs per R§4.6 and R§1.3-1.4; dated correction in `docs/research/colleague-sharing-design.md:611-613`; no key-shaped text in the backup README | `SECURITY.md:20,33-38,130,174-175`, `lib/help.sh:157`, `lib/common.sh:56`, `docs/FAQ.md`, `README.md`, `llms.txt`, `AGENTS.md` where they describe key type | `grep` finds no remaining "180-day key rotation" or "publishes no signed checksums" claim |
+| Task | Commit | What landed |
+|---|---|---|
+| 1.0 | `9fb3b57` | `_store_encrypt` (always `--config /dev/null`) and `_store_assert_ciphertext` (MAC present, every name `ENC[`) before the commit replaces the store |
+| 1.1 | `0ef08bf` | `AGENT_SECRETS_PRIVKEY_ERE` (lib/common.sh) in the backup guard with `--exclude-dir=.git`; same shape in CI's asset check and `tests/headless.bats` |
+| 1.2+1.3 | `46ded2b` | `age-keygen -pq` at the mint; `_pq_preflight` refuses to mint without an age that knows `-pq` and sops ≥ 3.12.1; `deps_age_pq_ok` / `deps_sops_version` / `DEPS_SOPS_PQ_MIN`; doctor's hybrid floor only when keys are hybrid; `setup_store classical` fixture |
+| 1.4 | `ac42532` | `_store_recipients` rc 3 (with a fix) on mixed classes, age.pub ≠ derive(age.key), multi-line age.pub; `store_key_class`, `store_recorded_recipients`; doctor `key class` row (post-quantum / classical informational / MIXED bad) and `public key` row |
+| 1.5 | `f8d021c` | Non-canonical line read until an identity; `_restore_identity` (shape, CR-stripped); `_restore_repair_pubkeys` after a verified restore |
+| 1.6 | `69aba2c` | Key class in the confirm; one note for a classical recipient; `AGE_PQC_WARNINGS=SILENCE_I_KNOW_ITS_NOT_SAFE` on share's own age call only; `-pq` probe before encrypting to `age1pq1`; `age1pq1…<last 8>` label; sender requirement in `pubkey` and help |
+| 1.7 | `7b0d7ad` | SECURITY.md post-quantum section and corrections; FAQ entry; backup help and new-repo README key-class note; dated correction in the colleague-sharing design. README, llms.txt, AGENTS.md describe no key type, so no edit |
 
-Verification the research could not do, owed by this phase: run age 1.4.0 itself (the research cited
-its source only) and confirm its stderr warnings do not break any test that asserts on stderr.
+Learnings:
+- **Owed verification done:** age 1.4.0 warns on stderr whenever it encrypts or decrypts with a classical
+  key (measured). No test broke: `receive` already discards age's stderr, `share` silences its own call,
+  and sops uses age as a library with no warning. `AGE_PQC_WARNINGS` accepts only `VERBOSE` and
+  `SILENCE_I_KNOW_ITS_NOT_SAFE`; any other value is a hard error in 1.4.0 (1.3.1 ignores the variable).
+- The test-suite default flipped to hybrid keys (`setup_store`); a baseline timing could not be taken
+  (the bats slot wrapper deferred it under load), so no before/after speed claim is made.
+- `age-keygen --help` on 1.4.0 lists `-pq=false`, on 1.3.1 `-pq`; the capability probe matches both.
+- The store-file `.agsec.*` temp became `.secrets.env.XXXXXX` (`agsec_tmp_sibling`) on trunk before this
+  phase; R§4.7's "mv" is now `agsec_commit` under `_store_lock`.
+- A sops key ending in `_unencrypted` (sops's default unencrypted suffix) used to be stored in plaintext;
+  `add` now refuses it via the ciphertext assertion.
+- Under machine load 70-130 a single doctor call took ~3 min and each full suite run over an hour; the
+  `cc-bats` wrapper refuses when its slots are busy, so dev runs used a recorded waiver.
+
+Known issues carried forward (not fixed here; each would change behavior this plan does not describe):
+- After a restore over a **headless** install, the stray pair's `recovery.key` stays on disk (0600), so
+  doctor's "recovery key on disk" row and a later `setup` handoff refer to a key that no longer opens
+  the store. Candidate fix: `_restore_repair_pubkeys` moves a `recovery.key` whose public half is not a
+  store recipient aside, with a message.
+- README's toolchain diagram (`assets/diagrams/reversible*.svg` and its mermaid source) still lists `gum`;
+  correcting it needs a re-render of the committed SVGs.
+- With more than one non-primary recipient recorded in a restored store, `recovery.pub` is dropped with a
+  warning rather than rebuilt (`_store_recipients` supports one recovery key).
 
 ## Phase 2 — `rekey` (the release after Phase 1)
 
@@ -90,7 +113,15 @@ acceptance tests. Summary of what must hold:
 - On completion, list the secrets that were ever pushed by `backup` or sent by `share` under the old
   keys and say that only provider-side rotation retires those copies.
 - Shared refactors: `_two_key_model` and `_recovery_handoff` move from `cmd/setup.sh` to `lib/`;
-  `_store_reencrypt <recipients> <out>` is extracted from `lib/store.sh:96-109`.
+  `_store_reencrypt <recipients> <out>` is extracted beside `_store_encrypt` in `lib/store.sh`.
+- Built on Phase 1 (re-grep for current lines): reuse `_store_encrypt`, `_store_assert_ciphertext`,
+  `store_key_class`, `store_any_hybrid`, `store_recorded_recipients` (`lib/store.sh`), `deps_age_pq_ok`,
+  `deps_sops_version`, `DEPS_SOPS_PQ_MIN` (`lib/deps.sh`). Take `_store_lock` for the swap. A
+  half-swapped key set trips `_store_recipients` rc 3 (age.pub not derived from age.key, or mixed
+  classes), so no `add` may run between the key-file swap and the public-key swap: hold the lock across
+  both. Test fixture for the source store: `setup_store classical`.
+- Locus S, fired by the Phase 1 session after Phase 1 landed: worktree `pq-rekey`, brief
+  `/tmp/fire-pq-rekey.txt` (one-way).
 
 **Open decision (default: proceed as above).** Adding a twelfth command is a change to the CLI surface;
 the design judge put it at 80% over `setup --rekey` (refuted: breaks setup's "never mints a second key"
