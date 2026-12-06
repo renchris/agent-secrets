@@ -651,3 +651,18 @@ _old_mac_store() {  # → $old (dir with age.key, recovery.key, secrets.env), $k
   run bash "$REPO_ROOT/bin/agent-secrets" setup --keychain
   [[ "$output" != *"unfinished"* ]] || { echo "$output"; return 1; }
 }
+
+# Round 11 (R11-R2): a store with no canary entry makes restore seed one, which re-encrypts it with the
+# restored key listed first. The old Mac's primary must be read before that, or the warning is lost.
+@test "restoring a store without the canary with the RECOVERY key still warns and records the old primary (R11-R2)" {
+  local old cfg="$AGENT_SECRETS_HOME/.config/secrets"
+  old="$BATS_TEST_TMPDIR/old2"; mkdir -p "$old" "$cfg"
+  age-keygen -pq -o "$old/age.key" 2>/dev/null; age-keygen -pq -o "$old/recovery.key" 2>/dev/null
+  printf 'OLD_SECRET=fake-old-value\n' >"$old/plain"
+  sops --config /dev/null -e --input-type dotenv --output-type dotenv \
+    --age "$(age-keygen -y "$old/age.key"),$(age-keygen -y "$old/recovery.key")" "$old/plain" >"$cfg/secrets.env"
+  run bash -c "$(declare -f _restore_cli); _restore_cli <'$old/recovery.key'"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"you restored with your RECOVERY key"* ]] || { echo "$output"; return 1; }
+  [ "$(tr -d '[:space:]' <"$cfg/former-primary.pub")" = "$(age-keygen -y "$old/age.key")" ]
+}
