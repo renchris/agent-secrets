@@ -471,3 +471,28 @@ _restore_cli() { env -u CLAUDECODE -u CLAUDE_CODE -u CURSOR_AGENT -u CURSOR_TRAC
   [[ "$output" == *"restore verified"* ]] || return 1
   [ "$(grep '^AGE-SECRET-KEY-' "$cfg/age.key")" = "$(cat "$BATS_TEST_TMPDIR/want")" ]
 }
+
+# The old Mac's store (two post-quantum keys) copied onto a new Mac whose setup minted its own pair.
+_old_mac_store() {  # → $old (dir with age.key, recovery.key, secrets.env), $k1, $r1
+  old="$BATS_TEST_TMPDIR/old"; mkdir -p "$old"
+  age-keygen -pq -o "$old/age.key" 2>/dev/null; age-keygen -pq -o "$old/recovery.key" 2>/dev/null
+  k1="$(age-keygen -y "$old/age.key")"; r1="$(age-keygen -y "$old/recovery.key")"
+  printf 'AWS_BACKUP_ACCESS_KEY_ID=canary-old\nOLD_SECRET=fake-old-value\n' >"$old/plain"
+  sops --config /dev/null -e --input-type dotenv --output-type dotenv --age "$k1,$r1${1:+,$1}" "$old/plain" >"$old/secrets.env"
+}
+
+@test "a restore interrupted while repairing the public keys never lets the next add drop the backup's recovery key" {
+  local old k1 r1 cfg="$AGENT_SECRETS_HOME/.config/secrets" real
+  _old_mac_store
+  run bash -c "printf '%s' fakeseed | AGENT_SECRETS_UNATTENDED=1 bash '$REPO_ROOT/bin/agent-secrets' setup"
+  [ "$status" -eq 0 ]
+  cp "$old/secrets.env" "$cfg/secrets.env"
+  # The recovery.pub write fails (as a kill at that point would leave it).
+  real="$(command -v mv)"; mkdir -p "$BATS_TEST_TMPDIR/mvbin"
+  printf '#!/usr/bin/env bash\ncase "${!#}" in */recovery.pub) exit 1 ;; esac\nexec "%s" "$@"\n' "$real" >"$BATS_TEST_TMPDIR/mvbin/mv"
+  chmod +x "$BATS_TEST_TMPDIR/mvbin/mv"
+  run bash -c "$(declare -f _restore_cli); PATH='$BATS_TEST_TMPDIR/mvbin:$PATH' _restore_cli <'$old/age.key'"
+  [ "$status" -ne 0 ]
+  run bash -c "printf v | bash '$REPO_ROOT/bin/agent-secrets' add AFTER_HALF_RESTORE"
+  grep -q "^sops_age__list_[0-9]*__map_recipient=$r1\$" "$cfg/secrets.env"
+}

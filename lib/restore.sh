@@ -47,19 +47,25 @@ _restore_pick_key() {  # KEYFILE
 # key. age.pub is re-derived from the restored identity; recovery.pub becomes the store's one other
 # recorded recipient (or is dropped); store_init then rewrites .sops.yaml to match.
 _restore_repair_pubkeys() {
-  local cfg pub rec mine others n
+  local cfg pub rec mine others n lock
   cfg="$(agsec_config_dir)"; pub="$(agsec_age_pub_file)"; rec="$cfg/recovery.pub"
   mine="$(age-keygen -y "$(agsec_age_key_file)" 2>/dev/null)" && [ -n "$mine" ] \
     || { agsec_warn "restore: cannot derive the public key from the restored key"; return 1; }
-  printf '%s\n' "$mine" | agsec_atomic_write "$pub" || { agsec_warn "restore: cannot write $pub"; return 1; }
   others="$(store_recorded_recipients | grep -vxF -- "$mine" || true)"
   n="$(printf '%s' "$others" | grep -c . || true)"
+  # Under the store lock, recovery.pub first and age.pub last: interrupted in between, age.pub still does
+  # not derive from age.key, which every add refuses (rc 3). The other order left the restored age.pub
+  # beside this Mac's unrelated recovery.pub, and the next add dropped the backup's recovery recipient.
+  lock="$(_store_lock_dir)"; _store_lock "agent-secrets setup --restore"
   case "$n" in
     0) rm -f "$rec" ;;
-    1) printf '%s\n' "$others" | agsec_atomic_write "$rec" || { agsec_warn "restore: cannot write $rec"; return 1; } ;;
+    1) printf '%s\n' "$others" | agsec_atomic_write "$rec" \
+         || { agsec_unlock "$lock"; agsec_warn "restore: cannot write $rec"; return 1; } ;;
     *) rm -f "$rec"
        agsec_warn "the store lists $n recipients besides your key — recovery.pub not rebuilt; the next add encrypts to your key only" ;;
   esac
+  printf '%s\n' "$mine" | agsec_atomic_write "$pub" || { agsec_unlock "$lock"; agsec_warn "restore: cannot write $pub"; return 1; }
+  agsec_unlock "$lock"
   recovery_set_aside_stray
   store_init >/dev/null
 }
