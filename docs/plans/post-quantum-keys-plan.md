@@ -171,7 +171,9 @@ Status at the time of writing (update as it moves):
 - Review triage: 42 merged rows from 6 reviews (R, F, X, RS, T, I). Fix pass `d33b348`..`e38753d` plus
   `bc5ae28`, `25cd549`, `e5f43da`, `fd552fd`; docs `f83245f`. Full gate on `f83245f`: shellcheck clean,
   618/618 under age 1.3.1.
-- Re-audit round 1 (4 reviewers): 6 high / 15 medium / 23 low; fixed in `33af5a4`..`666462d`. Round 2
+- Re-audit round 1 (4 reviewers): 6 high / 15 medium / 23 low; fixed in `33af5a4`..`666462d`.
+- Re-audit round 2 (4 fresh reviewers): 1 high / 8 medium / 24 low; fixed in `501d352`..`40b66ca` (the
+  high: backup's ciphertext guard, a two-grep pipe under pipefail, failed open on a large store). Round 3
   running. Rounds and the full findings table go to `docs/research/post-quantum-review-2026-12-06.md`.
 - Remaining after a clean round: `chore(deps)` age pin v1.4.0 (both digests verified against GitHub and
   Sigsum proofs with sigsum-verify v0.13.1: arm64 `4df1e454…4876`, amd64 `1e857878…fade`); backup's
