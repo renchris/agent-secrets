@@ -8,6 +8,7 @@ set -euo pipefail
 . "${AGENT_SECRETS_LIB:?run via bin/agent-secrets}/common.sh"
 case "${1:-}" in -h|--help) . "$AGENT_SECRETS_LIB/help.sh"; agsec_help_render backup; exit 0 ;; esac
 . "$AGENT_SECRETS_LIB/ui.sh"
+. "$AGENT_SECRETS_LIB/store.sh"   # store_file_is_ciphertext (the push guard)
 
 REPO=""
 ASSUME_YES="${AGENT_SECRETS_UNATTENDED:+1}"   # automation implies "yes" to the create-repo confirm
@@ -126,9 +127,10 @@ fi
 if grep -rqlE --exclude-dir=.git "$AGENT_SECRETS_PRIVKEY_ERE" "$stage" 2>/dev/null; then
   agsec_die "refusing to push — private age key material detected in staging (backup is ciphertext-only)"
 fi
-#  (2) secrets.env must actually be sops CIPHERTEXT (an unencrypted store would leak values verbatim).
-if [ -f "$stage/secrets.env" ] && ! grep -q 'ENC\[' "$stage/secrets.env" 2>/dev/null; then
-  agsec_die "refusing to push — secrets.env is not sops ciphertext (no ENC[...] found); aborting to avoid pushing plaintext"
+#  (2) secrets.env must be sops CIPHERTEXT on every line: one plaintext entry beside encrypted ones (a name
+#      v0.1.3 stored under sops's `_unencrypted` suffix, or a hand edit) would stay in the repo's history.
+if [ -f "$stage/secrets.env" ] && ! store_file_is_ciphertext "$stage/secrets.env"; then
+  agsec_die "refusing to push — secrets.env is not sops ciphertext on every line; aborting to avoid pushing plaintext. Re-encrypt it with any add (agent-secrets add NAME), then re-run backup"
 fi
 
 # A README in the backup repo (written once) so a future you knows what this is and how to restore.

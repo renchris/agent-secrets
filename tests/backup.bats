@@ -374,3 +374,19 @@ _stage_identity_as_recovery_pub() {  # PQFLAG
   [[ "$output" == *"backed up"* ]] || return 1
   _rm_remote
 }
+
+@test "backup refuses a store with one plaintext entry beside encrypted ones (review P11)" {
+  setup_store
+  _mk_remote
+  local cfg; cfg="$(agsec_config_dir)"
+  { _store_decrypt; printf 'OLD_unencrypted=dummy-plain-value\n'; } >"$BATS_TEST_TMPDIR/plain" 2>/dev/null
+  sops --config /dev/null -e --input-type dotenv --output-type dotenv --age "$(_store_recipients)" \
+    "$BATS_TEST_TMPDIR/plain" >"$cfg/secrets.env"
+  rm -f "$BATS_TEST_TMPDIR/plain"
+  grep -q 'ENC\[' "$cfg/secrets.env"                       # passes the old one-ENC[ guard
+  run agsec backup --repo me/store --yes
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"not sops ciphertext"* ]] || return 1
+  [ ! -d "$AGSEC_MOCK_GH_REMOTE" ] || [ -z "$(git -C "$AGSEC_MOCK_GH_REMOTE" log --oneline 2>/dev/null)" ]
+  _rm_remote
+}
