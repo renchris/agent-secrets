@@ -397,4 +397,7 @@ _rekey_answers() {
   run bash "$REPO_ROOT/bin/agent-secrets" doctor --summary
   [[ "$output" == *"running in another terminal"* ]] || { echo "$output"; return 1; }
   [[ "$output" != *"discard it"* ]] || return 1
+  sh -c 'exit 0' & local dead=$!; wait "$dead"; printf '%s\n' "$dead" >"$cfg/.rekey.lock/pid"   # a killed rekey's lock
+  run bash "$REPO_ROOT/bin/agent-secrets" doctor --summary
+  [[ "$output" != *"running in another terminal"* ]] || { echo "a dead lock read as running: $output"; return 1; }
 }
