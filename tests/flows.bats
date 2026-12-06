@@ -645,6 +645,9 @@ _old_mac_store() {  # → $old (dir with age.key, recovery.key, secrets.env), $k
   run bash "$REPO_ROOT/bin/agent-secrets" doctor --summary
   [[ "$output" == *"nothing live changed"* ]] || { echo "$output"; return 1; }
   [[ "$output" == *"discard it (rm -rf"* ]] || { echo "$output"; return 1; }
+  : >"$cfg/.rekey/recovery.saved"                      # once its new recovery key is saved, never "discard"
+  run bash "$REPO_ROOT/bin/agent-secrets" doctor --summary
+  [[ "$output" != *"discard it (rm -rf"* ]] || { echo "$output"; return 1; }
   run bash "$REPO_ROOT/bin/agent-secrets" setup --keychain
   [[ "$output" != *"unfinished"* ]] || { echo "$output"; return 1; }
 }

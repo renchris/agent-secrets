@@ -260,6 +260,8 @@ _check_key_class() {
     _row store attn "rekey" "a rollback has not finished; finish it in a terminal (nothing else repairs this state)" core "agent-secrets rekey --rollback"
   elif [ "$(store_rekey_state)" = midswap ]; then
     _row store attn "rekey" "a rekey was interrupted mid-swap (live keys partly changed); resume it in a terminal" core "agent-secrets rekey"
+  elif [ "$(store_rekey_state)" = staged ] && [ -e "$stage/recovery.saved" ]; then
+    _row store attn "rekey" "a rekey is staged and its new recovery key is saved, but nothing live changed yet; resume it in a terminal (discarding it would leave that saved key opening nothing)" core "agent-secrets rekey"
   elif [ "$(store_rekey_state)" = staged ]; then
     _row store attn "rekey" "a rekey is staged but nothing live changed; resume it in a terminal, or discard it (rm -rf \"$stage\")" core "agent-secrets rekey"
   elif [ -e "$(agsec_config_dir)/age.key.legacy" ] && [ -e "$stage/swapped" ]; then
