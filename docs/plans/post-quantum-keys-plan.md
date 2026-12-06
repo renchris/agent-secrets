@@ -220,7 +220,13 @@ Status at the time of writing (update as it moves):
 - Re-audit round 13: 0 high / 1 medium / 8 low: a restore stopped before writing the public keys let
   add/setup re-derive age.pub and re-encrypt to the primary alone, dropping the saved recovery key
   (`aa1b5f2`: refuse while .restore-pending; the repair clears it before store_init); low `87e1de0`.
-  Next: round 14 (/tmp/pq-reaudit-r14/).
+- Re-audit round 14: 0 high / 3 distinct medium / 11 low: rekey --rollback/--finish ignored an
+  unfinished restore (`46f1a49`); the foreign key-group count still read the store file in the user's
+  locale, a fail-open doctor row (`01ed373`); a failing restore removed a marker an earlier run left
+  (`67c8ecf`); test `5ce6a2d`. Next: round 15, briefs ready in /tmp/pq-reaudit-r15/brief-{rekey,store,
+  restore,common}.md: four unnamed deep-research agents, each told "Read <brief> and follow it exactly,
+  including its HARD PRECONDITION; your only deliverable is the file it names; create nothing in the
+  worktree". Append each round's row to /tmp/pqh/rounds.md.
 - Finishing checklist once a round has no confirmed high/medium (each step is mechanical):
   1. `cd .worktrees/pq-hardening-rel && git rebase pq-hardening` (on a backup.bats append conflict keep
      both tests AND re-add the shared `  _rm_remote` / `}` close between them).
@@ -247,7 +253,7 @@ Status at the time of writing (update as it moves):
   draft with {ROUNDS} to fill, release-notes-draft.md, p4b.py + p4b-test.bats = the backup report,
   gate.sh TAG SHA [AGE_DIR] = full gate in a detached worktree, red.sh/mut.sh/mut2.sh), the reviewers'
   files in /tmp/pq-reaudit-r{1,2,3}/, the verified age v1.4.0 binaries in /tmp/pqh-age14bin.PeKO2d/age.
-- Next: round 14 → if clean: age pin, backup
+- Next: round 15 → if clean: age pin, backup
   report, findings doc, VERSION 0.1.4 + release notes, gate under 1.3.1 and 1.4.0 → /ship. Rounds and the full findings table go to `docs/research/post-quantum-review-2026-12-06.md`.
 - Remaining after a clean round: `chore(deps)` age pin v1.4.0 (both digests verified against GitHub and
   Sigsum proofs with sigsum-verify v0.13.1: arm64 `4df1e454…4876`, amd64 `1e857878…fade`); backup's
