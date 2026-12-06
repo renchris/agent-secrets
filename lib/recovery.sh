@@ -54,12 +54,15 @@ _recovery_handoff() {  # FILE [RESUME_CMD]
   # hands the terminal back with echo on) would otherwise show the pasted key.
   local _prev_traps; _prev_traps="$(trap -p INT TERM HUP QUIT TSTP)"
   trap '' TSTP
+  # A signal (Ctrl-C, Ctrl-\, a closed window) hands the terminal back as it was here (the hidden reads turn
+  # echo and the suspend keys off, and a reader's own restore can lose the race to this shell's exit) and
+  # scrubs the clipboard, where the key may be, before exiting.
+  local _hst; _hst="$(stty -g 2>/dev/null)" || _hst=""
+  trap '_recovery_on_signal 130' INT
+  trap '_recovery_on_signal 143' TERM
+  trap '_recovery_on_signal 129' HUP
+  trap '_recovery_on_signal 131' QUIT
   if agsec_have pbcopy; then
-    # While the key may be on the clipboard, a signal (a closed window is SIGHUP) scrubs it before exiting.
-    trap 'printf "" | pbcopy 2>/dev/null; exit 130' INT
-    trap 'printf "" | pbcopy 2>/dev/null; exit 143' TERM
-    trap 'printf "" | pbcopy 2>/dev/null; exit 129' HUP
-    trap 'printf "" | pbcopy 2>/dev/null; exit 131' QUIT
     printf '%s' "$line" | pbcopy
     ui_say ""
     ui_say "It is on your clipboard now — paste it where you keep it."
@@ -121,6 +124,14 @@ _recovery_handoff() {  # FILE [RESUME_CMD]
   ui_say "the file — no rush, and doctor will remind you meanwhile:"
   ui_say "  $resume"
   return 0
+}
+
+# The handoff's signal exit: terminal state back (its caller's _hst, by dynamic scope), clipboard scrubbed.
+_recovery_on_signal() {  # EXIT_CODE
+  [ -z "${_hst:-}" ] || stty "$_hst" 2>/dev/null || true
+  agsec_have pbcopy && { printf '' | pbcopy 2>/dev/null || true; }
+  printf '\n' >&2
+  exit "$1"
 }
 
 # Put back the signal handlers the caller had before the handoff (trap -p output), or none.

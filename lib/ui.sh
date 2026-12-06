@@ -106,8 +106,9 @@ ui_read_secret() {
   trap 'ui_susp_restore "$_st"; printf "\n" >&2; exit 130' INT
   trap 'ui_susp_restore "$_st"; exit 143' TERM
   trap 'ui_susp_restore "$_st"; exit 129' HUP
+  trap 'ui_susp_restore "$_st"; printf "\n" >&2; exit 131' QUIT
   IFS= read -rs val || true
-  trap - TSTP INT TERM HUP
+  trap - TSTP INT TERM HUP QUIT
   ui_susp_restore "$_st"
   val="${val//$'\032'/}"; val="${val//$'\031'/}"   # a Ctrl-Z or Ctrl-Y typed here is not part of the value
   printf '\n' >&2

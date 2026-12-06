@@ -514,3 +514,33 @@ EXP
   run bash -c ". '$REPO_ROOT/lib/common.sh'; . '$REPO_ROOT/lib/store.sh'; store_extract ZTOKEN"
   [ "$output" = "zz-hidden-value-4471" ] || { echo "stored: ${#output} chars"; return 1; }
 }
+
+# Round 5 (R5-1, R5-2): a signal at the paste-back hands the terminal back as it was: echo on and the
+# suspend key defined, whichever process dies first.
+@test "Ctrl-C or Ctrl-\\ at the recovery paste-back leaves echo and Ctrl-Z working (R5-1, R5-2)" {
+  command -v expect >/dev/null 2>&1 || skip "expect not available"
+  setup_store
+  local rec="$BATS_TEST_TMPDIR/recovery.key" cap="$BATS_TEST_TMPDIR/capbin" sig
+  mkdir -p "$cap"; printf '#!/bin/sh\ncat >/dev/null\n' >"$cap/pbcopy"; chmod +x "$cap/pbcopy"
+  for sig in '\003' '\034'; do
+    rm -f "$rec"; age-keygen -pq -o "$rec" 2>/dev/null
+    cat >"$AGENT_SECRETS_HOME/sig.exp" <<EXP
+set timeout -1
+after 120000 { puts "\nDESYNC-TIMEOUT"; exit 90 }
+spawn env PS1=READY> PATH=\$env(CAP):\$env(PATH) bash --norc --noprofile -i
+expect "READY>" { send "cd \"\\\$REPO_ROOT\"; bash -c '( . lib/common.sh; . lib/ui.sh; . lib/recovery.sh; _recovery_handoff \"\\\$REC\" ); echo RC=\\\$?'\r" }
+expect "Save it off this Mac now" { send "y\r" }
+expect "once it is saved" { send "\r" }
+expect "RECOVERY key (from where" { sleep 1; send "$sig" }
+expect "RC=" { }
+expect "READY>" { send "stty -a | tr ';' '\\\\n' | grep -E 'susp|echo ' | tr -d ' '\r" }
+expect "READY>" { send "exit\r" }
+expect eof { }
+catch wait result
+exit 0
+EXP
+    run env CAP="$cap" REC="$rec" expect "$AGENT_SECRETS_HOME/sig.exp"
+    [[ "$output" == *"susp=^Z"* ]] || { echo "after $sig: $output"; return 1; }
+    [[ "$output" != *"-echo "* ]] || { echo "echo off after $sig"; return 1; }
+  done
+}
