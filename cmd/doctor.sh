@@ -228,7 +228,12 @@ _check_key_class() {
     # that already left (backup repo, share blob) stays X25519-wrapped whatever happens here later.
     _row store ok "key class" "classical (X25519) — move to post-quantum in a terminal; for anything already backed up or shared, only rotating it at the provider retires those copies" optional "agent-secrets rekey"
   fi
-  if [ -e "$(agsec_config_dir)/age.key.legacy" ]; then
+  local stage; stage="$(agsec_config_dir)/.rekey"
+  if [ -e "$stage/rolledback" ]; then
+    _row store attn "rekey" "a rollback stopped before its Keychain step or cleanup; finish it in a terminal" optional "agent-secrets rekey --rollback"
+  elif [ -d "$stage" ] && [ ! -e "$stage/swapped" ]; then
+    _row store attn "rekey" "a rekey is staged or was interrupted mid-swap; resume it in a terminal" optional "agent-secrets rekey"
+  elif [ -e "$(agsec_config_dir)/age.key.legacy" ]; then
     _row store attn "previous key" "kept after a rekey so --rollback works; delete it once all is well" optional "agent-secrets rekey --finish"
   fi
   pub=""; [ -s "$(agsec_age_pub_file)" ] && pub="$(tr -d '[:space:]' <"$(agsec_age_pub_file)")"

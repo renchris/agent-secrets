@@ -273,3 +273,14 @@ _key_class_row() {  # → $row = "status|detail" of the store "key class" row
   run bash "$REPO_ROOT/bin/agent-secrets" doctor
   [[ "$output" != *"No such file or directory"* ]] || return 1
 }
+
+@test "doctor names the resume for an interrupted rekey or rollback, never --finish (review R8)" {
+  setup_store classical
+  local cfg="$AGENT_SECRETS_HOME/.config/secrets"
+  mkdir -p "$cfg/.rekey"; cp "$cfg/age.key" "$cfg/age.key.legacy"
+  run bash "$REPO_ROOT/bin/agent-secrets" doctor --json
+  printf '%s\n' "$output" | tail -1 | jq -e '[.checks[] | select(.category=="store" and .check=="rekey")][0].detail | endswith("run: agent-secrets rekey")' >/dev/null
+  : >"$cfg/.rekey/rolledback"
+  run bash "$REPO_ROOT/bin/agent-secrets" doctor --json
+  printf '%s\n' "$output" | tail -1 | jq -e '[.checks[] | select(.category=="store" and .check=="rekey")][0].detail | endswith("run: agent-secrets rekey --rollback")' >/dev/null
+}
