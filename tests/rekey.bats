@@ -61,8 +61,10 @@ _count() {
 }
 # Names a key file alone decrypts from the store (no Keychain, no other key).
 _names_with() {
-  env -u SOPS_AGE_KEY_CMD -u SOPS_AGE_KEY SOPS_AGE_KEY_FILE="$1" \
+  local e; e="$(mktemp -d)"
+  env -u SOPS_AGE_KEY_CMD -u SOPS_AGE_KEY HOME="$e" XDG_CONFIG_HOME="$e" SOPS_AGE_KEY_FILE="$1" \
     sops -d --input-type dotenv --output-type dotenv "$CFG/secrets.env" 2>/dev/null | sed -n 's/=.*//p'
+  rmdir "$e"
 }
 _kc_pub() {
   security find-generic-password -s "$AGENT_SECRETS_KC_SERVICE" -w 2>/dev/null | age-keygen -y 2>/dev/null
@@ -419,8 +421,9 @@ _race_wait() {
   _answers 'y\n\n'
   run env RK_AUTOPASTE=1 AGSEC_TEST_REKEY_CRASH=key bash "$REPO_ROOT/bin/agent-secrets" rekey
   [ "$status" -eq 137 ] || { echo "no crash: $output"; return 1; }
-  # No pooled copy of the private keys survives the crash.
-  [ ! -e "$CFG/.rekey/.ids" ]
+  # No copy of a private key survives the crash beyond the three key files a resume needs.
+  local keys; keys="$(cd "$CFG" && grep -rlE "$AGENT_SECRETS_PRIVKEY_ERE" . | sort | tr '\n' ' ')"
+  [ "$keys" = "./.rekey/age.key ./age.key ./age.key.legacy " ] || { echo "keys: $keys"; return 1; }
   run rk --check
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   [[ "$output" == *"key class: classical (2/2)"* ]] || return 1
@@ -516,16 +519,19 @@ _kc_write_fails() {
   cp "$CFG/age.key.legacy" "$CFG/.age.key.legacy.Ab12Cd"; cp "$CFG/age.key" "$CFG/.age.key.Ef34Gh"
   # An rm that kills its caller right after removing the staging directory.
   local real; real="$(command -v rm)"; mkdir -p "$AGENT_SECRETS_HOME/rmbin"
-  printf '#!/usr/bin/env bash\n"%s" "$@"; rc=$?\nfor a; do case "$a" in */.rekey) kill -KILL $PPID ;; esac; done\nexit $rc\n' "$real" \
+  printf '#!/usr/bin/env bash\n"%s" "$@"; rc=$?\nfor a; do case "$a" in */age.key.legacy) kill -KILL $PPID ;; esac; done\nexit $rc\n' "$real" \
     >"$AGENT_SECRETS_HOME/rmbin/rm"
   chmod +x "$AGENT_SECRETS_HOME/rmbin/rm"
   _answers 'y\n\n'
   run env PATH="$AGENT_SECRETS_HOME/rmbin:$PATH" bash "$REPO_ROOT/bin/agent-secrets" rekey --finish
-  if [ -e "$CFG/age.key.legacy" ]; then
-    _answers 'y\n\n'
-    run rk --finish
-    [ "$status" -eq 0 ] || { echo "re-run: $output"; return 1; }
-  fi
+  [ "$status" -eq 137 ] || { echo "no kill between the deletes: $output"; return 1; }
+  [ ! -e "$CFG/age.key.legacy" ]
+  [ -e "$CFG/.rekey/swapped" ]                                   # the marker survives the first delete
+  run rk --check
+  [[ "$output" == *"already deleted"* ]] || return 1             # never "kept for rollback"
+  _answers 'y\n\n'
+  run rk --finish
+  [ "$status" -eq 0 ] || { echo "re-run: $output"; return 1; }
   [ ! -e "$CFG/age.key.legacy" ]
   [ ! -e "$CFG/.rekey" ]
   [ -z "$(ls -A "$CFG" | grep '^\.age\.key\.')" ]
@@ -623,4 +629,125 @@ _kc_write_fails() {
   run bash -c "cd '$AGENT_SECRETS_HOME/proj' && RK_AUTOPASTE=1 bash '$REPO_ROOT/bin/agent-secrets' rekey"
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   [ "$(_count "$CFG/secrets.env")" = "2 2" ]
+}
+
+# --- re-audit round 1 (rekey) ----------------------------------------------------------------------------
+_rolled_back_mid_swap() {  # a rekey, then a rollback SIGKILLed after its key and public-key swaps
+  _classical
+  _answers 'y\n\n'
+  run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -eq 0 ] || return 1
+  _answers ''
+  run env AGSEC_TEST_REKEY_CRASH=pub bash "$REPO_ROOT/bin/agent-secrets" rekey --rollback
+  [ "$status" -eq 137 ] || { echo "no crash: $output"; return 1; }
+}
+
+@test "rekey: an interrupted rollback is resumed only by --rollback; rekey, finish, check and add all say so" {
+  _rolled_back_mid_swap
+  local kc; kc="$(_kc_pub)"
+  _answers 'y\n\n'
+  run rk
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"rekey --rollback"* ]] || return 1
+  [ "$(_kc_pub)" = "$kc" ]                       # the Keychain still holds the key that opens the store
+  run rk --check
+  [[ "$output" == *"rollback has not finished"* ]] || return 1
+  _answers 'y\n\n'
+  run rk --finish
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"rekey --rollback"* ]] || return 1
+  run bash -c "printf v | bash '$REPO_ROOT/bin/agent-secrets' add MID_ROLLBACK"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"finish it first: agent-secrets rekey --rollback"* ]] || return 1
+  _answers ''
+  run rk --rollback
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$(_count "$CFG/secrets.env")" = "2 0" ]
+  run bash "$REPO_ROOT/bin/agent-secrets" run -- printenv API_TOKEN
+  [ "$output" = "$SENTINEL" ]
+}
+
+@test "rekey --check after a crash mid-swap says live keys changed, never 'nothing live changed'" {
+  _classical
+  _answers 'y\n\n'
+  run env RK_AUTOPASTE=1 AGSEC_TEST_REKEY_CRASH=key bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -eq 137 ]
+  run rk --check
+  [[ "$output" == *"interrupted mid-swap"* ]] || return 1
+  [[ "$output" != *"nothing live changed"* ]] || return 1
+}
+
+@test "rekey: a conflicting age.key.legacy stops the run before a new key is minted or saved" {
+  _classical
+  age-keygen -pq=false -o "$CFG/age.key.legacy" 2>/dev/null
+  _answers 'y\n\n'
+  run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -ne 0 ]
+  [[ "$output" != *"Prove the save"* ]] || return 1
+  [ ! -e "$CFG/.rekey/recovery.key" ]
+  [ "$(_count "$CFG/secrets.env")" = "2 0" ]
+}
+
+@test "rekey: a locked Keychain is never taken for an absent one; --finish then deletes nothing" {
+  _classical
+  _answers 'y\n\n'
+  mkdir -p "$AGENT_SECRETS_HOME/lockbin"
+  # A locked Keychain: writes fail and reads exit 36 (errSecInteractionNotAllowed), the item still there.
+  printf '#!/usr/bin/env bash\ncase "$1" in -i) cat >/dev/null; exit 1 ;; find-generic-password) exit 36 ;; esac\nexec "%s/tests/mocks/security" "$@"\n' "$REPO_ROOT" \
+    >"$AGENT_SECRETS_HOME/lockbin/security"
+  chmod +x "$AGENT_SECRETS_HOME/lockbin/security"
+  run env PATH="$AGENT_SECRETS_HOME/lockbin:$PATH" RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"could not be read"* ]] || return 1
+  _answers 'y\n\n'
+  run env PATH="$AGENT_SECRETS_HOME/lockbin:$PATH" bash "$REPO_ROOT/bin/agent-secrets" rekey --finish
+  [ "$status" -ne 0 ]
+  [ -s "$CFG/age.key.legacy" ]
+}
+
+@test "rekey --rollback never wraps the store to a recovery key the pre-rekey store did not have" {
+  _classical
+  # The store is wrapped to the primary only; recovery.pub names a key it never had.
+  _store_decrypt 2>/dev/null | sops --config /dev/null encrypt --input-type dotenv --output-type dotenv \
+    --filename-override secrets.env --age "$(cat "$CFG/age.pub")" >"$CFG/s.tmp"
+  mv "$CFG/s.tmp" "$CFG/secrets.env"
+  _answers 'y\n\n'
+  run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  _answers ''
+  run rk --rollback
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$(_count "$CFG/secrets.env")" = "1 0" ]
+}
+
+@test "rekey: an ownerless .rekey.lock (no pid) is taken over, not a permanent wedge" {
+  _classical
+  mkdir "$CFG/.rekey.lock"
+  _answers 'n\n'
+  run rk
+  [[ "$output" != *"another agent-secrets rekey is running"* ]] || return 1
+  [[ "$output" == *"not proven saved"* ]] || { echo "$output"; return 1; }
+}
+
+@test "rekey: a recovery.saved marker for another key does not count as proof" {
+  _classical
+  _answers 'n\n'
+  run rk
+  [ "$status" -eq 1 ]
+  printf 'age1pq1someotherkey\n' >"$CFG/.rekey/recovery.saved"
+  rm -f "$CFG/.rekey/recovery.key"
+  _answers ''
+  run rk
+  [ "$status" -ne 0 ]
+  [ "$(_count "$CFG/secrets.env")" = "2 0" ]
+}
+
+@test "rekey: a symlinked age.key's hidden temp beside its target is swept" {
+  _classical
+  mkdir -p "$AGENT_SECRETS_HOME/keys"
+  mv "$CFG/age.key" "$AGENT_SECRETS_HOME/keys/agekey"; ln -s "$AGENT_SECRETS_HOME/keys/agekey" "$CFG/age.key"
+  cp "$AGENT_SECRETS_HOME/keys/agekey" "$AGENT_SECRETS_HOME/keys/.agekey.Ab12Cd"
+  _answers 'n\n'
+  run rk
+  [ ! -e "$AGENT_SECRETS_HOME/keys/.agekey.Ab12Cd" ] || { echo "$output"; return 1; }
 }

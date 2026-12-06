@@ -295,3 +295,54 @@ _key_class_row() {  # → $row = "status|detail" of the store "key class" row
   run bash "$REPO_ROOT/bin/agent-secrets" doctor --json
   printf '%s\n' "$output" | tail -1 | jq -e '[.checks[] | select(.category=="custody" and .check=="keychain custody")][0].status == "bad"' >/dev/null
 }
+
+# Round-1 re-audit: doctor in the middle of a rekey or rollback (S1, S2) and the Keychain fix (S3).
+_doctor_rows() { run bash "$REPO_ROOT/bin/agent-secrets" doctor --json; rows="$(printf '%s\n' "$output" | tail -1)"; }
+_rekey_answers() {
+  export AGSEC_CONFIRM_SRC="$AGENT_SECRETS_HOME/answers"; printf '%b' "$1" >"$AGSEC_CONFIRM_SRC"
+  mkdir -p "$AGENT_SECRETS_HOME/capbin"
+  printf '#!/usr/bin/env bash\nv="$(cat)"; case "$v" in AGE-SECRET-KEY-*) printf "%%s\\n" "$v" >>"$AGSEC_CONFIRM_SRC" ;; esac\n' \
+    >"$AGENT_SECRETS_HOME/capbin/pbcopy"
+  chmod +x "$AGENT_SECRETS_HOME/capbin/pbcopy"; export PATH="$AGENT_SECRETS_HOME/capbin:$PATH"
+}
+
+@test "doctor mid-rollback names rekey --rollback, never --finish, setup --restore or a bare rekey" {
+  setup_store classical
+  kc_populate_stdin >/dev/null 2>&1 || true
+  unset CLAUDECODE CLAUDE_CODE CURSOR_AGENT CURSOR_TRACE_ID TERM_PROGRAM
+  _rekey_answers 'y\n\n'
+  run bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  _rekey_answers ''
+  run env AGSEC_TEST_REKEY_CRASH=pub bash "$REPO_ROOT/bin/agent-secrets" rekey --rollback
+  [ "$status" -eq 137 ]
+  _doctor_rows
+  printf '%s' "$rows" | jq -e '[.checks[] | select(.check=="rekey")][0].detail | endswith("run: agent-secrets rekey --rollback")' >/dev/null
+  printf '%s' "$rows" | jq -e '[.checks[] | select(.detail | test("rekey --finish|setup --restore"))] | length == 0' >/dev/null
+  printf '%s' "$rows" | jq -e '[.checks[] | select(.detail | endswith("run: agent-secrets rekey"))] | length == 0' >/dev/null
+}
+
+@test "doctor mid-rekey shows the resume row and no false public-key alarm" {
+  setup_store classical
+  unset CLAUDECODE CLAUDE_CODE CURSOR_AGENT CURSOR_TRACE_ID TERM_PROGRAM
+  _rekey_answers 'y\n\n'
+  run env AGSEC_TEST_REKEY_CRASH=pub bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -eq 137 ] || { echo "$output"; return 1; }
+  _doctor_rows
+  printf '%s' "$rows" | jq -e '[.checks[] | select(.check=="rekey")][0].detail | endswith("run: agent-secrets rekey")' >/dev/null
+  printf '%s' "$rows" | jq -e '[.checks[] | select(.check=="public key")] | length == 0' >/dev/null
+}
+
+@test "a Keychain item on another key: doctor names setup --keychain, and setup --keychain fixes it" {
+  setup_store
+  kc_populate_stdin >/dev/null 2>&1 || true
+  local svc; svc="$(bash -c ". '$REPO_ROOT/lib/common.sh'; printf '%s' \"\$AGENT_SECRETS_KC_SERVICE\"")"
+  age-keygen -pq -o "$BATS_TEST_TMPDIR/other.key" 2>/dev/null
+  printf 'add-generic-password -U -a t -s "%s" -w "%s"\n' "$svc" "$(grep '^AGE-SECRET-KEY-' "$BATS_TEST_TMPDIR/other.key")" | security -i
+  _doctor_rows
+  printf '%s' "$rows" | jq -e '[.checks[] | select(.check=="keychain custody")][0].detail | endswith("run: agent-secrets setup --keychain")' >/dev/null
+  run bash "$REPO_ROOT/bin/agent-secrets" setup --keychain
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  _doctor_rows
+  printf '%s' "$rows" | jq -e '[.checks[] | select(.check=="keychain custody")][0].status == "ok"' >/dev/null
+}

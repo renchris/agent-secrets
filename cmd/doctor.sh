@@ -138,7 +138,10 @@ check_custody() {
         kpub="$(security find-generic-password -s "$AGENT_SECRETS_KC_SERVICE" -w 2>/dev/null | age-keygen -y 2>/dev/null | tr -d '[:space:]')" || kpub=""
         [ -s "$(agsec_age_pub_file)" ] && fpub="$(tr -d '[:space:]' <"$(agsec_age_pub_file)")"
         if [ -n "$kpub" ] && [ -n "$fpub" ] && [ "$kpub" != "$fpub" ]; then
-          _row custody bad "keychain custody" "the Keychain holds a different key than age.pub names (receive reads only the Keychain)" core "agent-secrets rekey"
+          local kfix="agent-secrets setup --keychain"
+          if [ -e "$(agsec_config_dir)/.rekey/rollingback" ] || [ -e "$(agsec_config_dir)/.rekey/rolledback" ]; then kfix="agent-secrets rekey --rollback"
+          elif [ -e "$(agsec_config_dir)/.rekey/swapped" ]; then kfix="agent-secrets rekey"; fi
+          _row custody bad "keychain custody" "the Keychain holds a different key than age.pub names (receive reads only the Keychain)" core "$kfix"
         else
           _row custody ok "keychain custody" "primary"
         fi ;;
@@ -239,15 +242,19 @@ _check_key_class() {
     _row store ok "key class" "classical (X25519) — move to post-quantum in a terminal; for anything already backed up or shared, only rotating it at the provider retires those copies" optional "agent-secrets rekey"
   fi
   local stage; stage="$(agsec_config_dir)/.rekey"
-  if [ -e "$stage/rolledback" ]; then
-    _row store attn "rekey" "a rollback stopped before its Keychain step or cleanup; finish it in a terminal" optional "agent-secrets rekey --rollback"
+  if [ -e "$stage/rolledback" ] || [ -e "$stage/rollingback" ]; then
+    _row store attn "rekey" "a rollback has not finished; finish it in a terminal (nothing else repairs this state)" optional "agent-secrets rekey --rollback"
   elif [ -d "$stage" ] && [ ! -e "$stage/swapped" ]; then
     _row store attn "rekey" "a rekey is staged or was interrupted mid-swap; resume it in a terminal" optional "agent-secrets rekey"
   elif [ -e "$(agsec_config_dir)/age.key.legacy" ]; then
     _row store attn "previous key" "kept after a rekey so --rollback works; delete it once all is well" optional "agent-secrets rekey --finish"
   fi
   pub=""; [ -s "$(agsec_age_pub_file)" ] && pub="$(tr -d '[:space:]' <"$(agsec_age_pub_file)")"
-  if [ -n "$pub" ] && ! grep -qxF -- "$pub" <<<"$(store_recorded_recipients)"; then
+  # Mid-rekey or mid-rollback the public keys and the store legitimately disagree; the rekey row above names
+  # the resume, and "setup --restore" would be the wrong tool.
+  local inflight=""
+  if [ -d "$stage" ] && { [ ! -e "$stage/swapped" ] || [ -e "$stage/rollingback" ]; }; then inflight=1; fi
+  if [ -z "$inflight" ] && [ -n "$pub" ] && ! grep -qxF -- "$pub" <<<"$(store_recorded_recipients)"; then
     _row store bad "public key" "age.pub is not a recipient of the store — the next add would lock out the key that opens it" core "agent-secrets setup --restore"
   fi
 }

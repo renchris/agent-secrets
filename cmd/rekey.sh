@@ -113,14 +113,25 @@ _rk_crash_point() {
 # One mutating run at a time. Two rekeys would stage into the same files, and one could then commit a copy
 # that the other had verified against an older store, losing a secret added in between.
 _rk_exclusive() {
-  agsec_lock "$RK_LOCK" 0 \
+  agsec_lock "$RK_LOCK" 6 \
     || agsec_die "another agent-secrets rekey is running on this store. Nothing was changed." 1 "agent-secrets rekey --check" "When it has finished, check with"
   RK_HELD=1
   _rk_sweep_temps
 }
 # A kill between _rk_copy's cp and its rename leaves a hidden copy of a private key beside age.key. Sweep
 # them at the start of every mutating run (only rekey writes these names while holding $RK_LOCK).
-_rk_sweep_temps() { rm -f "$CFG"/.age.key.?????? "$CFG"/.age.key.legacy.??????; }
+# A symlinked key file is committed by a rename beside the file it points to, so sweep there too.
+_rk_sweep_temps() {
+  local f real
+  rm -f "$CFG"/.age.key.?????? "$CFG"/.age.key.legacy.??????
+  for f in "$(agsec_age_key_file)" "$LEGACY"; do
+    [ -L "$f" ] || continue
+    # shellcheck disable=SC2016  # $p and @ARGV belong to perl
+    real="$(/usr/bin/perl -MCwd=abs_path -e '$p = abs_path($ARGV[0]); print $p if defined $p' "$f" 2>/dev/null)" || real=""
+    [ -n "$real" ] && rm -f "$(dirname "$real")/.$(basename "$real")".??????
+  done
+  return 0
+}
 _rk_on_exit() {
   rm -f "$STAGE/.names"
   [ -z "$RK_SCRUB" ] || { printf '' | pbcopy 2>/dev/null || true; }
@@ -165,10 +176,14 @@ _rk_check() {
   [ -s "$(agsec_store_file)" ] || agsec_die "no store at $(agsec_config_dir) — run: agent-secrets setup"
   local class v; class="$(_rk_class)"
   printf 'key class: %s\n' "$class"
-  if [ -e "$STAGE/rolledback" ]; then
-    ui_say "Rolled back, but its Keychain step or cleanup did not finish. In a terminal:  agent-secrets rekey --rollback"
-  elif [ -e "$STAGE/swapped" ]; then
+  if [ -e "$STAGE/rolledback" ] || [ -e "$STAGE/rollingback" ]; then
+    ui_say "A rollback has not finished. In a terminal:  agent-secrets rekey --rollback"
+  elif [ -e "$STAGE/swapped" ] && [ -s "$LEGACY" ]; then
     ui_say "Re-keyed; the previous key is kept for rollback until:  agent-secrets rekey --finish"
+  elif [ -e "$STAGE/swapped" ]; then
+    ui_say "Re-keyed; the previous key is already deleted. Close the rekey:  agent-secrets rekey --finish"
+  elif [ -d "$STAGE" ] && { [ -s "$LEGACY" ] || cmp -s "$STAGE/age.key" "$(agsec_age_key_file)"; }; then
+    ui_say "A rekey was interrupted mid-swap: live keys are partly changed. Do not delete $STAGE. Resume in a terminal:  agent-secrets rekey"
   elif [ -d "$STAGE" ]; then
     ui_say "A rekey is staged but not swapped yet (nothing live changed). Resume in a terminal:  agent-secrets rekey"
   elif [ -s "$CFG/recovery.key" ]; then
@@ -296,17 +311,32 @@ _rk_swap() {  # NEW_KEY PUB REC_PUB STAGED OK_KEYS BAD_KEYS
   agsec_unlock "$lock"
 }
 
+# Read the Keychain item's public key into RK_KC_PUB. rc 0 = read (RK_KC_PUB empty if it holds no age
+# identity), 1 = no item (security's errSecItemNotFound, exit 44), 2 = present but unreadable (locked over
+# SSH, access denied). A locked Keychain still holds its key, so 2 is never treated as absent.
+_rk_kc_read() {
+  local rc=0
+  RK_KC_PUB="$(security find-generic-password -s "$AGENT_SECRETS_KC_SERVICE" -w 2>/dev/null \
+    | age-keygen -y 2>/dev/null | tr -d '[:space:]'; exit "${PIPESTATUS[0]}")" || rc=$?
+  case "$rc" in 0) return 0 ;; 44) RK_KC_PUB=""; return 1 ;; *) RK_KC_PUB=""; return 2 ;; esac
+}
+
 # Mirror the new key into the Keychain and prove the Keychain value opens to age.pub (F9). rc 1 when the
 # Keychain still holds a different key (receive reads only the Keychain), 0 otherwise.
 _rk_keychain() {
-  local rc=0 want got
+  local rc=0 want krc=0
   kc_populate_stdin || rc=$?
   want="$(tr -d '[:space:]' <"$(agsec_age_pub_file)")"
-  got="$(security find-generic-password -s "$AGENT_SECRETS_KC_SERVICE" -w 2>/dev/null | age-keygen -y 2>/dev/null | tr -d '[:space:]')" || got=""
-  if [ -n "$got" ] && [ "$got" = "$want" ]; then ui_ok "Keychain custody holds the same key as age.key (checked against age.pub)"; return 0; fi
-  if [ -n "$got" ]; then
+  _rk_kc_read || krc=$?
+  if [ "$krc" -eq 0 ] && [ "$RK_KC_PUB" = "$want" ]; then ui_ok "Keychain custody holds the same key as age.key (checked against age.pub)"; return 0; fi
+  if [ "$krc" -eq 0 ]; then
     ui_bad "the Keychain still holds the previous key (the write did not take). The store opens"
     ui_say "  from the key file meanwhile; re-run to retry:  agent-secrets rekey${MODE_SUFFIX:-}"
+    return 1
+  fi
+  if [ "$krc" -eq 2 ]; then
+    ui_bad "the Keychain could not be read (locked?), so it may still hold the previous key. Unlock it"
+    ui_say "  (log in at this Mac), then re-run:  agent-secrets rekey${MODE_SUFFIX:-}"
     return 1
   fi
   [ "$rc" -eq 0 ] || ui_warn "the Keychain write didn't take on this macOS — file custody (fully supported)"
@@ -340,8 +370,9 @@ _rk_run() {
   _rk_preflight
   _rk_exclusive
   ui_title "agent-secrets rekey"
-  [ ! -e "$STAGE/rolledback" ] \
-    || agsec_die "a rollback has not finished (its Keychain step or cleanup). Nothing was changed." 1 "agent-secrets rekey --rollback" "Finish it first with"
+  if [ -e "$STAGE/rolledback" ] || [ -e "$STAGE/rollingback" ]; then
+    agsec_die "a rollback has not finished. Nothing was changed." 1 "agent-secrets rekey --rollback" "Finish it first with"
+  fi
   if [ -e "$STAGE/swapped" ]; then
     # Swapped in an earlier run; finish the tail (Keychain) and report again.
     ui_ok "already re-keyed: $(_rk_class)"
@@ -356,8 +387,17 @@ _rk_run() {
   if [ -s "$CFG/recovery.key" ]; then
     agsec_die "your current recovery key is still on disk (its save was never proven). Finish that first, then re-run rekey. Nothing was changed." 1 "agent-secrets setup" "Run"
   fi
+  # A previous key from some other rekey would stop the swap only after the human saved a new recovery
+  # key. Catch it first. (Mid-swap, age.key.legacy is this rekey's own previous key: age.key is then the
+  # staged key.)
+  if [ -s "$LEGACY" ] && ! cmp -s "$LEGACY" "$(agsec_age_key_file)" \
+     && ! { [ -s "$STAGE/age.key" ] && cmp -s "$STAGE/age.key" "$(agsec_age_key_file)"; }; then
+    if _rk_digest "$(agsec_store_file)" "$LEGACY" >/dev/null; then
+      agsec_die "$LEGACY opens your store and age.key does not. Put it back first (mv $LEGACY $(agsec_age_key_file)), then re-run rekey. Nothing was changed."
+    fi
+    agsec_die "$LEGACY holds a key from an earlier rekey, and age.key is the one that opens your store. Check with agent-secrets doctor, delete $LEGACY once you no longer need it, then re-run rekey. Nothing was changed."
+  fi
   ( umask 077; mkdir -p "$STAGE/pre" ); chmod 700 "$STAGE" "$STAGE/pre"
-  RK_SCRUB=1
   rm -f "$STAGE/.ids"   # a pooled key copy an earlier version wrote, left by a crash
   [ -s "$STAGE/started" ] || date +%F >"$STAGE/started"
   # Snapshot the public files and the ciphertext as they were before the rekey (audit, and rollback's
@@ -387,12 +427,13 @@ _rk_run() {
     ui_say ""
     ui_say "Your OLD recovery key still opens backups made before today. Keep it, and"
     ui_say "relabel its entry: \"legacy X25519 — opens backups made before $(cat "$STAGE/started")\"."
+    RK_SCRUB=1                  # a run that copies the key clears the clipboard on exit; one that does not, never
     _recovery_handoff "$STAGE/recovery.key" "agent-secrets rekey"
     if [ -e "$STAGE/recovery.key" ]; then
       agsec_die "not re-keyed: the new recovery key is not proven saved, so nothing live was changed. The staged keys are kept; re-running reuses them." 1 "agent-secrets rekey" "Resume with"
     fi
-    : >"$STAGE/recovery.saved"
-  elif [ ! -e "$STAGE/recovery.saved" ]; then
+    printf '%s\n' "$recpub" >"$STAGE/recovery.saved"
+  elif [ "$(cat "$STAGE/recovery.saved" 2>/dev/null)" != "$recpub" ]; then
     # Only a verified paste-back removes the staged recovery key, and it leaves this marker. A key that is
     # gone (or empty) without it was never proven saved: swapping now would leave no offline way back in.
     agsec_die "the staged recovery key is gone but was never proven saved, so nothing live was changed. Start over with a new key (you will save it again):  rm -rf $STAGE && agent-secrets rekey"
@@ -411,6 +452,11 @@ _rk_run() {
 
 _rk_grace_note() {
   ui_say ""
+  if [ ! -s "$LEGACY" ]; then
+    ui_say "The previous key is already deleted (rollback is no longer possible). Close the rekey:"
+    ui_say "  agent-secrets rekey --finish"
+    return 0
+  fi
   ui_say "Your previous key is kept at $LEGACY for a rollback:"
   ui_say "  agent-secrets rekey --rollback"
   ui_say "When you are sure (doctor is clean, run works), end the grace period:"
@@ -429,7 +475,8 @@ _rk_prev_recovery() {  # PREVIOUS_PRIMARY_PUB
     others="$(_rk_recips_of "$pre" | grep -vxF -- "$1" || true)"
     n="$(printf '%s' "$others" | grep -c . || true)"
     if [ -n "$side" ] && grep -qxF -- "$side" <<<"$others"; then :
-    elif [ "$n" -eq 1 ]; then side="$others"; fi
+    elif [ "$n" -eq 1 ]; then side="$others"
+    else side=""; fi   # the pre-rekey store had no other recipient (or several): never invent one
   fi
   printf '%s\n' "$side"
 }
@@ -438,7 +485,7 @@ _rk_rollback() {
   _rk_gate --rollback
   # `rolledback`: an earlier run swapped back and stopped before its Keychain step or its cleanup.
   if [ ! -e "$STAGE/rolledback" ]; then
-    [ -e "$STAGE/swapped" ] && [ -s "$LEGACY" ] \
+    { [ -e "$STAGE/swapped" ] || [ -e "$STAGE/rollingback" ]; } && [ -s "$LEGACY" ] \
       || agsec_die "no rekey to roll back (rollback works after a rekey and until rekey --finish). Nothing was changed."
   fi
   _rk_preflight
@@ -455,9 +502,12 @@ _rk_rollback() {
     ok="$LEGACY"; bad="$STAGE/age.key"
     _rk_stage "$recips" "$STAGE/rollback.env" "$ok" "$bad" \
       || agsec_die "could not stage a verified copy under the previous keys — nothing was changed"
+    # From the first file the swap touches, nothing may read this as a finished rekey: an interrupted
+    # rollback is resumed only by --rollback (rekey's Keychain step would copy the restored key over the
+    # one custody copy that still opens the post-quantum store).
+    : >"$STAGE/rollingback"
     _rk_swap "$LEGACY" "$pub" "$recpub" "$STAGE/rollback.env" "$ok" "$bad"
-    # From here --check, rekey and --finish must not read this as a finished rekey.
-    : >"$STAGE/rolledback"; rm -f "$STAGE/swapped"
+    : >"$STAGE/rolledback"; rm -f "$STAGE/swapped" "$STAGE/rollingback"
   fi
   ui_ok "rolled back: the store is $(_rk_class) again, with every secret it held"
   local krc=0; _rk_keychain || krc=$?
@@ -494,23 +544,31 @@ _rk_live_ok() {
   [ "$(_rk_recips_of "$(agsec_store_file)")" = "$(_rk_sorted "$p${r:+,$r}")" ] || return 1
   _rk_digest "$(agsec_store_file)" "$(agsec_age_key_file)" >/dev/null
 }
-# 0 iff the Keychain item is absent (or unreadable) or holds the key of age.pub: receive reads only it.
+# 0 iff there is no Keychain item, or it holds the key of age.pub: receive reads only it. An unreadable
+# (locked) Keychain is not "absent".
 _rk_kc_ok() {
-  local got
-  got="$(security find-generic-password -s "$AGENT_SECRETS_KC_SERVICE" -w 2>/dev/null | age-keygen -y 2>/dev/null | tr -d '[:space:]')" || got=""
-  [ -z "$got" ] || [ "$got" = "$(tr -d '[:space:]' <"$(agsec_age_pub_file)" 2>/dev/null)" ]
+  local krc=0
+  _rk_kc_read || krc=$?
+  case "$krc" in
+    0) [ "$RK_KC_PUB" = "$(tr -d '[:space:]' <"$(agsec_age_pub_file)" 2>/dev/null)" ] ;;
+    1) return 0 ;;
+    *) return 1 ;;
+  esac
 }
 
 # --- --finish -------------------------------------------------------------------------------------------
 _rk_finish() {
   _rk_gate --finish
+  if [ -e "$STAGE/rolledback" ] || [ -e "$STAGE/rollingback" ]; then
+    agsec_die "a rollback has not finished; there is no rekey to close. Nothing was changed." 1 "agent-secrets rekey --rollback" "Finish it with"
+  fi
   [ -e "$STAGE/swapped" ] || agsec_die "no finished rekey to close (run agent-secrets rekey first). Nothing was changed."
   _rk_exclusive
   if ! _rk_live_is_pq || ! _rk_live_ok; then
     agsec_die "the live keys are not the re-keyed set ($(_rk_class)), or age.key alone does not open the store — not deleting the previous key. Run: agent-secrets doctor"
   fi
   _rk_kc_ok \
-    || agsec_die "the Keychain still holds the previous key (receive reads it), so nothing was deleted. Retry the Keychain step first:  agent-secrets rekey"
+    || agsec_die "the Keychain holds the previous key, or could not be read (locked?), so nothing was deleted (receive reads the Keychain). Unlock it if needed, then retry the Keychain step first:  agent-secrets rekey"
   ui_title "agent-secrets rekey --finish"
   ui_say "This deletes the previous key ($LEGACY) and the staging area."
   ui_say "Afterwards rekey --rollback is refused. Your saved OLD recovery key still opens old backups."

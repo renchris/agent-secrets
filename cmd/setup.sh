@@ -428,8 +428,14 @@ _keychain_screen() {
   local kf; kf="$(agsec_age_key_file)"
   [ -s "$kf" ] || agsec_die "no key on this machine yet — run: agent-secrets setup"
   if [ "$(kc_status)" = primary ]; then
-    ui_ok "Keychain custody is already primary — prompt-free reads work; nothing to do"
-    return 0
+    # Present is not enough: an item left on another key (a restore or rekey whose update did not take)
+    # reads back fine and still serves the wrong key to receive. Public halves only are compared.
+    local kp fp; kp="$(kc_pub)"; fp="$(age-keygen -y "$kf" 2>/dev/null | tr -d '[:space:]')" || fp=""
+    if [ -z "$kp" ] || [ -z "$fp" ] || [ "$kp" = "$fp" ]; then
+      ui_ok "Keychain custody is already primary — prompt-free reads work; nothing to do"
+      return 0
+    fi
+    ui_warn "the Keychain holds a different key than age.key — updating it"
   fi
   # `|| rc=$?` is load-bearing: _kc_populate returns 1/2 on a non-primary outcome, and a bare
   # `_kc_populate; rc=$?` would let set -e abort setup on that non-zero return BEFORE rc is read.
