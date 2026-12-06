@@ -189,6 +189,11 @@ Outcome:
   item mirrors age.key, so `bash /tmp/pq-keychain-repair.sh --confirm agent-age-key` (operator-run,
   filed as backlog 734019f9aa31) rebuilds it. Every later brief makes the reviewer source a safe-env
   script that refuses unless `security` resolves to the mock.
+- CI-only failures (run 47673174646, macos-15, whose `env bash` is /bin/bash 3.2; local runs were bash 5.3):
+  `PIPESTATUS` reads emptied by bats' DEBUG trap under 3.2 (store_names, _deps_curl, _rk_kc_read; now
+  pipefail subshells, `428e1eb`); a 3.2 `bash -c` test wrapper dying of Ctrl-\ while its child trapped it
+  (tests 685/690; wrapper now catches QUIT, `7f04254`); and a 1-in-30 flake in test 468, `printf | grep -q`
+  under pipefail SIGPIPE-ing the writer on a 56 KB envelope (readers now run to EOF, `0877e96`).
 
 Carried (not fixed here, with why):
 - Restoring with the RECOVERY key leaves the old Mac's primary as the store's other recipient. Restore now
