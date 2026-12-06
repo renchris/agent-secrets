@@ -537,3 +537,16 @@ _kc_write_fails() {
   [ ! -e "$CFG/age.key.legacy" ]
   [ "$(_kc_pub)" = "$(cat "$CFG/age.pub")" ]
 }
+
+@test "rekey --rollback with a backup set up says to KEEP the post-quantum recovery key, never to delete it" {
+  _classical
+  _answers 'y\n'
+  run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -eq 0 ]
+  printf 'me/agent-secrets-store\n' >"$CFG/backup-repo"
+  _answers ''
+  run rk --rollback
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"KEEP the post-quantum recovery key"* ]] || return 1
+  [[ "$output" != *"delete that entry"* ]] || return 1
+}

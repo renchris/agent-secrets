@@ -448,14 +448,23 @@ _rk_rollback() {
   [ "$krc" -eq 0 ] || return "$krc"
   # An add may have run since the swap unlocked. Delete nothing unless the restored key alone still opens
   # exactly the restored pair's store: the post-quantum keys in $STAGE are otherwise the way back in.
-  local lock; lock="$(_store_lock_dir)"; _store_lock "agent-secrets rekey --rollback"
+  local lock started; started="$(cat "$STAGE/started" 2>/dev/null || true)"
+  lock="$(_store_lock_dir)"; _store_lock "agent-secrets rekey --rollback"
   _rk_live_ok || { agsec_unlock "$lock"; agsec_die "the store does not open with the restored key alone, so nothing was deleted (the post-quantum keys stay in $STAGE). Run: agent-secrets doctor"; }
   # The previous key first: interrupted in between, .rekey/rolledback lets a re-run finish the cleanup.
   rm -f "$LEGACY"; rm -rf "$STAGE"
   agsec_unlock "$lock"
   ui_say ""
   ui_say "Your OLD recovery key (the entry you relabelled legacy) is the one that counts again."
-  ui_say "The new post-quantum recovery key you saved opens nothing now; delete that entry."
+  if [ -s "$CFG/backup-repo" ]; then
+    # A backup pushed during the grace period is wrapped to the post-quantum pair, and the primary of that
+    # pair was just deleted: the saved post-quantum recovery key is the only key that opens those commits.
+    ui_say "KEEP the post-quantum recovery key you saved: a backup pushed since ${started:-the rekey} opens only"
+    ui_say "with it. Relabel its entry: \"post-quantum — opens backups made ${started:-after the rekey} to $(date +%F)\"."
+  else
+    ui_say "The post-quantum recovery key you saved opens nothing in this store now (no backup is set up),"
+    ui_say "so you can delete that entry."
+  fi
 }
 
 # --- before deleting a key ------------------------------------------------------------------------------
