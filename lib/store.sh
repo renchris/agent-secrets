@@ -111,7 +111,7 @@ _store_recipients() {
 store_recorded_recipients() {
   local sf; sf="$(agsec_store_file)"
   [ -s "$sf" ] || return 0
-  sed -n 's/^sops_age__list_[0-9]*__map_recipient=//p' "$sf"
+  LC_ALL=C sed -n 's/^sops_age__list_[0-9]*__map_recipient=//p' "$sf"
 }
 
 # Key class of one age recipient string: pq (post-quantum hybrid) | classical | other.

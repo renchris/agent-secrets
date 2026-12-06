@@ -628,3 +628,14 @@ _add_refused() {  # MESSAGE-FRAGMENT — add must fail naming it, store unchange
   run env LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8 bash "$REPO_ROOT/bin/agent-secrets" list
   [[ "$output" == *LATER_ONE* ]] && [[ "$output" == *FIRST_BYTE_BAD* ]] || { echo "$output"; return 1; }
 }
+
+# Round 13 (R13-R3): the store file's recipient lines are read with sed too; a hand-edited name holding a
+# byte that is not valid UTF-8 must not stop that read in a UTF-8 locale.
+@test "the recorded recipients are read in full past a non-UTF-8 byte in the store file (R13-R3)" {
+  setup_store
+  local f; f="$(agsec_store_file)"; local want
+  want="$(bash -c ". '$REPO_ROOT/lib/common.sh'; . '$REPO_ROOT/lib/store.sh'; store_recorded_recipients")"
+  { printf 'BAD\377NAME=ENC[x]\n'; cat "$f"; } >"$f.new"; mv "$f.new" "$f"
+  run env LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8 bash -c ". '$REPO_ROOT/lib/common.sh'; . '$REPO_ROOT/lib/store.sh'; store_recorded_recipients"
+  [ "$output" = "$want" ] || { echo "got: $output"; return 1; }
+}

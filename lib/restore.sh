@@ -178,7 +178,7 @@ restore_flow() {
   mine="$(age-keygen -y "$cand" 2>/dev/null | tr -d '[:space:]')" || mine=""
   # The store's first recipient as it came from the old Mac, read before any repair: store_init can
   # re-encrypt with the restored key listed first, which hid the old primary (R11-R2).
-  first0="$(sed -n 's/^sops_age__list_0__map_recipient=//p' "$(agsec_store_file)" | tr -d '[:space:]')"
+  first0="$(LC_ALL=C sed -n 's/^sops_age__list_0__map_recipient=//p' "$(agsec_store_file)" | tr -d '[:space:]')"
   # From the custody write until the public keys are repaired, key files and store disagree; the marker
   # makes add's refusals name the re-run (editing the files by hand there drops the recovery recipient).
   : >"$(agsec_config_dir)/.restore-pending"

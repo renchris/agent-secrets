@@ -55,7 +55,7 @@ RK_HELD="" RK_SWAP_MARK="" MODE_SUFFIX=""   # never inherited from the environme
 # --- small helpers ------------------------------------------------------------------------------------
 _rk_sha() { shasum -a 256 <"$1" 2>/dev/null | awk '{print $1}'; }
 _rk_pub() { age-keygen -y "$1" 2>/dev/null | tr -d '[:space:]'; }
-_rk_recips_of() { sed -n 's/^sops_age__list_[0-9]*__map_recipient=//p' "$1" 2>/dev/null | sort; }
+_rk_recips_of() { LC_ALL=C sed -n 's/^sops_age__list_[0-9]*__map_recipient=//p' "$1" 2>/dev/null | sort; }
 _rk_sorted() { printf '%s\n' "$1" | tr ',' '\n' | sort; }
 _rk_sops_cfg() { printf 'creation_rules:\n  - path_regex: secrets\\.env$\n    age: "%s"\n' "$1"; }
 
