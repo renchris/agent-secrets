@@ -35,7 +35,9 @@ _store_export_key() {
 # and only resuming it repairs them; editing them by hand (as the default fixes say) can drop a recipient.
 _store_fix() {  # DEFAULT_FIX
   local st; st="$(agsec_config_dir)/.rekey"
-  if [ -e "$st/rollingback" ] || [ -e "$st/rolledback" ]; then
+  if [ -e "$(agsec_config_dir)/.restore-pending" ]; then
+    printf 'Fix: a restore is unfinished; finish it first: agent-secrets setup --restore'
+  elif [ -e "$st/rollingback" ] || [ -e "$st/rolledback" ]; then
     printf 'Fix: a rollback is unfinished; finish it first: agent-secrets rekey --rollback'
   elif [ -d "$st" ] && [ ! -e "$st/swapped" ]; then
     printf 'Fix: a rekey is unfinished; resume it first: agent-secrets rekey'
@@ -163,7 +165,9 @@ store_foreign_key_groups() {  # [FILE]
 store_file_is_ciphertext() {  # FILE
   local enc='ENC\[AES256_GCM,data:[^],]*,iv:[^],]+,tag:[^],]+,type:[a-z]+\]$'
   grep -q '^sops_mac=ENC\[AES256_GCM,' "$1" 2>/dev/null || return 1
-  ! grep -vE '^$|^sops_' "$1" | grep -vqE "^([A-Za-z_][A-Za-z0-9_]*=|#)$enc"
+  # One grep, no pipe: a pipeline under pipefail turned the second grep's early exit (SIGPIPE in the
+  # first) into "every line is ciphertext", so a large store with one plaintext line was pushed.
+  ! grep -vqE "^$|^sops_|^([A-Za-z_][A-Za-z0-9_]*=|#)$enc" "$1"
 }
 
 # Encrypt plaintext dotenv read from STDIN to OUT for an EXACT recipient list, with no plaintext file:
@@ -197,7 +201,7 @@ _store_assert_ciphertext() {
 store_decrypt_with() {  # KEYFILE STORE
   local empty rc=0
   empty="$(mktemp -d "${TMPDIR:-/tmp}/agsec-nokeys.XXXXXX")" || return 1
-  env -u SOPS_AGE_KEY -u SOPS_AGE_KEY_CMD -u SOPS_AGE_SSH_PRIVATE_KEY_FILE -u SOPS_KEYSERVICE \
+  env -u SOPS_AGE_KEY -u SOPS_AGE_KEY_CMD -u SOPS_AGE_SSH_PRIVATE_KEY_FILE -u SOPS_AGE_SSH_PRIVATE_KEY_CMD -u SOPS_KEYSERVICE \
     HOME="$empty" XDG_CONFIG_HOME="$empty" SOPS_AGE_KEY_FILE="$1" \
     sops --config /dev/null -d --input-type dotenv --output-type dotenv "$2" || rc=$?
   rmdir "$empty" 2>/dev/null || true

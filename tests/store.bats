@@ -508,3 +508,17 @@ _add_refused() {  # MESSAGE-FRAGMENT — add must fail naming it, store unchange
   printf 'age1pq1%s' "$(printf 'q%.0s' $(seq 60))" >"$AGENT_SECRETS_HOME/.config/secrets/recovery.pub"
   store_any_hybrid
 }
+
+@test "the ciphertext check holds on a large store whose plaintext line comes first (no SIGPIPE fail-open)" {
+  setup_store
+  local f="$BATS_TEST_TMPDIR/big" line i
+  line="$(grep '^[A-Z]' "$AGENT_SECRETS_HOME/.config/secrets/secrets.env" | grep '=ENC\[' | head -1 | sed 's/^[^=]*=//')"
+  { printf 'OLD_unencrypted=dummy-plain-value\n'
+    for i in $(seq 1 1500); do printf 'N%s=%s\n' "$i" "$line"; done
+    grep '^sops_' "$AGENT_SECRETS_HOME/.config/secrets/secrets.env"; } >"$f"
+  [ "$(wc -c <"$f")" -gt 150000 ]
+  for i in 1 2 3 4 5; do
+    run store_file_is_ciphertext "$f"
+    [ "$status" -ne 0 ] || { echo "passed on run $i"; return 1; }
+  done
+}
