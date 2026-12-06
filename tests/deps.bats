@@ -173,3 +173,35 @@ SH
   PATH="$fake:$PATH" run bash -c ". '$REPO_ROOT/lib/common.sh'; . '$REPO_ROOT/lib/deps.sh'; deps_sops_ok"
   [ "$status" -eq 0 ]
 }
+
+# Review P10: an upgrade over a CLASSICAL store, offline and below the post-quantum floor, keeps the tools.
+_old_toolchain() {  # → $BATS_TEST_TMPDIR/oldtc on PATH: sops 3.11.0, an age without -pq
+  local real; real="$(command -v sops)"
+  _fake_age "$BATS_TEST_TMPDIR/oldtc" 0 "v1.2.1"
+  printf '#!/bin/sh\n[ "$1" = --version ] && { echo "sops 3.11.0 (latest)"; exit 0; }\nexec "%s" "$@"\n' "$real" >"$BATS_TEST_TMPDIR/oldtc/sops"
+  chmod +x "$BATS_TEST_TMPDIR/oldtc/sops"
+}
+_resolve_offline() {  # TOOL
+  run env PATH="$BATS_TEST_TMPDIR/oldtc:$PATH" AGENT_SECRETS_DEPS_NO_BREW=1 AGENT_SECRETS_DEPS_BASE_URL=https://127.0.0.1:9 \
+    AGENT_SECRETS_VENDOR_BIN="$AGENT_SECRETS_HOME/vendor/bin" \
+    bash -c ". '$REPO_ROOT/lib/common.sh'; . '$REPO_ROOT/lib/deps.sh'; _deps_curl() { return 7; }; _deps_resolve $1 required deps_fetch_$1"
+}
+
+@test "an offline upgrade over a classical store keeps sops 3.11 and an age without -pq, with a warning" {
+  _old_toolchain
+  setup_store classical
+  _resolve_offline sops
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"your store is classical"* ]] || return 1
+  _resolve_offline age
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "the post-quantum floor still binds a fresh install and a post-quantum store when offline" {
+  _old_toolchain
+  _resolve_offline sops
+  [ "$status" -ne 0 ]
+  setup_store
+  _resolve_offline sops
+  [ "$status" -ne 0 ]
+}

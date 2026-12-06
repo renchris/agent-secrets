@@ -217,6 +217,10 @@ _deps_resolve() {
   fi
   agsec_note "  $tool: fetching pinned, SHA-256-verified binary (no sudo)…"
   if "$fetch" && _deps_ok "$tool"; then agsec_receipt "$tool ready (vendored)"; return 0; fi
+  if [ "$need" = required ] && _deps_store_is_classical && _deps_classical_ok "$tool"; then
+    agsec_warn "$tool on PATH ($(command -v "$tool")) is below the post-quantum floor, and the pinned download failed. Keeping it: your store is classical (X25519), which it still serves. Post-quantum keys (agent-secrets rekey) need age >= 1.3.0 and sops >= $DEPS_SOPS_PQ_MIN."
+    return 0
+  fi
   if [ "$need" = optional ]; then
     agsec_warn "$tool is optional and could not be installed — continuing (plain-text UI fallback)"
     return 0
@@ -229,6 +233,22 @@ _deps_resolve() {
       (note: this blocks Homebrew bottles too — brew is not a workaround here)
     • air-gapped: mirror the release assets and set AGENT_SECRETS_DEPS_BASE_URL=<mirror>
   Or install $tool yourself$(case "$tool" in sops) printf ' (>= %s)' "$DEPS_SOPS_PQ_MIN" ;; age) printf ' (>= 1.3.0, for post-quantum keys)' ;; esac) onto PATH, then re-run."
+}
+
+# An existing CLASSICAL store (no post-quantum public key or recipient anywhere) keeps working with tools
+# below the post-quantum floor, so an UPGRADE that cannot reach that floor (no brew, the release host
+# blocked) keeps them rather than dying half-installed. A fresh install and rekey keep the hard floor.
+_deps_store_is_classical() {
+  [ -s "$(agsec_store_file)" ] || return 1
+  ! grep -qE '(^|=)[[:space:]]*age1(tag)?pq1' "$(agsec_store_file)" "$(agsec_age_pub_file)" \
+      "$(agsec_config_dir)/recovery.pub" 2>/dev/null
+}
+_deps_classical_ok() {
+  case "$1" in
+    age)  agsec_have age && agsec_have age-keygen ;;
+    sops) deps_sops_ok "$DEPS_SOPS_MIN" ;;
+    *)    return 1 ;;
+  esac
 }
 
 # deps_ensure — resolve the whole toolchain. Prepends vendor/bin so anything fetched here is visible
