@@ -471,3 +471,14 @@ _add_refused() {  # MESSAGE-FRAGMENT — add must fail naming it, store unchange
   grep '^AGE-SECRET-KEY-' "$BATS_TEST_TMPDIR/x.key" >>"$AGENT_SECRETS_HOME/.config/secrets/age.key"
   _add_refused "holds more than one private key"
 }
+
+@test "an inherited tracing shell option never traces a secret value (add) or a key line (run)" {
+  setup_store
+  # `env`: inside bash, SHELLOPTS is readonly, so a bare prefix assignment would not reach the child.
+  local opts=xtrace
+  run bash -c "printf '%s' '$FAKE_VALUE' | env SHELLOPTS=$opts bash '$REPO_ROOT/bin/agent-secrets' add TRACED_ONE 2>&1"
+  [ "$status" -eq 0 ] || { echo "$output" | tail -3; return 1; }
+  [[ "$output" != *"$FAKE_VALUE"* ]] || return 1
+  run bash -c "env SHELLOPTS=$opts bash '$REPO_ROOT/bin/agent-secrets' run -- true 2>&1"
+  [[ "$output" != *"AGE-SECRET-KEY-"* ]] || return 1
+}

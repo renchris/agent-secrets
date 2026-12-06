@@ -13,6 +13,11 @@
 
 # Sourced library: do NOT `set -e`/`set -u` here (would leak into callers).
 set -o pipefail 2>/dev/null || true
+# Never trace. An exported SHELLOPTS=xtrace (a diagnostic shell) turns tracing on in every bash this tool
+# starts, and a trace prints each expanded assignment and argument: a secret value as `add` stores it, a
+# recovery key as the handoff reads it. Turning it off here also clears it from the SHELLOPTS that the
+# commands this process starts inherit.
+set +o xtrace 2>/dev/null || true
 
 # Vendored dependency binaries (age/sops/gum/jq fetched without Homebrew by lib/deps.sh) live at
 # <install-root>/vendor/bin. Prepend it here — common.sh is sourced by the dispatcher, every cmd/*.sh,
