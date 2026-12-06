@@ -139,7 +139,8 @@ check_custody() {
         [ -s "$(agsec_age_pub_file)" ] && fpub="$(tr -d '[:space:]' <"$(agsec_age_pub_file)")"
         if [ -n "$kpub" ] && [ -n "$fpub" ] && [ "$kpub" != "$fpub" ]; then
           local kfix="agent-secrets setup --keychain" st; st="$(agsec_config_dir)/.rekey"
-          if [ -e "$st/rollingback" ] || [ -e "$st/rolledback" ]; then kfix="agent-secrets rekey --rollback"
+          if [ -e "$(agsec_config_dir)/.restore-pending" ]; then kfix="agent-secrets setup --restore"
+          elif [ -e "$st/rollingback" ] || [ -e "$st/rolledback" ]; then kfix="agent-secrets rekey --rollback"
           elif [ -d "$st" ]; then kfix="agent-secrets rekey"; fi
           _row custody bad "keychain custody" "the Keychain holds a different key than age.pub names (receive reads only the Keychain)" core "$kfix"
         else
@@ -243,7 +244,7 @@ _check_key_class() {
   fi
   local stage fp; stage="$(agsec_config_dir)/.rekey"; fp="$(agsec_config_dir)/former-primary.pub"
   if [ -e "$(agsec_config_dir)/.restore-pending" ]; then
-    _row store attn "restore" "a restore stopped before it repaired the public keys; finish it" optional "agent-secrets setup --restore"
+    _row store attn "restore" "a restore stopped before it repaired the public keys; finish it" core "agent-secrets setup --restore"
   fi
   if [ -s "$fp" ] && grep -qxF -- "$(tr -d '[:space:]' <"$fp")" <<<"$(store_recorded_recipients)"; then
     # Restored with the recovery key: the Mac the store came from still holds a key that opens it.
@@ -254,9 +255,9 @@ _check_key_class() {
     fi
   fi
   if [ -e "$stage/rolledback" ] || [ -e "$stage/rollingback" ]; then
-    _row store attn "rekey" "a rollback has not finished; finish it in a terminal (nothing else repairs this state)" optional "agent-secrets rekey --rollback"
+    _row store attn "rekey" "a rollback has not finished; finish it in a terminal (nothing else repairs this state)" core "agent-secrets rekey --rollback"
   elif [ -d "$stage" ] && [ ! -e "$stage/swapped" ]; then
-    _row store attn "rekey" "a rekey is staged or was interrupted mid-swap; resume it in a terminal" optional "agent-secrets rekey"
+    _row store attn "rekey" "a rekey is staged or was interrupted mid-swap; resume it in a terminal" core "agent-secrets rekey"
   elif [ -e "$(agsec_config_dir)/age.key.legacy" ] && [ -e "$stage/swapped" ]; then
     _row store attn "previous key" "kept after a rekey so --rollback works; delete it once all is well" optional "agent-secrets rekey --finish"
   elif [ -e "$(agsec_config_dir)/age.key.legacy" ]; then

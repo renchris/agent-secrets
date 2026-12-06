@@ -369,3 +369,13 @@ _rekey_answers() {
   _doctor_rows
   printf '%s' "$rows" | jq -e '[.checks[] | select(.check=="previous key")][0].detail | endswith("rekey --finish") | not' >/dev/null
 }
+
+@test "doctor --summary still shows how to resume an interrupted rekey (R3-S1)" {
+  setup_store classical
+  unset CLAUDECODE CLAUDE_CODE CURSOR_AGENT CURSOR_TRACE_ID TERM_PROGRAM
+  _rekey_answers 'y\n\n'
+  run env AGSEC_TEST_REKEY_CRASH=pub bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -eq 137 ] || { echo "$output"; return 1; }
+  run bash "$REPO_ROOT/bin/agent-secrets" doctor --summary
+  [[ "$output" == *"agent-secrets rekey"* ]] || { echo "$output"; return 1; }
+}
