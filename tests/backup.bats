@@ -390,3 +390,23 @@ _stage_identity_as_recovery_pub() {  # PQFLAG
   [ ! -d "$AGSEC_MOCK_GH_REMOTE" ] || [ -z "$(git -C "$AGSEC_MOCK_GH_REMOTE" log --oneline 2>/dev/null)" ]
   _rm_remote
 }
+
+# Review P28/P39: the shape guard also catches a lowercased key, a key wrapped across lines, and a plugin
+# identity (each written where a copied file would carry it off the Mac).
+@test "backup refuses a staged key that is lowercased, wrapped at 40 columns, or a plugin identity" {
+  setup_store
+  local k="$BATS_TEST_TMPDIR/stray.key" id variant
+  age-keygen -pq=false -o "$k" 2>/dev/null; id="$(grep '^AGE-SECRET-KEY-' "$k")"
+  for variant in lower wrapped plugin; do
+    _mk_remote
+    case "$variant" in
+      lower)   printf '%s\n' "$id" | tr 'A-Z' 'a-z' ;;
+      wrapped) printf '%s\n' "$id" | fold -w 40 ;;
+      plugin)  printf 'AGE-PLUGIN-YUBIKEY-1%s\n' "$(printf 'Q%.0s' $(seq 30))" ;;
+    esac >"$(agsec_config_dir)/recovery.pub"
+    run agsec backup --repo me/store --yes
+    [ "$status" -ne 0 ] || { echo "$variant was pushed"; return 1; }
+    [[ "$output" == *"private age key material"* ]] || { echo "$variant: $output"; return 1; }
+    _rm_remote
+  done
+}

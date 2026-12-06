@@ -72,7 +72,9 @@ AGSEC_SHARE_ENVELOPE_VERSION="v1"                     # colleague-share envelope
 AGENT_SECRETS_DISCOVERY_MARKER="agent-secrets"        # marker for the opt-in ~/.claude/CLAUDE.md discovery block (install writes, doctor greps, uninstall strips)
 # Private-key SHAPE (ERE), not a bare prefix: classical AGE-SECRET-KEY-1…, hybrid AGE-SECRET-KEY-PQ-1…,
 # and plugin identities. A bare "AGE-SECRET-KEY-" would match prose (a README) and refuse every backup.
-AGENT_SECRETS_PRIVKEY_ERE='AGE-SECRET-KEY-(PQ-)?1[0-9A-Z]{50,}|AGE-PLUGIN-[0-9A-Z-]*1[0-9A-Z]{20,}'
+# Match it with grep -i: a lowercased key is still the key (uppercasing restores it). 20 characters after
+# the "1" are enough: prose never has them, and a key wrapped at 40 columns keeps 24 on its first line.
+AGENT_SECRETS_PRIVKEY_ERE='AGE-SECRET-KEY-(PQ-)?1[0-9A-Z]{20,}|AGE-PLUGIN-[0-9A-Z-]*1[0-9A-Z]{20,}'
 
 # --- Home / path resolution (synthetic-HOME aware) ------------------------------
 agsec_home()            { printf '%s\n' "${AGENT_SECRETS_HOME:-$HOME}"; }
