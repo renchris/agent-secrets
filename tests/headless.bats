@@ -10,7 +10,7 @@ _agent() { env CLAUDECODE=1 AGENT_SECRETS_HOME="$AGENT_SECRETS_HOME" "$@" </dev/
 
 # ---- the mode switch --------------------------------------------------------------------------
 
-@test "M1/M2: bare `setup` inside an agent session runs HEADLESS instead of refusing — real keys, primary custody, exit 0" {
+@test "M1/M2: bare 'setup' inside an agent session runs HEADLESS instead of refusing — real keys, primary custody, exit 0" {
   run _agent bash "$REPO_ROOT/bin/agent-secrets" setup
   [ "$status" -eq 0 ]
   [[ "$output" != *"refusing the key ceremony"* ]] || return 1
@@ -120,7 +120,7 @@ _agent() { env CLAUDECODE=1 AGENT_SECRETS_HOME="$AGENT_SECRETS_HOME" "$@" </dev/
   [[ "$output" == *"no ANTHROPIC_API_KEY stored"* ]] || return 1
 }
 
-@test "M4: `add ANTHROPIC_API_KEY` completes the wiring the moment the key exists (reversible edit, recorded)" {
+@test "M4: 'add ANTHROPIC_API_KEY' completes the wiring the moment the key exists (reversible edit, recorded)" {
   _agent bash "$REPO_ROOT/bin/agent-secrets" setup >/dev/null 2>&1
   run bash -c "printf '%s' add-wires-val-4b | AGENT_SECRETS_HOME='$AGENT_SECRETS_HOME' bash '$REPO_ROOT/bin/agent-secrets' add ANTHROPIC_API_KEY"
   [ "$status" -eq 0 ]
