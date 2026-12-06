@@ -431,10 +431,33 @@ _rk_rollback() {
   ui_ok "rolled back: the store is $(_rk_class) again, with every secret it held"
   local krc=0; _rk_keychain || krc=$?
   [ "$krc" -eq 0 ] || return "$krc"
+  # An add may have run since the swap unlocked. Delete nothing unless the restored key alone still opens
+  # exactly the restored pair's store: the post-quantum keys in $STAGE are otherwise the way back in.
+  local lock; lock="$(_store_lock_dir)"; _store_lock "agent-secrets rekey --rollback"
+  _rk_live_ok || { agsec_unlock "$lock"; agsec_die "the store does not open with the restored key alone, so nothing was deleted (the post-quantum keys stay in $STAGE). Run: agent-secrets doctor"; }
   rm -rf "$STAGE"; rm -f "$LEGACY"
+  agsec_unlock "$lock"
   ui_say ""
   ui_say "Your OLD recovery key (the entry you relabelled legacy) is the one that counts again."
   ui_say "The new post-quantum recovery key you saved opens nothing now; delete that entry."
+}
+
+# --- before deleting a key ------------------------------------------------------------------------------
+# 0 iff the live store carries exactly the recipients in age.pub (+ recovery.pub), age.key derives age.pub,
+# and age.key ALONE opens the store. Checked under the store lock right before any key is deleted.
+_rk_live_ok() {
+  local p r
+  p="$(tr -d '[:space:]' <"$(agsec_age_pub_file)" 2>/dev/null)" || p=""
+  r="$(tr -d '[:space:]' <"$CFG/recovery.pub" 2>/dev/null)" || r=""
+  [ -n "$p" ] && [ "$(_rk_pub "$(agsec_age_key_file)")" = "$p" ] || return 1
+  [ "$(_rk_recips_of "$(agsec_store_file)")" = "$(_rk_sorted "$p${r:+,$r}")" ] || return 1
+  _rk_digest "$(agsec_store_file)" "$(agsec_age_key_file)" >/dev/null
+}
+# 0 iff the Keychain item is absent (or unreadable) or holds the key of age.pub: receive reads only it.
+_rk_kc_ok() {
+  local got
+  got="$(security find-generic-password -s "$AGENT_SECRETS_KC_SERVICE" -w 2>/dev/null | age-keygen -y 2>/dev/null | tr -d '[:space:]')" || got=""
+  [ -z "$got" ] || [ "$got" = "$(tr -d '[:space:]' <"$(agsec_age_pub_file)" 2>/dev/null)" ]
 }
 
 # --- --finish -------------------------------------------------------------------------------------------
@@ -442,13 +465,19 @@ _rk_finish() {
   _rk_gate --finish
   [ -e "$STAGE/swapped" ] || agsec_die "no finished rekey to close (run agent-secrets rekey first). Nothing was changed."
   _rk_exclusive
-  _rk_live_is_pq && [ "$(_rk_pub "$(agsec_age_key_file)")" = "$(tr -d '[:space:]' <"$(agsec_age_pub_file)")" ] \
-    || agsec_die "the live keys are not the re-keyed set ($(_rk_class)) — not deleting the previous key. Run: agent-secrets doctor"
+  if ! _rk_live_is_pq || ! _rk_live_ok; then
+    agsec_die "the live keys are not the re-keyed set ($(_rk_class)), or age.key alone does not open the store — not deleting the previous key. Run: agent-secrets doctor"
+  fi
+  _rk_kc_ok \
+    || agsec_die "the Keychain still holds the previous key (receive reads it), so nothing was deleted. Retry the Keychain step first:  agent-secrets rekey"
   ui_title "agent-secrets rekey --finish"
   ui_say "This deletes the previous key ($LEGACY) and the staging area."
   ui_say "Afterwards rekey --rollback is refused. Your saved OLD recovery key still opens old backups."
   ui_confirm "Delete the previous key now?" n || agsec_canceled "kept the previous key; nothing was changed" "agent-secrets rekey --finish" "Finish later with"
+  local lock; lock="$(_store_lock_dir)"; _store_lock "agent-secrets rekey --finish"
+  _rk_live_ok || { agsec_unlock "$lock"; agsec_die "the store changed and age.key alone no longer opens it — nothing was deleted. Run: agent-secrets doctor"; }
   rm -rf "$STAGE"; rm -f "$LEGACY"
+  agsec_unlock "$lock"
   ui_ok "rekey finished: previous key deleted; rollback is no longer possible"
 }
 

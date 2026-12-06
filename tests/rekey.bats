@@ -441,3 +441,50 @@ _race_wait() {
   [ "$(_snap | grep -v '\./\.rekey\.lock/')" = "$(printf '%s\n' "$before" | grep -v '\./\.rekey\.lock/')" ]
   [ ! -e "$CFG/.rekey" ]
 }
+
+# A `security` that fails only the Keychain write (`-i`); reads still go to the mock.
+_kc_write_fails() {
+  mkdir -p "$AGENT_SECRETS_HOME/kcbin"
+  printf '#!/usr/bin/env bash\n[ "$1" = -i ] && { cat >/dev/null; exit 1; }\nexec "%s/tests/mocks/security" "$@"\n' "$REPO_ROOT" \
+    >"$AGENT_SECRETS_HOME/kcbin/security"
+  chmod +x "$AGENT_SECRETS_HOME/kcbin/security"
+}
+
+@test "rekey --finish refuses while the Keychain still holds the previous key, then works once it is mirrored" {
+  _classical
+  _kc_write_fails
+  _answers 'y\n'
+  run env PATH="$AGENT_SECRETS_HOME/kcbin:$PATH" RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -eq 1 ]
+  _answers 'y\n'
+  run rk --finish
+  [ "$status" -ne 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"Keychain still holds the previous key"* ]] || return 1
+  [ -s "$CFG/age.key.legacy" ] && [ -d "$CFG/.rekey" ]
+  _answers ''
+  run rk
+  [ "$status" -eq 0 ]
+  _answers 'y\n'
+  run rk --finish
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ ! -e "$CFG/age.key.legacy" ]
+}
+
+@test "rekey --finish after an interrupted rollback deletes nothing, and the rollback then resumes" {
+  _classical
+  _answers 'y\n'
+  run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -eq 0 ]
+  _answers ''
+  run env AGSEC_TEST_REKEY_CRASH=pub bash "$REPO_ROOT/bin/agent-secrets" rekey --rollback
+  [ "$status" -eq 137 ] || { echo "no crash: $output"; return 1; }
+  _answers 'y\n'
+  run rk --finish
+  [ "$status" -ne 0 ]
+  [ -s "$CFG/.rekey/age.key" ]                                  # the post-quantum primary is kept
+  _answers ''
+  run rk --rollback
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$(_count "$CFG/secrets.env")" = "2 0" ]
+  [ "$(_names_with "$CFG/age.key" | grep -c API_TOKEN)" -eq 1 ]
+}
