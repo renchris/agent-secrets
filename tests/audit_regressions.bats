@@ -199,6 +199,29 @@ PERL
   [ "$status" -eq 0 ]
 }
 
+# Round-1 re-audit (C1, C2): the seam is decided by identity, and only in a source checkout. Paths of the
+# real home are only cd'd into and compared; nothing under it is read or written.
+@test "agsec_src_is_tty: path aliases of the real home, linked store files and an installed copy get no seam" {
+  local f real alias; f="$AGENT_SECRETS_HOME/y"; printf 'y\n' > "$f"
+  real="$(/usr/bin/perl -e 'print +(getpwuid $<)[7]')"
+  for alias in "/$real" "$(printf '%s' "$real" | tr 'a-z' 'A-Z')" "/System/Volumes/Data$real"; do
+    [ -d "$alias" ] || continue
+    run env AGSEC_TEST_CONFIRM=1 AGENT_SECRETS_HOME="$alias" bash -c ". '$REPO_ROOT/lib/common.sh'; agsec_src_is_tty '$f'"
+    [ "$status" -ne 0 ] || { echo "alias passed: $alias"; return 1; }
+  done
+  # A throwaway home whose store files are hard links to a real store's files.
+  local t="$AGENT_SECRETS_HOME/t"; mkdir -p "$t/.config/secrets" "$AGENT_SECRETS_HOME/other"
+  printf x >"$AGENT_SECRETS_HOME/other/secrets.env"; ln "$AGENT_SECRETS_HOME/other/secrets.env" "$t/.config/secrets/secrets.env"
+  run env AGSEC_TEST_CONFIRM=1 AGENT_SECRETS_HOME="$t" bash -c ". '$REPO_ROOT/lib/common.sh'; agsec_src_is_tty '$f'"
+  [ "$status" -ne 0 ]
+  # An installed copy (no tests/ beside lib/) never honours the seam, whatever the environment says.
+  local inst="$AGENT_SECRETS_HOME/installed"; mkdir -p "$inst/lib"; cp "$REPO_ROOT/lib/common.sh" "$inst/lib/"
+  run env AGSEC_TEST_CONFIRM=1 bash -c ". '$inst/lib/common.sh'; agsec_src_is_tty '$f'"
+  [ "$status" -ne 0 ]
+  run env AGSEC_TEST_CONFIRM=1 bash -c ". '$REPO_ROOT/lib/common.sh'; agsec_src_is_tty '$f'"
+  [ "$status" -eq 0 ]
+}
+
 # --- HIGH re-audit-r2: install-dir record rolled back LAST so vendored jq survives ------
 # A re-install re-records the install-dir; move-to-tail floats it to the front of reverse order.
 # If it were removed first, the vendored jq (inside it) would vanish and every later jq-parsed record

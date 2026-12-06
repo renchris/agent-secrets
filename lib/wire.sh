@@ -83,7 +83,8 @@ _agsec_wire_settings() {  # HELPER SETTINGS_JSON
   fi
   # Capture jq's exit: an INVALID pre-existing settings.json makes jq fail, and an unconditional ui_ok
   # would print a FALSE "wired" success. Only claim success when the write actually happened. The temp
-  # file is a sibling and agsec_commit writes through a symlinked settings.json (dotfile managers).
+  # file is a sibling, and for a symlinked settings.json (dotfile managers) agsec_commit replaces the file
+  # the link points to, keeping the link.
   local tmp
   if ! tmp="$(agsec_tmp_sibling "$sj")"; then
     ui_warn "could not wire apiKeyHelper — can't create a temp file beside $sj"

@@ -72,9 +72,10 @@ AGSEC_SHARE_ENVELOPE_VERSION="v1"                     # colleague-share envelope
 AGENT_SECRETS_DISCOVERY_MARKER="agent-secrets"        # marker for the opt-in ~/.claude/CLAUDE.md discovery block (install writes, doctor greps, uninstall strips)
 # Private-key SHAPE (ERE), not a bare prefix: classical AGE-SECRET-KEY-1…, hybrid AGE-SECRET-KEY-PQ-1…,
 # and plugin identities. A bare "AGE-SECRET-KEY-" would match prose (a README) and refuse every backup.
-# Match it with grep -i: a lowercased key is still the key (uppercasing restores it). 20 characters after
-# the "1" are enough: prose never has them, and a key wrapped at 40 columns keeps 24 on its first line.
-AGENT_SECRETS_PRIVKEY_ERE='AGE-SECRET-KEY-(PQ-)?1[0-9A-Z]{20,}|AGE-PLUGIN-[0-9A-Z-]*1[0-9A-Z]{20,}'
+# Match it with grep -i: a lowercased key is still the key (uppercasing restores it). 12 characters after
+# the "1" are enough (prose never has them) and keep a hard-wrapped key's first line in reach: the
+# post-quantum prefix AGE-SECRET-KEY-PQ-1 is 19 characters, so a wrap at 32 columns or wider is caught.
+AGENT_SECRETS_PRIVKEY_ERE='AGE-SECRET-KEY-(PQ-)?1[0-9A-Z]{12,}|AGE-PLUGIN-[0-9A-Z-]*1[0-9A-Z]{20,}'
 
 # --- Home / path resolution (synthetic-HOME aware) ------------------------------
 agsec_home()            { printf '%s\n' "${AGENT_SECRETS_HOME:-$HOME}"; }
@@ -282,20 +283,34 @@ agsec_src_is_tty() {
   ( exec 3<"$1"; [ -t 3 ] ) 2>/dev/null
 }
 
-# 0 iff AGENT_SECRETS_HOME is set and does not resolve to this account's real store. The real home comes
-# from the user database, never from $HOME (an environment variable the caller controls), and every
-# comparison is between canonical paths, so a fake HOME, a trailing "/." or a symlinked .config or
-# .config/secrets under a throwaway AGENT_SECRETS_HOME cannot pass for synthetic. Unknown = not synthetic.
+# 0 iff the test seams may run: this copy of the tool is a SOURCE CHECKOUT (the installed copy ships without
+# tests/, which .gitattributes export-ignores, so no environment variable can turn a seam on there) AND
+# AGENT_SECRETS_HOME is a throwaway store, not this account's. "Not this account's" is decided by identity
+# (-ef: device and inode), never by path text, which `//`, a change of letter case or the
+# /System/Volumes/Data firmlink alias; the account's home comes from the user database, not from $HOME;
+# and no entry of the throwaway config dir may be the same file as a real one, a hard link, or a symlink
+# into the real config dir.
 agsec_synthetic_store() {
-  local h real sub a b
+  local h real f
+  [ -f "${AGSEC_SELF_ROOT:-/nonexistent-agsec}/tests/test_helper.bash" ] || return 1
   h="$(cd -P "${AGENT_SECRETS_HOME:-/nonexistent-agsec}" 2>/dev/null && pwd -P)" || return 1
   real="$(/usr/bin/perl -e 'print +(getpwuid $<)[7]' 2>/dev/null)" || return 1
-  real="$(cd -P "${real:-/nonexistent-home}" 2>/dev/null && pwd -P)" || return 1
-  [ -n "$h" ] && [ -n "$real" ] && [ "$h" != "$real" ] || return 1
-  for sub in .config .config/secrets; do
-    a="$(cd -P "$h/$sub" 2>/dev/null && pwd -P)" || continue
-    b="$(cd -P "$real/$sub" 2>/dev/null && pwd -P)" || continue
-    [ "$a" != "$b" ] || return 1
+  [ -n "$h" ] && [ -n "$real" ] && [ -d "$real" ] || return 1
+  [ "$h" -ef "$real" ] && return 1
+  for f in .config .config/secrets; do
+    [ -e "$h/$f" ] && [ -e "$real/$f" ] && [ "$h/$f" -ef "$real/$f" ] && return 1
+  done
+  local rc="$real/.config/secrets" t
+  for f in "$h/.config/secrets"/* "$h/.config/secrets"/.[!.]*; do
+    [ -e "$f" ] || [ -L "$f" ] || continue
+    [ -e "$rc/${f##*/}" ] && [ "$f" -ef "$rc/${f##*/}" ] && return 1
+    [ -f "$f" ] && [ "$(stat -f %l "$f" 2>/dev/null || echo 1)" -gt 1 ] && return 1   # a hard link, to anything
+    if [ -L "$f" ]; then                                    # a link whose file lives in the real config dir
+      # shellcheck disable=SC2016  # $p and @ARGV belong to perl
+      t="$(/usr/bin/perl -MCwd=abs_path -e '$p = abs_path($ARGV[0]); print $p if defined $p' "$f" 2>/dev/null)" || return 1
+      [ -n "$t" ] || return 1
+      [ -d "$rc" ] && [ "$(dirname "$t")" -ef "$rc" ] && return 1
+    fi
   done
   return 0
 }
@@ -366,9 +381,10 @@ agsec_tmp_sibling() { mktemp "$(dirname "${1:-}")/.$(basename "${1:-}").XXXXXX";
 
 # Takes MODE, else the existing target's mode, else keeps mktemp's 0600. A symlinked target keeps its link
 # (a dotfile manager's): the file it points to is replaced by a rename inside ITS directory, so a kill can
-# never leave it truncated (the store is committed this way). Only when that directory takes no temp file
-# is the file written through, which is not atomic. On any failure TMP is removed and the target is
-# untouched, except that a write-through can fail midway.
+# never leave it truncated (the store is committed this way). A replaced file is a new inode: other hard
+# links to the old one, its ACLs and extended attributes do not carry over. Only when that directory takes
+# no temp file at all is the file written through, which is not atomic. On any failure TMP is removed and
+# the target is untouched, except that such a write-through can fail midway.
 agsec_commit() {  # TMP TARGET [MODE]
   local tmp="${1:-}" target="${2:-}" mode="${3:-}" real rtmp
   [ -n "$mode" ] || mode="$(stat -L -f %Lp "$target" 2>/dev/null)" || mode=""
@@ -380,7 +396,9 @@ agsec_commit() {  # TMP TARGET [MODE]
          && mv -f "$rtmp" "$real"; then
         rm -f "$tmp"; return 0
       fi
-      rm -f "$rtmp"
+      # The atomic leg failed (a full volume, a permission): fail with the target untouched. Never fall
+      # back to the truncating write-through, which would fail the same way after emptying the file.
+      rm -f "$rtmp" "$tmp"; return 1
     fi
     if { [ -z "$mode" ] || [ ! -e "$target" ] || chmod "$mode" "$target"; } \
       && ( umask 077; cat "$tmp" >"$target" ) 2>/dev/null \

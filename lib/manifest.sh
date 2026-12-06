@@ -22,8 +22,9 @@ _manifest_block_begin() { case "${2:-sh}" in md) printf '<!-- >>> %s >>> -->' "$
 _manifest_block_end()   { case "${2:-sh}" in md) printf '<!-- <<< %s <<< -->' "$1";; *) printf '# <<< %s <<<' "$1";; esac; }
 
 # Replace FILE with TMP (from agsec_tmp_sibling, never a fixed FILE.new that would clobber a user's own
-# ~/.zshenv.new). agsec_commit writes THROUGH a symlink (a stow/chezmoi-managed ~/.zshenv or
-# ~/.claude/CLAUDE.md must stay a link) and keeps FILE's mode; regular files keep the atomic mv.
+# ~/.zshenv.new). agsec_commit keeps a symlink (a stow/chezmoi-managed ~/.zshenv or ~/.claude/CLAUDE.md
+# must stay a link) by replacing the file it points to with a rename beside it, and keeps FILE's mode;
+# regular files keep the atomic mv.
 _manifest_replace() {  # FILE TMP
   agsec_commit "$2" "$1"
 }

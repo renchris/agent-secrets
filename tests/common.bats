@@ -279,7 +279,7 @@ on_pty() {
   [ "$status" -eq 2 ]
 }
 
-@test "agsec_commit preserves mode and writes through a symlink" {
+@test "agsec_commit preserves mode and keeps a symlink" {
   src
   local d="$AGENT_SECRETS_HOME" tmp
   printf old >"$d/f"; chmod 640 "$d/f"
@@ -322,6 +322,21 @@ on_pty() {
   [ "$(stat -f %i "$d/dotfiles/secrets.env")" != "$ino" ]       # a new file renamed in, not rewritten
   [ ! -e "$tmp" ]
   [ -z "$(find "$d" -name '.secrets.env.*')" ]
+}
+
+@test "agsec_commit through a symlink: a failed atomic replace leaves the file whole, never truncated" {
+  src
+  local d="$AGENT_SECRETS_HOME" tmp real
+  mkdir -p "$d/dotfiles" "$d/mvbin"
+  printf old-content >"$d/dotfiles/f"; ln -s "$d/dotfiles/f" "$d/link"
+  real="$(command -v mv)"
+  printf '#!/usr/bin/env bash\ncase "${!#}" in */dotfiles/f) exit 1 ;; esac\nexec "%s" "$@"\n' "$real" >"$d/mvbin/mv"; chmod +x "$d/mvbin/mv"
+  tmp="$(agsec_tmp_sibling "$d/link")"; printf new-content >"$tmp"
+  PATH="$d/mvbin:$PATH" run agsec_commit "$tmp" "$d/link"
+  [ "$status" -eq 1 ]
+  [ "$(cat "$d/dotfiles/f")" = old-content ]
+  [ ! -e "$tmp" ]
+  [ -z "$(find "$d/dotfiles" -name '.f.*')" ]
 }
 
 @test "agsec_commit removes the temp and returns 1 on failure, leaving the target alone" {

@@ -1088,8 +1088,8 @@ main() {
 # the canonical rule text, and doctor could not detect the drift.)
 
 # Weekly smoke launchd plist (runs the tool's own smoke command; no value ever printed). Written to a
-# sibling temp file and moved into place, or written through a symlinked plist (agsec_commit) so a
-# dotfile manager's link survives. The temp file goes on failure and on a stop, or uninstall's rmdir of
+# sibling temp file and moved into place; for a symlinked plist agsec_commit replaces the file the link
+# points to, so a dotfile manager's link survives. The temp file goes on failure and on a stop, or uninstall's rmdir of
 # LaunchAgents would find the directory non-empty. The install dir is XML-escaped (sed, because `&` in a
 # ${x//…} replacement means the match under newer bash); $label is a constant and needs none.
 _install_smoke_plist() {
