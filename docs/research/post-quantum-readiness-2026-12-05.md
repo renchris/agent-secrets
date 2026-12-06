@@ -273,7 +273,21 @@ Four challengers then attacked the first draft of §5.
 - Which primitive the undisclosed findings affect. The recommendations hold either way: they make key
   type deterministic and close defects that exist regardless.
 - age v1.4.0 was not executed here; its behavior is cited from the release notes and tagged source.
+  Closed 2026-12-06: the Phase 2 and Phase 3 gates ran the whole suite under the v1.4.0 release binary.
 - sops 3.10/3.11 were not executed against a hybrid store; their failure is read from go.mod and issue
-  #2057.
+  #2057. Closed 2026-12-06 by running the sops v3.10.2 and v3.11.0 release binaries (checksums matched each
+  release's `checksums.txt`) against hybrid and classical stores. Neither can encrypt to `age1pq1…` (it is
+  taken for an `age-plugin-pq` recipient) or parse an `AGE-SECRET-KEY-PQ-1…` identity (exit 128, "unknown
+  identity type"). Worse than expected: one hybrid identity line anywhere in a key source makes that whole
+  source unusable, so a classical store fails too. 3.11.0 still decrypts when the classical key comes from a
+  separate source; 3.10.2 aborts on any bad source. Both still decrypt and `set` a mixed store with the
+  classical key alone, and both fail `rotate`. Hybrid support arrived in sops 3.12.0, and 3.12.1 is its first
+  usable release, so the `DEPS_SOPS_PQ_MIN` floor stands. Details:
+  `docs/research/post-quantum-review-2026-12-06.md` § Measured interop.
 - The bats suites have not been run with hybrid test keys. Expected first failure:
-  `tests/headless.bats:198`.
+  `tests/headless.bats:198`. Closed in Phase 1: every test mint names its class (`-pq` or `-pq=false`).
+- Added and closed 2026-12-06: which other age tools open a hybrid (`mlkem768x25519`) `share` blob. age
+  1.3.0+, rage 0.13.0+ (released 2026-12-01) and typage 0.3.0+ implement it natively. rage before 0.13.0,
+  pyrage 1.4.0 and other users of the Rust `age` crate 0.12 or older, and Go tools built against
+  `filippo.io/age` before 1.3.0 do not. Read from release notes and tagged source (same stanza tag, label and
+  Bech32 prefixes, and all three run the C2SP CCTV hybrid vectors), not from a cross-tool decrypt.

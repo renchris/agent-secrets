@@ -129,6 +129,11 @@ file being gone → swap under `_store_lock`: compare-and-swap re-stage if an `a
 the old keys (backup repo, `direction = "sent"` manifest rows). Every swap step is idempotent; a re-run
 resumes from any crash window. Decryption during a rekey uses a 0600 identities file in `.rekey`, so it
 does not depend on which custody sink holds which key mid-swap.
+CORRECTED (2026-12-06, Phase 3): two of these claims were wrong. A re-run did NOT resume under file custody
+or a locked Keychain (its preflight decrypted through custody), and the pooled identities file survived a
+crash. Rekey now decrypts with whichever single key file opens the store and writes no pooled copy. The
+store lock also did not keep an `add` off the half-swapped key set (`add` read the recipients before the
+lock).
 
 **Decision recorded:** the open decision (twelfth command vs `setup --rekey` vs `rotate`) took its default:
 `rekey`. No ruling against it was on disk. Why (design judge, 80%): `setup --rekey` breaks setup's "never
@@ -155,5 +160,9 @@ Learnings:
 ## Known unknowns carried forward
 
 - Which primitive the undisclosed December 2026 findings affect. Nothing in this plan depends on it.
-- sops 3.10/3.11 against a hybrid store was read from source, not run.
-- Interoperability of hybrid recipients with rage and typage for `share` recipients.
+- sops 3.10/3.11 against a hybrid store was read from source, not run. **Closed 2026-12-06** (run, release
+  binaries): neither reads or writes a hybrid store, and one hybrid identity line in a key source stops them
+  reading classical stores too. The 3.12.1 floor stands. Research doc §8.
+- Interoperability of hybrid recipients with rage and typage for `share` recipients. **Closed 2026-12-06**
+  (release notes and tagged source, not a cross-tool decrypt): age 1.3.0+, rage 0.13.0+ and typage 0.3.0+
+  open a hybrid blob; older rage, pyrage 1.4.0 and Rust `age` crate ≤0.12 users do not. Now in docs/FAQ.md.

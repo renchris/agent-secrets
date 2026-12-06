@@ -152,6 +152,17 @@ migration-design F8, measured: pooled decrypt works in every window, KEY_CMD alo
 This ordering holds for both mechanisms. Only (y)'s exact-set output makes a resume from any of these
 windows safe without parsing old recipients.
 
+CORRECTED (2026-12-06, independent review, `docs/research/post-quantum-review-2026-12-06.md`): the first
+bullet holds only while the Keychain holds the old key. Under file custody, or with a locked Keychain, both
+sources yield the new key after the key-file swap, so ordinary reads fail until a rekey re-run finishes
+the swap; the shipped re-run could not do that either, because its preflight decrypted through the same
+sources. The re-run now decrypts with whichever key file (live, staged, previous) opens the store.
+Ordinary reads in that window are left failing closed: putting the previous key into the
+`SOPS_AGE_KEY_CMD` output would hand sops 3.10/3.11 a hybrid identity line, which stops them reading any
+store. And "an `add` finishes the migration" held only because `add` read the recipient files before
+taking the store lock: an `add` that waited on the swap could commit to the retired pair. It now reads
+them under the lock.
+
 **Attended versus headless.** Keep the swap attended-only. Headless setup can keep `recovery.key` on disk
 because no saved key exists yet. A rekey **silently invalidates a key a human already saved**: their
 saved key keeps opening the old backups but stops opening anything new. Research doc §6 lists that as a
@@ -164,6 +175,13 @@ function, restores the legacy key file and public keys, then runs `kc_populate_s
 match check. The human's relabelled old recovery entry becomes authoritative again; no new save is
 needed. `rekey --finish` ends the grace period by deleting `.rekey` and `age.key.legacy`, after which
 rollback is refused.
+
+CORRECTED (2026-12-06): "the human's relabelled old recovery entry becomes authoritative again" is true
+for the live store, but a `backup` pushed during the grace period is wrapped to the post-quantum pair, and
+rollback deletes that pair's primary; the post-quantum recovery entry must then be kept, not deleted.
+Rollback and `--finish` also delete a key only after proving, under the store lock, that `age.key` alone
+opens the live store (and, for `--finish`, that the Keychain item matches), and the rollback takes the old
+recovery recipient from the pre-rekey ciphertext rather than the `recovery.pub` sidecar.
 
 ## 5. The two strongest objections to this pick
 

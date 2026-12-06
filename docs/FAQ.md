@@ -131,7 +131,7 @@ keys (ML-KEM-768 + X25519, an `age1pq1…` public key), whichever `age` version 
 the copies that leave your Mac without the key: your `backup` repository and any `share` blob sitting in
 chat history. It changes nothing for the store on your Mac, where the key sits beside the ciphertext.
 
-Three things to know:
+Five things to know:
 
 - **A store made before this keeps classical keys** and works exactly as before. `agent-secrets doctor`
   shows which you have. To move it, run `agent-secrets rekey` in a terminal: you save one new recovery
@@ -142,6 +142,13 @@ Three things to know:
   that is the only thing that retires a copy that already left.
 - **Sending to a post-quantum key needs `age` 1.3.0 or later** on the sender's Mac (agent-secrets
   installs it). `share` tells you when the person you are sending to has a classical key; it still sends.
+- **Opening a blob sent to a post-quantum key** needs `age` 1.3.0+, `rage` 0.13.0+ or typage
+  (`age-encryption` on npm) 0.3.0+. Older `rage`, `pyrage` 1.4.0 and other tools built on the Rust `age`
+  crate 0.12 or older cannot open it. One blob cannot mix the two key kinds, so a colleague on such a tool
+  needs a separate share to a classical key.
+- **A post-quantum store needs `sops` 3.12.1 or later.** sops 3.10 and 3.11 cannot read it, and if their
+  key file (or `SOPS_AGE_KEY_CMD` output) holds even one post-quantum identity line, they stop reading
+  classical stores too ("unknown identity type"). agent-secrets installs a current sops.
 
 ### How do I remove everything?
 
