@@ -216,7 +216,21 @@ Status at the time of writing (update as it moves):
 - Re-audit round 12: 0 high / 1 distinct medium / 10 low: rekey's staging (and the ciphertext assertion
   and receive's newline count) still read decrypted values in the user's locale, so a non-UTF-8 value
   blocked rekey and rollback (`b520846`); lows `79346c9` (backup's key guard missed a key after an invalid
-  byte, on main), `0f5e4ee`. Next: round 13 (/tmp/pq-reaudit-r13/).
+  byte, on main), `0f5e4ee`.
+- Re-audit round 13: 0 high / 1 medium / 8 low: a restore stopped before writing the public keys let
+  add/setup re-derive age.pub and re-encrypt to the primary alone, dropping the saved recovery key
+  (`aa1b5f2`: refuse while .restore-pending; the repair clears it before store_init); low `87e1de0`.
+  Next: round 14 (/tmp/pq-reaudit-r14/).
+- Finishing checklist once a round has no confirmed high/medium (each step is mechanical):
+  1. `cd .worktrees/pq-hardening-rel && git rebase pq-hardening` (on a backup.bats append conflict keep
+     both tests AND re-add the shared `  _rm_remote` / `}` close between them).
+  2. Fill `{ROUND9}` in /tmp/pqh/findings-final.md with rows 9..N of /tmp/pqh/rounds.md, commit it as
+     `docs/research/post-quantum-review-2026-12-06.md` on that branch; close this Phase 3 (status DONE,
+     final round counts, learnings: locale, signals, seam, test-reviewer safety).
+  3. Gates on the branch tip, in parallel: `bash /tmp/pqh/gate.sh final131 <sha>` and
+     `bash /tmp/pqh/gate.sh final140 <sha> /tmp/pqh-age14bin.PeKO2d/age`.
+  4. In this worktree: `git merge --ff-only pq-hardening-rel`, then /ship. Leave the untracked `grep`
+     symlink alone (operator's, backlog c7c28a9bcc18).
 - Release prep is ready on branch `pq-hardening-rel` (worktree .worktrees/pq-hardening-rel): age pin,
   backup report, 0.1.4 pins, release notes; rebase it onto this branch after a clean round. The findings
   doc draft with rounds filled is /tmp/pqh/findings-final.md ({ROUND9} placeholder = the last rows).
@@ -233,7 +247,7 @@ Status at the time of writing (update as it moves):
   draft with {ROUNDS} to fill, release-notes-draft.md, p4b.py + p4b-test.bats = the backup report,
   gate.sh TAG SHA [AGE_DIR] = full gate in a detached worktree, red.sh/mut.sh/mut2.sh), the reviewers'
   files in /tmp/pq-reaudit-r{1,2,3}/, the verified age v1.4.0 binaries in /tmp/pqh-age14bin.PeKO2d/age.
-- Next: round 13 → if clean: age pin, backup
+- Next: round 14 → if clean: age pin, backup
   report, findings doc, VERSION 0.1.4 + release notes, gate under 1.3.1 and 1.4.0 → /ship. Rounds and the full findings table go to `docs/research/post-quantum-review-2026-12-06.md`.
 - Remaining after a clean round: `chore(deps)` age pin v1.4.0 (both digests verified against GitHub and
   Sigsum proofs with sigsum-verify v0.13.1: arm64 `4df1e454…4876`, amd64 `1e857878…fade`); backup's
