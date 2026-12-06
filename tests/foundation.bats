@@ -128,6 +128,6 @@ load test_helper
   printf 'AGE-SECRET-KEY-FAKE' | kc_add
   [ "$(stat -f %Lp "$(agsec_age_key_file)")" = 600 ]
   [ "$(cat "$(agsec_age_key_file)")" = AGE-SECRET-KEY-FAKE ]
-  run find "$(agsec_config_dir)" -name '.secrets.env.*' -o -name '.agsec.*' -o -name '*.new' -o -name '.age.key.*'
+  run find "$(agsec_config_dir)" -name '.secrets.env.*' -o -name '.agsec.*' -o -name '.agsec-*' -o -name '*.new' -o -name '.age.key.*'
   [ -z "$output" ]
 }

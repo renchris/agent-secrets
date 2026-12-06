@@ -186,7 +186,7 @@ _foreign_cfg_dir() { mkdir -p "$BATS_TEST_TMPDIR/proj/sub"; printf '%s' "$1" >"$
   [ "$(shasum -a 256 "$store")" = "$before" ]
   run grep -c "$FAKE_VALUE" "$store"
   [ "$output" -eq 0 ]
-  run bash -c "ls -A '$AGENT_SECRETS_HOME/.config/secrets' | grep -c '^\.agsec\.\|^\.secrets\.env\.'"
+  run bash -c "ls -A '$AGENT_SECRETS_HOME/.config/secrets' | grep -c '^\.agsec[.-]\|^\.secrets\.env\.'"
   [ "$output" -eq 0 ]
 }
 # 2026-12-06 review P9: sops leaves a key ending in `_unencrypted` in plaintext by default.
