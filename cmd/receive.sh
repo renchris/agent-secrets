@@ -113,12 +113,15 @@ trap 'rm -f "$dbody" "$idf" "$armor_tmp" "$pt" 2>/dev/null' EXIT
 # bash 3.2 runs no EXIT trap when an untrapped SIGQUIT (Ctrl-\) kills it, which left the key copy and the
 # value on disk (RQ-r9): every fatal signal exits through the EXIT trap instead.
 trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; trap 'exit 131' QUIT
+# An uncatchable death (SIGKILL, a crash) still leaves them: they have their own prefix, a receive takes
+# seconds, so one older than 10 minutes is a leftover; sweep those now (doctor reports them too, M2-r10).
+find "$(agsec_config_dir)" -maxdepth 1 -name '.agsec-recv.*' -type f -mmin +10 -exec rm -f {} + 2>/dev/null || true
 
 # --- decode the age body ONCE (binary → temp; NUL-safe single decode) -----------
 # base64 -D fails on chat-mangled armor (a stray non-base64 byte); route THAT to the same curated
 # fail-closed message age -d emits — never a silent `set -e` abort (a bare command-substitution
 # assignment would swallow the failure and exit 1 with no diagnostic).
-dbody="$(mktemp "$(agsec_config_dir)/.agsec.XXXXXX")"; chmod 600 "$dbody"
+dbody="$(mktemp "$(agsec_config_dir)/.agsec-recv.XXXXXX")"; chmod 600 "$dbody"
 printf '%s\n' "$body" | base64 -D >"$dbody" 2>/dev/null \
   || agsec_die "could not decrypt — the envelope may be corrupt or not encrypted to your key"
 
@@ -164,11 +167,11 @@ fi
 
 # --- decrypt → store (names-only; value never in a shell var/argv) --------------
 # umask + the EXIT trap covering dbody/idf/armor_tmp/pt are already in place (above).
-idf="$(mktemp "$(agsec_config_dir)/.agsec.XXXXXX")"; chmod 600 "$idf"
+idf="$(mktemp "$(agsec_config_dir)/.agsec-recv.XXXXXX")"; chmod 600 "$idf"
 kc_read >"$idf" 2>/dev/null || agsec_die "no local age key available — run: agent-secrets setup"
-armor_tmp="$(mktemp "$(agsec_config_dir)/.agsec.XXXXXX")"; chmod 600 "$armor_tmp"
+armor_tmp="$(mktemp "$(agsec_config_dir)/.agsec-recv.XXXXXX")"; chmod 600 "$armor_tmp"
 printf '%s\n' "$armor" >"$armor_tmp"
-pt="$(mktemp "$(agsec_config_dir)/.agsec.XXXXXX")"; chmod 600 "$pt"
+pt="$(mktemp "$(agsec_config_dir)/.agsec-recv.XXXXXX")"; chmod 600 "$pt"
 
 # stderr discipline (design §3.7): discard raw age/sops diagnostics (a corrupt blob's fragments can
 # leak into agent-readable scrollback) and emit ONE curated fail-closed message.

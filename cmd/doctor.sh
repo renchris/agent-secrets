@@ -285,6 +285,12 @@ _check_key_class() {
     fi
     _row store bad "plaintext leftover" "an interrupted add left a plaintext copy of the store; delete it: rm -f \"$lo\"" core
   done
+  # receive's temps (a copy of age.key, the received value) left by an uncatchable death; a receive takes
+  # seconds, so only one older than 10 minutes is a leftover (M2-r10). The next receive sweeps them.
+  local rl; while IFS= read -r rl; do
+    [ -n "$rl" ] || continue
+    _row store bad "receive leftover" "an interrupted receive left a file that may hold your private key or a received value; delete it: rm -f \"$rl\"" core
+  done < <(find "$(agsec_config_dir)" -maxdepth 1 -name '.agsec-recv.*' -type f -mmin +10 2>/dev/null)
   # A rekey cleanup killed mid-delete leaves its renamed staging dir, which can hold a private key (R7-S2).
   local gone; for gone in "$(agsec_config_dir)"/.rekey.gone.*; do
     [ -e "$gone" ] || continue

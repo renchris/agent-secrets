@@ -457,3 +457,19 @@ EOF
     printf 'v1' | store_add TRAPCHK >/dev/null 2>&1; store_add TRAPCHK2 <<<'v2' >/dev/null 2>&1; trap -p QUIT"
   [[ "$output" == *"echo mine"* ]] || { echo "$output"; return 1; }
 }
+
+# Round 10 (M2-r10): an uncatchable death of receive (SIGKILL) still leaves its temps; they have their own
+# prefix, doctor reports one older than 10 minutes, and the next receive sweeps it.
+@test "a receive leftover older than 10 minutes is reported by doctor and swept by the next receive (M2-r10)" {
+  setup_store
+  local cfg; cfg="$(agsec_config_dir)"
+  cp "$(agsec_age_key_file)" "$cfg/.agsec-recv.Kk1Ll2"; touch -t 202001010000 "$cfg/.agsec-recv.Kk1Ll2"
+  : >"$cfg/.agsec-recv.Fresh1"                                   # a running receive's: neither reported nor swept
+  run bash "$REPO_ROOT/bin/agent-secrets" doctor --summary
+  [[ "$output" == *"receive leftover"* ]] || { echo "$output"; return 1; }
+  [[ "$output" != *"AGE-SECRET-KEY"* ]] || return 1
+  make_blob SWEEP_NAME 'v-sweep' >"$BATS_TEST_TMPDIR/blob"
+  env AGSEC_CONFIRM_SRC="$BATS_TEST_TMPDIR/none" bash "$(receive_bin)" receive --yes-i-reviewed <"$BATS_TEST_TMPDIR/blob" >/dev/null 2>&1
+  [ ! -e "$cfg/.agsec-recv.Kk1Ll2" ]
+  [ -e "$cfg/.agsec-recv.Fresh1" ]
+}
