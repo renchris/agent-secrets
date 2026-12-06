@@ -231,8 +231,8 @@ _check_key_class() {
   if [ -e "$(agsec_config_dir)/age.key.legacy" ]; then
     _row store attn "previous key" "kept after a rekey so --rollback works; delete it once all is well" optional "agent-secrets rekey --finish"
   fi
-  pub="$(tr -d '[:space:]' <"$(agsec_age_pub_file)" 2>/dev/null)" || pub=""
-  if [ -n "$pub" ] && ! store_recorded_recipients | grep -qxF -- "$pub"; then
+  pub=""; [ -s "$(agsec_age_pub_file)" ] && pub="$(tr -d '[:space:]' <"$(agsec_age_pub_file)")"
+  if [ -n "$pub" ] && ! grep -qxF -- "$pub" <<<"$(store_recorded_recipients)"; then
     _row store bad "public key" "age.pub is not a recipient of the store — the next add would lock out the key that opens it" core "agent-secrets setup --restore"
   fi
 }

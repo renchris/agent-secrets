@@ -253,3 +253,23 @@ _key_class_row() {  # → $row = "status|detail" of the store "key class" row
   _key_class_row
   [[ "$row" == "bad|"*"2 non-age key group"* ]] || return 1
 }
+
+@test "doctor's public-key check holds with a long recipient list (no SIGPIPE false alarm)" {
+  setup_store
+  local sf="$AGENT_SECRETS_HOME/.config/secrets/secrets.env" pub long i
+  pub="$(tr -d '[:space:]' <"$AGENT_SECRETS_HOME/.config/secrets/age.pub")"
+  long="age1pq1$(printf 'q%.0s' $(seq 1900))"
+  # age.pub first, then far more recipient text than a pipe buffer holds: grep -q stops at line one.
+  { printf 'sops_age__list_90__map_recipient=%s\n' "$pub"
+    for i in $(seq 100 220); do printf 'sops_age__list_%s__map_recipient=%s\n' "$i" "$long"; done; } >"$BATS_TEST_TMPDIR/extra"
+  awk -v f="$BATS_TEST_TMPDIR/extra" 'NR==1{while((getline l < f)>0) print l} {print}' "$sf" >"$sf.new" && mv "$sf.new" "$sf"
+  run bash "$REPO_ROOT/bin/agent-secrets" doctor --json
+  printf '%s\n' "$output" | tail -1 | jq -e '[.checks[] | select(.category=="store" and .check=="public key")] | length == 0' >/dev/null
+}
+
+@test "doctor with no age.pub prints no shell error" {
+  setup_store
+  rm -f "$AGENT_SECRETS_HOME/.config/secrets/age.pub"
+  run bash "$REPO_ROOT/bin/agent-secrets" doctor
+  [[ "$output" != *"No such file or directory"* ]] || return 1
+}
