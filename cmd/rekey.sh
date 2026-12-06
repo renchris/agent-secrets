@@ -236,7 +236,7 @@ _rk_stage() {  # RECIPS OUT OK_KEYS BAD_KEYS
   RK_L0="$(_rk_sha "$live")"
   opener="$(_rk_opener "$live")" || return 1
   RK_D0="$(_rk_digest "$live" "$opener")" || return 1
-  ( set -o pipefail; store_decrypt_with "$opener" "$live" 2>/dev/null | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1=/p' ) >"$STAGE/.names" \
+  ( set -o pipefail; store_decrypt_with "$opener" "$live" 2>/dev/null | LC_ALL=C sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1=/p' ) >"$STAGE/.names" \
     || return 1
   tmp="$(agsec_tmp_sibling "$out")" || return 1
   if ! ( set -o pipefail; store_decrypt_with "$opener" "$live" 2>/dev/null | _store_reencrypt "$recips" "$tmp" 2>/dev/null ); then

@@ -208,7 +208,7 @@ _store_assert_ciphertext() {
   [ "$(store_foreign_key_groups "$out")" -eq 0 ] || return 1
   while IFS= read -r n; do
     grep -q "^${n}=ENC\[AES256_GCM," "$out" || return 1
-  done < <(sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' "$plain")
+  done < <(LC_ALL=C sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' "$plain")   # bytes: a non-UTF-8 value must not stop it
   return 0
 }
 

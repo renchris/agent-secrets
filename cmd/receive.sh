@@ -183,7 +183,7 @@ rm -f "$idf" "$armor_tmp" "$dbody"; idf=""; armor_tmp=""; dbody=""
 # v0.1 stores SINGLE-LINE values only — a value is injected as an env var, and multi-line values do not
 # round-trip through run/share (multi-line/file secrets are a v0.2 item). Refuse a multi-line envelope
 # here; the EXIT trap shreds the decrypted 0600 temp on the die, so no plaintext persists.
-nl_count="$(tr -dc '\n' <"$pt" | wc -c | tr -d ' ')"
+nl_count="$(LC_ALL=C tr -dc '\n' <"$pt" | wc -c | tr -d ' ')"   # bytes, whatever the value's encoding
 trailing=0
 if [ -s "$pt" ] && [ "$(tail -c1 "$pt" | wc -l | tr -d ' ')" -eq 1 ]; then trailing=1; fi
 effective_nl=$(( nl_count - trailing ))

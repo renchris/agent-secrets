@@ -829,3 +829,15 @@ _rolled_back_mid_swap() {  # a rekey, then a rollback SIGKILLed after its key an
   [[ "$output" == *"setup --restore"* ]] || return 1
   [ ! -e "$CFG/.rekey" ]
 }
+
+# Round 12 (R12-K1): rekey's staging listed names with sed in the user's locale; a value that is not valid
+# UTF-8 (add stores bytes) stopped macOS sed under pipefail, so rekey could never stage in a UTF-8 locale.
+@test "rekey stages and swaps a store holding a value that is not valid UTF-8, in a UTF-8 locale (R12-K1)" {
+  setup_store classical
+  printf 'caf\351' | agsec add BAD_BYTES >/dev/null 2>&1
+  _answers 'y\n\n'
+  run env LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8 RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  run env LC_ALL=en_US.UTF-8 bash "$REPO_ROOT/bin/agent-secrets" rekey --check
+  [[ "$output" == *"post-quantum"* ]] || { echo "$output"; return 1; }
+}
