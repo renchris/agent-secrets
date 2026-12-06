@@ -267,6 +267,13 @@ store_add() {
     unset value _rest
     agsec_die "add takes a SINGLE-LINE value (received more than one line). Multi-line secrets travel via share/receive; a single-line value is what 'run' can inject as an env var." 2
   fi
+  # Fail CLOSED on the two characters `\n`: sops's dotenv parser turns them into a real newline, and dotenv
+  # has no escape for them, so the value would be stored changed (a multi-line value) and still reported as
+  # stored. Measured on sops 3.13.2: no other backslash sequence is rewritten.
+  case "$value" in *'\n'*)
+    unset value
+    agsec_die "add cannot store a value containing the two characters \\n (backslash, n): the store's format would turn them into a line break, changing the value. If they stand for line breaks this is a multi-line secret, which agent-secrets does not store yet." 2 ;;
+  esac
   # Fail CLOSED on an EMPTY value: a `curl … | bash` (EOF'd pipe) or a mis-piped caller would otherwise
   # store ANTHROPIC_API_KEY= silently and report "✓ stored", and apiKeyHelper would then feed Claude an
   # empty credential (auth breaks with no diagnostic). A real secret is never empty; the canary

@@ -98,6 +98,22 @@ FAKE_VALUE=fakevalue_ROUNDTRIP_123
   [[ "$output" != *"MULTI_ADD"* ]] || return 1
 }
 
+# R4-S2: sops's dotenv parser rewrites the two characters \n as a real newline. A value holding them is
+# refused (exit 2, nothing stored); every other backslash sequence round-trips byte for byte.
+@test "add refuses a value holding backslash-n, and stores other backslashes byte for byte (R4-S2)" {
+  setup_store
+  printf '%s' 'abc\ndef' >"$BATS_TEST_TMPDIR/v1"
+  run bash -c "bash '$REPO_ROOT/bin/agent-secrets' add LIT_N <'$BATS_TEST_TMPDIR/v1'"
+  [ "$status" -eq 2 ] || { echo "$output"; return 1; }
+  run bash "$REPO_ROOT/bin/agent-secrets" list
+  [[ "$output" != *"LIT_N"* ]] || return 1
+  printf '%s' 'C:\path\to\x\\y\"z' >"$BATS_TEST_TMPDIR/v2"
+  run bash -c "bash '$REPO_ROOT/bin/agent-secrets' add LIT_B <'$BATS_TEST_TMPDIR/v2'"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  run bash -c ". '$REPO_ROOT/lib/common.sh'; . '$REPO_ROOT/lib/store.sh'; store_extract LIT_B | od -An -tx1"
+  [ "$output" = "$(od -An -tx1 <"$BATS_TEST_TMPDIR/v2")" ] || { echo "got $output"; return 1; }
+}
+
 @test "store_add_multiline is a fail-closed stub (multi-line unsupported in v0.1)" {
   setup_store
   export AGENT_SECRETS_LIB="$REPO_ROOT/lib"
