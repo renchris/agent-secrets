@@ -418,6 +418,20 @@ _rk_grace_note() {
 # --- --rollback -----------------------------------------------------------------------------------------
 # Back to the previous key set. Re-encrypts the CURRENT plaintext (so secrets added since the rekey are
 # kept) to the previous primary + the previous recovery key from the pre-rekey snapshot.
+# The recovery recipient the store had before the rekey. The pre-rekey ciphertext records the truth; the
+# recovery.pub sidecar may have been missing or stale while the store still carried the saved key.
+_rk_prev_recovery() {  # PREVIOUS_PRIMARY_PUB
+  local side="" others n pre="$STAGE/pre/secrets.env"
+  [ -s "$STAGE/pre/recovery.pub" ] && side="$(tr -d '[:space:]' <"$STAGE/pre/recovery.pub")"
+  if [ -s "$pre" ]; then
+    others="$(_rk_recips_of "$pre" | grep -vxF -- "$1" || true)"
+    n="$(printf '%s' "$others" | grep -c . || true)"
+    if [ -n "$side" ] && grep -qxF -- "$side" <<<"$others"; then :
+    elif [ "$n" -eq 1 ]; then side="$others"; fi
+  fi
+  printf '%s\n' "$side"
+}
+
 _rk_rollback() {
   _rk_gate --rollback
   # `rolledback`: an earlier run swapped back and stopped before its Keychain step or its cleanup.
@@ -433,7 +447,7 @@ _rk_rollback() {
   if [ ! -e "$STAGE/rolledback" ]; then
     local pub recpub="" recips ok bad
     pub="$(_rk_pub "$LEGACY")"; [ -n "$pub" ] || agsec_die "cannot read the previous key at $LEGACY — nothing was changed"
-    [ -s "$STAGE/pre/recovery.pub" ] && recpub="$(tr -d '[:space:]' <"$STAGE/pre/recovery.pub")"
+    recpub="$(_rk_prev_recovery "$pub")"
     recips="$pub${recpub:+,$recpub}"
     _rk_opener "$(agsec_store_file)" >/dev/null || agsec_die "no key file opens the store — run: agent-secrets doctor"
     ok="$LEGACY"; bad="$STAGE/age.key"

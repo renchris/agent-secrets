@@ -550,3 +550,16 @@ _kc_write_fails() {
   [[ "$output" == *"KEEP the post-quantum recovery key"* ]] || return 1
   [[ "$output" != *"delete that entry"* ]] || return 1
 }
+
+@test "rekey --rollback restores the old recovery recipient from the pre-rekey store when recovery.pub was gone" {
+  _classical
+  rm -f "$CFG/recovery.pub"                        # the store still carries the saved recovery key
+  _answers 'y\n'
+  run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -eq 0 ]
+  _answers ''
+  run rk --rollback
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$(_count "$CFG/secrets.env")" = "2 0" ]
+  [ "$(_names_with "$AGENT_SECRETS_HOME/old-recovery.key" | grep -c API_TOKEN)" -eq 1 ]
+}
