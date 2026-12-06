@@ -488,3 +488,26 @@ _kc_write_fails() {
   [ "$(_count "$CFG/secrets.env")" = "2 0" ]
   [ "$(_names_with "$CFG/age.key" | grep -c API_TOKEN)" -eq 1 ]
 }
+
+@test "rekey --finish killed between its two deletes can be re-run, and leaves no private-key temp behind" {
+  _classical
+  _answers 'y\n'
+  run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -eq 0 ]
+  # What a kill inside _rk_copy (after cp, before the rename) leaves: hidden private-key copies.
+  cp "$CFG/age.key.legacy" "$CFG/.age.key.legacy.Ab12Cd"; cp "$CFG/age.key" "$CFG/.age.key.Ef34Gh"
+  # An rm that kills its caller right after removing the staging directory.
+  local real; real="$(command -v rm)"; mkdir -p "$AGENT_SECRETS_HOME/rmbin"
+  printf '#!/usr/bin/env bash\n"%s" "$@"; rc=$?\nfor a; do case "$a" in */.rekey) kill -KILL $PPID ;; esac; done\nexit $rc\n' "$real" \
+    >"$AGENT_SECRETS_HOME/rmbin/rm"
+  chmod +x "$AGENT_SECRETS_HOME/rmbin/rm"
+  _answers 'y\n'
+  run env PATH="$AGENT_SECRETS_HOME/rmbin:$PATH" bash "$REPO_ROOT/bin/agent-secrets" rekey --finish
+  if [ -e "$CFG/age.key.legacy" ]; then
+    _answers 'y\n'
+    run rk --finish
+    [ "$status" -eq 0 ] || { echo "re-run: $output"; return 1; }
+  fi
+  [ ! -e "$CFG/age.key.legacy" ] && [ ! -e "$CFG/.rekey" ]
+  [ -z "$(ls -A "$CFG" | grep '^\.age\.key\.')" ]
+}

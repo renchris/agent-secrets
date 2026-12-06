@@ -119,7 +119,11 @@ _rk_exclusive() {
   agsec_lock "$RK_LOCK" 0 \
     || agsec_die "another agent-secrets rekey is running on this store. Nothing was changed." 1 "agent-secrets rekey --check" "When it has finished, check with"
   RK_HELD=1
+  _rk_sweep_temps
 }
+# A kill between _rk_copy's cp and its rename leaves a hidden copy of a private key beside age.key. Sweep
+# them at the start of every mutating run (only rekey writes these names while holding $RK_LOCK).
+_rk_sweep_temps() { rm -f "$CFG"/.age.key.?????? "$CFG"/.age.key.legacy.??????; }
 _rk_on_exit() {
   rm -f "$STAGE/.names"
   [ -z "$RK_SCRUB" ] || { printf '' | pbcopy 2>/dev/null || true; }
@@ -476,7 +480,8 @@ _rk_finish() {
   ui_confirm "Delete the previous key now?" n || agsec_canceled "kept the previous key; nothing was changed" "agent-secrets rekey --finish" "Finish later with"
   local lock; lock="$(_store_lock_dir)"; _store_lock "agent-secrets rekey --finish"
   _rk_live_ok || { agsec_unlock "$lock"; agsec_die "the store changed and age.key alone no longer opens it — nothing was deleted. Run: agent-secrets doctor"; }
-  rm -rf "$STAGE"; rm -f "$LEGACY"
+  # The previous key first: interrupted in between, .rekey/swapped still lets a re-run of --finish finish.
+  rm -f "$LEGACY"; rm -rf "$STAGE"
   agsec_unlock "$lock"
   ui_ok "rekey finished: previous key deleted; rollback is no longer possible"
 }
