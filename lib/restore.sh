@@ -181,10 +181,17 @@ restore_flow() {
   first0="$(LC_ALL=C sed -n 's/^sops_age__list_0__map_recipient=//p' "$(agsec_store_file)" | tr -d '[:space:]')"
   # From the custody write until the public keys are repaired, key files and store disagree; the marker
   # makes add's refusals name the re-run (editing the files by hand there drops the recovery recipient).
-  : >"$(agsec_config_dir)/.restore-pending"
+  # A marker an earlier interrupted run left stays until a repair completes: this run removes only its own
+  # (R14-R1), and a marker it cannot write stops it before custody changes.
+  local own_marker=0
+  if [ ! -e "$(agsec_config_dir)/.restore-pending" ]; then
+    : >"$(agsec_config_dir)/.restore-pending" \
+      || { rm -f "$cand"; trap - INT TERM HUP QUIT; agsec_warn "restore: cannot write $(agsec_config_dir)/.restore-pending — nothing was changed"; return 1; }
+    own_marker=1
+  fi
   # writes the 0600 fallback (+ best-effort Keychain)
   if ! kc_add <"$cand"; then
-    rm -f "$(agsec_config_dir)/.restore-pending"
+    [ "$own_marker" -eq 0 ] || rm -f "$(agsec_config_dir)/.restore-pending"
     rm -f "$cand"; trap - INT TERM HUP QUIT
     agsec_warn "restore verified the pasted key but could not write $(agsec_age_key_file) — nothing was changed. Check that the directory is writable, then re-run"
     return 1

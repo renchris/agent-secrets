@@ -692,3 +692,16 @@ _old_mac_store() {  # → $old (dir with age.key, recovery.key, secrets.env), $k
   [ "$status" -ne 0 ] || { echo "add ran: $output"; return 1; }
   [ "$(shasum -a 256 <"$cfg/secrets.env")" = "$before" ]
 }
+
+# Round 14 (R14-R1): a restore whose age.key write fails must not remove a marker an earlier interrupted run
+# left, or add/setup could re-encrypt the store without the saved recovery key again.
+@test "a failing restore keeps the unfinished-restore marker an earlier run left (R14-R1)" {
+  local old k1 r1 cfg="$AGENT_SECRETS_HOME/.config/secrets"
+  _old_mac_store
+  mkdir -p "$cfg"; cp "$old/secrets.env" "$cfg/secrets.env"
+  : >"$cfg/.restore-pending"                                     # left by an earlier interrupted run
+  mkdir -p "$cfg/age.key/x"                                       # this run's age.key write fails (a dir there)
+  run bash -c "$(declare -f _restore_cli); _restore_cli <'$old/age.key'"
+  [ "$status" -ne 0 ] || { echo "$output"; return 1; }
+  [ -e "$cfg/.restore-pending" ] || { echo "marker removed: $output"; return 1; }
+}
