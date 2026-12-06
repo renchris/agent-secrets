@@ -479,3 +479,16 @@ SH
   [ ! -d "$AGSEC_MOCK_GH_REMOTE" ] || [ -z "$(git -C "$AGSEC_MOCK_GH_REMOTE" log --oneline 2>/dev/null)" ]
   _rm_remote
 }
+
+# Round 12 (R12-C3): in a UTF-8 locale grep's match stopped at a byte that is not valid UTF-8, so a key after
+# one on the same line passed the private-key guard.
+@test "backup refuses a staged key that follows an invalid byte on its line, in a UTF-8 locale (R12-C3)" {
+  setup_store
+  _mk_remote
+  local k="$BATS_TEST_TMPDIR/stray.key"; age-keygen -pq=false -o "$k" 2>/dev/null
+  { printf 'x\377 '; grep '^AGE-SECRET-KEY-' "$k"; } >"$(agsec_config_dir)/recovery.pub"
+  run env LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8 bash "$REPO_ROOT/bin/agent-secrets" backup --repo me/store --yes
+  [ "$status" -ne 0 ] || { echo "pushed: $output"; return 1; }
+  [[ "$output" == *"private age key material"* ]] || { echo "$output"; return 1; }
+  _rm_remote
+}
