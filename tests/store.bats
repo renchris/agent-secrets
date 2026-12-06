@@ -598,3 +598,18 @@ _add_refused() {  # MESSAGE-FRAGMENT — add must fail naming it, store unchange
   run agsec list
   [[ "$output" == *KEEP_ONE* ]] && [[ "$output" == *KEEP_TWO* ]] || { echo "store lost entries: $output"; return 1; }
 }
+
+# Round 10 (R10-R1): an add that dies uncatchably leaves its lock beside its plaintext temp. A lock whose pid
+# is dead must not hide the leftover row (only a live holder's temp is skipped).
+@test "doctor names a plaintext leftover beside the stale lock a killed add leaves (R10-R1)" {
+  setup_store
+  local cfg; cfg="$(agsec_config_dir)"
+  printf 'KEEP_ONE=v-one\n' >"$cfg/.agsec-add.Qq1Ww2"
+  mkdir "$cfg/.store.lock"; sh -c 'exit 0' & local dead=$!; wait "$dead"
+  printf '%s\n' "$dead" >"$cfg/.store.lock/pid"
+  run bash "$REPO_ROOT/bin/agent-secrets" doctor --summary
+  [[ "$output" == *"plaintext leftover"* ]] || { echo "$output"; return 1; }
+  printf '%s\n' "$$" >"$cfg/.store.lock/pid"                   # a live holder: its temp is not a leftover
+  run bash "$REPO_ROOT/bin/agent-secrets" doctor --summary
+  [[ "$output" != *"plaintext leftover"* ]] || { echo "$output"; return 1; }
+}

@@ -388,3 +388,13 @@ _rekey_answers() {
   [[ "$output" == *"rekey leftover"* ]] || { echo "$output"; return 1; }
   [[ "$output" != *"AGE-SECRET-KEY"* ]] || return 1
 }
+
+@test "doctor calls a staged rekey whose lock a live process holds running, and offers no discard (R10-K2)" {
+  setup_store
+  local cfg; cfg="$(agsec_config_dir)"
+  mkdir -p "$cfg/.rekey" "$cfg/.rekey.lock"; age-keygen -pq -o "$cfg/.rekey/age.key" 2>/dev/null
+  printf '%s\n' "$$" >"$cfg/.rekey.lock/pid"
+  run bash "$REPO_ROOT/bin/agent-secrets" doctor --summary
+  [[ "$output" == *"running in another terminal"* ]] || { echo "$output"; return 1; }
+  [[ "$output" != *"discard it"* ]] || return 1
+}

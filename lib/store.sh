@@ -325,10 +325,11 @@ store_add() {
   # mid-add (doctor's leftover advice followed at the wrong moment, R9-R1) would otherwise re-encrypt the
   # store to the new entry alone and report it stored. Count the entries, read the temp fail-closed (only
   # grep's 0/1 exits), and refuse to encrypt fewer than the store held.
-  local n0=0 grc=0
+  local n0=0 grc=0 had=0
   if [ -f "$store" ]; then
     _store_decrypt >"$plain" 2>/dev/null || { _store_shred "$plain"; agsec_unlock "$lock"; agsec_die "store_add: cannot decrypt store (custody/key problem — run doctor)"; }
     n0="$(_store_count_entries "$plain")"
+    had="$(/usr/bin/grep -c "^${name}=" "$plain" 2>/dev/null || true)"; had="${had:-0}"
     /usr/bin/grep -v "^${name}=" "$plain" >"$plain.f" 2>/dev/null || grc=$?
     if [ "$grc" -gt 1 ] || ! mv -f "$plain.f" "$plain"; then
       _store_shred "$plain" "$plain.f"; agsec_unlock "$lock"; agsec_die "store_add: the decrypted copy could not be read back — live store unchanged"
@@ -336,7 +337,8 @@ store_add() {
   fi
   printf '%s=%s\n' "$name" "$value" >>"$plain"
   unset value
-  [ "$(_store_count_entries "$plain")" -ge "$n0" ] \
+  # Exactly the store's entries, less the one being replaced, plus the new one (R10-R2).
+  [ "$(_store_count_entries "$plain")" -eq "$((n0 - had + 1))" ] \
     || { _store_shred "$plain"; agsec_unlock "$lock"; agsec_die "store_add: the decrypted copy lost entries while add ran — live store unchanged"; }
   new="$(agsec_tmp_sibling "$store")" \
     || { _store_shred "$plain"; agsec_unlock "$lock"; agsec_die "store_add: cannot create a temp file next to $store"; }
