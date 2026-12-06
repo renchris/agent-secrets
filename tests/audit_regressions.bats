@@ -180,6 +180,25 @@ PERL
   [ "$status" -ne 0 ]
 }
 
+# Review P22: the "synthetic" test is the account's home from the user database, compared as canonical
+# config dirs. Paths only: nothing under the real home is read or written.
+@test "agsec_src_is_tty: a fake HOME or a symlinked .config cannot make the real store look synthetic" {
+  local f real; f="$AGENT_SECRETS_HOME/y"; printf 'y\n' > "$f"
+  real="$(/usr/bin/perl -e 'print +(getpwuid $<)[7]')"
+  run env AGSEC_TEST_CONFIRM=1 HOME="$AGENT_SECRETS_HOME" AGENT_SECRETS_HOME="$real" \
+    bash -c ". '$REPO_ROOT/lib/common.sh'; agsec_src_is_tty '$f'"
+  [ "$status" -ne 0 ]
+  if [ -d "$real/.config" ]; then
+    local fake="$AGENT_SECRETS_HOME/fakehome"; mkdir -p "$fake"; ln -s "$real/.config" "$fake/.config"
+    run env AGSEC_TEST_CONFIRM=1 AGENT_SECRETS_HOME="$fake" bash -c ". '$REPO_ROOT/lib/common.sh'; agsec_src_is_tty '$f'"
+    [ "$status" -ne 0 ]
+    rm -f "$fake/.config"
+  fi
+  # A real sandbox still gets the seam.
+  run env AGSEC_TEST_CONFIRM=1 bash -c ". '$REPO_ROOT/lib/common.sh'; agsec_src_is_tty '$f'"
+  [ "$status" -eq 0 ]
+}
+
 # --- HIGH re-audit-r2: install-dir record rolled back LAST so vendored jq survives ------
 # A re-install re-records the install-dir; move-to-tail floats it to the front of reverse order.
 # If it were removed first, the vendored jq (inside it) would vanish and every later jq-parsed record

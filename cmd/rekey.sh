@@ -106,10 +106,7 @@ _rk_copy() {  # SRC TARGET
 # <point> kills this process with SIGKILL at that point, so the suite can prove every window resumes.
 _rk_crash_point() {
   [ "${AGSEC_TEST_REKEY_CRASH:-}" = "$1" ] && [ -n "${AGSEC_TEST_CONFIRM:-}" ] || return 0
-  local h r
-  h="$(cd -P "${AGENT_SECRETS_HOME:-/nonexistent-agsec}" 2>/dev/null && pwd -P)" || h=""
-  r="$(cd -P "${HOME:-/nonexistent-home}" 2>/dev/null && pwd -P)" || r=""
-  [ -n "$h" ] && [ "$h" != "$r" ] && kill -KILL $$
+  agsec_synthetic_store && kill -KILL $$
   return 0
 }
 

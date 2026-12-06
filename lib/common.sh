@@ -271,23 +271,33 @@ agsec_require() { agsec_have "$1" || agsec_die "required command not found: $1 �
 # otherwise exit the caller).
 #
 # The file-based confirm seam for bats is honored ONLY under AGSEC_TEST_CONFIRM=1 AND when operating on
-# a SYNTHETIC store (AGENT_SECRETS_HOME set to a sandbox that is NOT the real $HOME). That second clause
-# is the load-bearing hardening: an env-controlling attacker cannot set AGSEC_TEST_CONFIRM=1 to defeat
-# the gate against the REAL store, because enabling the seam requires pointing AGENT_SECRETS_HOME at a
-# throwaway dir — which holds no real secret to exfiltrate. Production (real store, HOME default) ALWAYS
-# requires a genuine controlling terminal. (An attacker who already runs as you can read the store
-# directly via the age key regardless — that is the documented honest ceiling, not this gate's job.)
+# a SYNTHETIC store (agsec_synthetic_store). That second clause is the load-bearing hardening: setting
+# AGSEC_TEST_CONFIRM=1 cannot defeat the gate against the REAL store, because the seam needs
+# AGENT_SECRETS_HOME to resolve to a throwaway dir, which holds no real secret to exfiltrate. Production
+# (the real store) ALWAYS requires a genuine controlling terminal. (An attacker who already runs as you
+# can read the store directly via the age key regardless — that is the documented honest ceiling, not
+# this gate's job.)
 agsec_src_is_tty() {
-  # Canonicalize both dirs before comparing so a trivial alias (AGENT_SECRETS_HOME="$HOME/", "$HOME/.",
-  # a symlink) cannot pass the "synthetic store" check while still resolving to the REAL store. An empty
-  # canonical HOME dir (unset/nonexistent AGENT_SECRETS_HOME) leaves the seam OFF → real tty required.
-  if [ -n "${AGSEC_TEST_CONFIRM:-}" ]; then
-    local _h _real
-    _h="$(cd -P "${AGENT_SECRETS_HOME:-/nonexistent-agsec}" 2>/dev/null && pwd -P)" || _h=""
-    _real="$(cd -P "${HOME:-/nonexistent-home}" 2>/dev/null && pwd -P)" || _real=""
-    if [ -n "$_h" ] && [ "$_h" != "$_real" ]; then ( : < "$1" ) 2>/dev/null; return; fi
-  fi
+  if [ -n "${AGSEC_TEST_CONFIRM:-}" ] && agsec_synthetic_store; then ( : < "$1" ) 2>/dev/null; return; fi
   ( exec 3<"$1"; [ -t 3 ] ) 2>/dev/null
+}
+
+# 0 iff AGENT_SECRETS_HOME is set and does not resolve to this account's real store. The real home comes
+# from the user database, never from $HOME (an environment variable the caller controls), and every
+# comparison is between canonical paths, so a fake HOME, a trailing "/." or a symlinked .config or
+# .config/secrets under a throwaway AGENT_SECRETS_HOME cannot pass for synthetic. Unknown = not synthetic.
+agsec_synthetic_store() {
+  local h real sub a b
+  h="$(cd -P "${AGENT_SECRETS_HOME:-/nonexistent-agsec}" 2>/dev/null && pwd -P)" || return 1
+  real="$(/usr/bin/perl -e 'print +(getpwuid $<)[7]' 2>/dev/null)" || return 1
+  real="$(cd -P "${real:-/nonexistent-home}" 2>/dev/null && pwd -P)" || return 1
+  [ -n "$h" ] && [ -n "$real" ] && [ "$h" != "$real" ] || return 1
+  for sub in .config .config/secrets; do
+    a="$(cd -P "$h/$sub" 2>/dev/null && pwd -P)" || continue
+    b="$(cd -P "$real/$sub" 2>/dev/null && pwd -P)" || continue
+    [ "$a" != "$b" ] || return 1
+  done
+  return 0
 }
 
 # Refuse secret-bearing key ceremonies inside an agent session
