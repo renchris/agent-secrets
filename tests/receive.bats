@@ -432,3 +432,28 @@ EOF
   run store_extract DUPE
   [ "$output" = keep-me ]
 }
+
+# Round 9 (RQ-r9): receive's key copy and decrypted value live in temps that only an EXIT trap removed, and
+# bash 3.2 runs no EXIT trap when an untrapped SIGQUIT (Ctrl-\) kills it. Every fatal signal now exits through
+# it. /bin/bash first on PATH (the dispatcher execs `bash`), and QUIT put back to default for the background job.
+@test "receive leaves no key copy or value on disk when SIGQUIT lands during the decrypt (RQ-r9)" {
+  setup_store
+  make_blob QUIT_NAME 'v-quit-secret-77' >"$BATS_TEST_TMPDIR/blob"
+  local cfg sb real; cfg="$(agsec_config_dir)"; sb="$BATS_TEST_TMPDIR/slow"; mkdir -p "$sb"; real="$(command -v age)"
+  printf '#!/bin/sh\ncase " $* " in *" -d "*|*" --decrypt "*) : >"%s/decrypting"; sleep 3 ;; esac\nexec "%s" "$@"\n' "$sb" "$real" >"$sb/age"
+  chmod +x "$sb/age"; ln -s /bin/bash "$sb/bash"
+  PATH="$sb:$PATH" AGSEC_CONFIRM_SRC="$BATS_TEST_TMPDIR/none" /usr/bin/perl -e '$SIG{QUIT}="DEFAULT"; exec @ARGV' \
+    /bin/bash "$(receive_bin)" receive --yes-i-reviewed <"$BATS_TEST_TMPDIR/blob" >/dev/null 2>&1 &
+  local pid=$! i
+  for i in $(seq 1 100); do [ -e "$sb/decrypting" ] && break; sleep 0.1; done
+  [ -e "$sb/decrypting" ] || { echo "decrypt never started"; return 1; }
+  kill -QUIT "$pid" 2>/dev/null; wait "$pid" 2>/dev/null || true; sleep 3
+  [ -z "$(ls -A "$cfg" | /usr/bin/grep -E '^\.agsec')" ] || { echo "temps left: $(ls -A "$cfg")"; return 1; }
+}
+
+@test "store_add puts the caller's own signal handlers back when it returns (RQ-r9)" {
+  setup_store
+  run bash -c ". '$REPO_ROOT/lib/common.sh'; . '$REPO_ROOT/lib/store.sh'; trap 'echo mine' QUIT
+    printf 'v1' | store_add TRAPCHK >/dev/null 2>&1; store_add TRAPCHK2 <<<'v2' >/dev/null 2>&1; trap -p QUIT"
+  [[ "$output" == *"echo mine"* ]] || { echo "$output"; return 1; }
+}

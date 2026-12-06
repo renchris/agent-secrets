@@ -110,6 +110,9 @@ esac
 agsec_secure_umask
 dbody=""; idf=""; armor_tmp=""; pt=""
 trap 'rm -f "$dbody" "$idf" "$armor_tmp" "$pt" 2>/dev/null' EXIT
+# bash 3.2 runs no EXIT trap when an untrapped SIGQUIT (Ctrl-\) kills it, which left the key copy and the
+# value on disk (RQ-r9): every fatal signal exits through the EXIT trap instead.
+trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; trap 'exit 131' QUIT
 
 # --- decode the age body ONCE (binary → temp; NUL-safe single decode) -----------
 # base64 -D fails on chat-mangled armor (a stray non-base64 byte); route THAT to the same curated

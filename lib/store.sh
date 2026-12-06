@@ -316,6 +316,7 @@ store_add() {
   # Shred the whole-store plaintext (+ transient copies) on a signal: without this, a signal between
   # decrypt and the final shred strands every secret VALUE in cleartext under the config dir. QUIT too: bash
   # 3.2 dies on an untrapped SIGQUIT (Ctrl-\) at once (R8-R1).
+  local _prev_traps; _prev_traps="$(trap -p INT TERM HUP QUIT)"   # the caller's, put back at the end
   trap '_store_shred "$plain" "$plain.f" "$new"; agsec_unlock "$lock"; exit 130' INT
   trap '_store_shred "$plain" "$plain.f" "$new"; agsec_unlock "$lock"; exit 143' TERM
   trap '_store_shred "$plain" "$plain.f" "$new"; agsec_unlock "$lock"; exit 129' HUP
@@ -350,6 +351,7 @@ store_add() {
   _store_manifest_upsert "$name"
   # Traps first: a signal after the unlock must not remove a lock another process has since taken.
   trap - INT TERM HUP QUIT
+  [ -z "$_prev_traps" ] || eval "$_prev_traps"   # a caller (receive) keeps its own handlers
   agsec_unlock "$lock"
 }
 
