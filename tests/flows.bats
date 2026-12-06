@@ -496,3 +496,13 @@ _old_mac_store() {  # → $old (dir with age.key, recovery.key, secrets.env), $k
   run bash -c "printf v | bash '$REPO_ROOT/bin/agent-secrets' add AFTER_HALF_RESTORE"
   grep -q "^sops_age__list_[0-9]*__map_recipient=$r1\$" "$cfg/secrets.env"
 }
+
+@test "restore keeps this Mac's recovery.pub when it is one of several recipients besides the key" {
+  local old k1 r1 cfg="$AGENT_SECRETS_HOME/.config/secrets" y
+  age-keygen -pq -o "$BATS_TEST_TMPDIR/y.key" 2>/dev/null; y="$(age-keygen -y "$BATS_TEST_TMPDIR/y.key")"
+  _old_mac_store "$y"
+  mkdir -p "$cfg"; cp "$old/secrets.env" "$cfg/secrets.env"; printf '%s\n' "$r1" >"$cfg/recovery.pub"
+  run bash -c "$(declare -f _restore_cli); _restore_cli <'$old/age.key'"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$(tr -d '[:space:]' <"$cfg/recovery.pub")" = "$r1" ]
+}

@@ -47,7 +47,7 @@ _restore_pick_key() {  # KEYFILE
 # key. age.pub is re-derived from the restored identity; recovery.pub becomes the store's one other
 # recorded recipient (or is dropped); store_init then rewrites .sops.yaml to match.
 _restore_repair_pubkeys() {
-  local cfg pub rec mine others n lock
+  local cfg pub rec mine others n cur lock
   cfg="$(agsec_config_dir)"; pub="$(agsec_age_pub_file)"; rec="$cfg/recovery.pub"
   mine="$(age-keygen -y "$(agsec_age_key_file)" 2>/dev/null)" && [ -n "$mine" ] \
     || { agsec_warn "restore: cannot derive the public key from the restored key"; return 1; }
@@ -61,8 +61,16 @@ _restore_repair_pubkeys() {
     0) rm -f "$rec" ;;
     1) printf '%s\n' "$others" | agsec_atomic_write "$rec" \
          || { agsec_unlock "$lock"; agsec_warn "restore: cannot write $rec"; return 1; } ;;
-    *) rm -f "$rec"
-       agsec_warn "the store lists $n recipients besides your key — recovery.pub not rebuilt; the next add encrypts to your key only" ;;
+    *) # Keep a recovery key this Mac already has when it is one of them (recovery.pub, else recovery.key).
+       cur="$(tr -d '[:space:]' <"$rec" 2>/dev/null)" || cur=""
+       [ -n "$cur" ] || cur="$(age-keygen -y "$cfg/recovery.key" 2>/dev/null | tr -d '[:space:]')" || cur=""
+       if [ -n "$cur" ] && grep -qxF -- "$cur" <<<"$others"; then
+         printf '%s\n' "$cur" | agsec_atomic_write "$rec" \
+           || { agsec_unlock "$lock"; agsec_warn "restore: cannot write $rec"; return 1; }
+       else
+         rm -f "$rec"
+         agsec_warn "the store lists $n recipients besides your key — recovery.pub not rebuilt; the next add encrypts to your key only"
+       fi ;;
   esac
   printf '%s\n' "$mine" | agsec_atomic_write "$pub" || { agsec_unlock "$lock"; agsec_warn "restore: cannot write $pub"; return 1; }
   agsec_unlock "$lock"
