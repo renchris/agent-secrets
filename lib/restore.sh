@@ -187,6 +187,11 @@ restore_flow() {
     return 1
   fi
   rm -f "$cand"; trap - INT TERM HUP QUIT
+  # Record the old Mac's primary now, before any repair re-encrypts the store: a run killed later (a closed
+  # window) must not lose the recovery-key warning for good (R12-R1).
+  if [ -n "$first0" ] && [ -n "$mine" ] && [ "$first0" != "$mine" ]; then
+    printf '%s\n' "$first0" | agsec_atomic_write "$(agsec_config_dir)/former-primary.pub" 600 || true
+  fi
   kc_write_selector                     # SOPS_AGE_KEY_CMD target
   _restore_repair_pubkeys || { agsec_warn "restore decrypted the store but could not repair its public keys — re-run: agent-secrets setup --restore"; return 1; }
   rm -f "$(agsec_config_dir)/.restore-pending"
@@ -201,10 +206,6 @@ restore_flow() {
   # The first restore records that key (public) in former-primary.pub, so a later restore and doctor keep
   # saying so after an add has reordered the recipients.
   local fp; fp="$(agsec_config_dir)/former-primary.pub"
-  primary="$first0"
-  if [ -n "$primary" ] && [ -n "$mine" ] && [ "$primary" != "$mine" ]; then
-    printf '%s\n' "$primary" | agsec_atomic_write "$fp" 600 || true
-  fi
   primary=""; [ -s "$fp" ] && primary="$(tr -d '[:space:]' <"$fp")"
   # Restored with that former primary itself: it is this Mac's key now, not a lost Mac's.
   if [ -n "$primary" ] && [ "$primary" = "$mine" ]; then rm -f "$fp"; primary=""; fi
