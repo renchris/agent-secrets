@@ -223,10 +223,16 @@ Status at the time of writing (update as it moves):
 - Re-audit round 14: 0 high / 3 distinct medium / 11 low: rekey --rollback/--finish ignored an
   unfinished restore (`46f1a49`); the foreign key-group count still read the store file in the user's
   locale, a fail-open doctor row (`01ed373`); a failing restore removed a marker an earlier run left
-  (`67c8ecf`); test `5ce6a2d`. Next: round 15, briefs ready in /tmp/pq-reaudit-r15/brief-{rekey,store,
-  restore,common}.md: four unnamed deep-research agents, each told "Read <brief> and follow it exactly,
-  including its HARD PRECONDITION; your only deliverable is the file it names; create nothing in the
-  worktree". Append each round's row to /tmp/pqh/rounds.md.
+  (`67c8ecf`); test `5ce6a2d`.
+- Re-audit round 15: 0 high / 1 distinct medium / 4 distinct low: the R14-K1 test's "changes nothing"
+  check sat as the first operand of a mid-test `&&` and could not fail (`75cebcb`, now a whole-config
+  snapshot); lows `ddc958a` (doctor's rekey rows name setup --restore while a restore is unfinished) and
+  `5b07c02` (test). Carried as a known low: restore and rekey share no lock, so a restore run while a
+  rekey or rollback runs in another terminal can race (R15-K2) or leave a marker beside an unfinished
+  rollback that no command names a way out of (R15-R3); the fix is restore taking `.rekey.lock`.
+  Round 16 launched on `5b07c02`, briefs in /tmp/pq-reaudit-r16/ (four unnamed deep-research agents,
+  each told "Read <brief> and follow it exactly, including its HARD PRECONDITION; your only deliverable
+  is the file it names; create nothing in the worktree"). Append each round's row to /tmp/pqh/rounds.md.
 - Finishing checklist once a round has no confirmed high/medium (each step is mechanical):
   1. `cd .worktrees/pq-hardening-rel && git rebase pq-hardening` (on a backup.bats append conflict keep
      both tests AND re-add the shared `  _rm_remote` / `}` close between them).
@@ -270,6 +276,11 @@ Carried (not fixed here, with why):
   and the agent cannot read or write `bin/` (Phase 2 learning). Operator-applied.
 - Ordinary reads (`run`) stay down in the key-file-swap window under file custody until a rekey re-run;
   putting the previous key into the `SOPS_AGE_KEY_CMD` output would hand old sops a hybrid line.
+- Restore and rekey share no lock (round-15 R15-K2/R15-R3, low): each checks the other's state once, at
+  its start, so a restore run while a rekey or rollback runs in another terminal can race, or leave
+  `.restore-pending` beside an unfinished rollback where every command refuses until the marker is removed
+  by hand. Nothing is lost and every command fails closed. The fix is restore taking `.rekey.lock` for its
+  whole run, a locking change across restore and rekey that a later release should make with its own tests.
 
 Learnings:
 - Six reviewers found what two self-gated sessions did not, and each fix round found new defects in the
