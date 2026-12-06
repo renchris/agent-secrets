@@ -87,8 +87,8 @@ load test_helper
   [[ "$output" == *"Python 3.9+"* ]] || return 1        # the non-obvious az prerequisite
 }
 
-@test "help onboarding is a TOPIC, not a command: help --json still lists exactly 11 commands" {
-  run bash -c "bash '$REPO_ROOT/bin/agent-secrets' help --json | jq -e '.commands|length==11'"
+@test "help onboarding is a TOPIC, not a command: help --json still lists exactly 12 commands" {
+  run bash -c "bash '$REPO_ROOT/bin/agent-secrets' help --json | jq -e '.commands|length==12'"
   [ "$status" -eq 0 ]
 }
 
