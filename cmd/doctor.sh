@@ -131,7 +131,17 @@ check_custody() {
   local st
   if _try st kc_status; then
     case "$st" in
-      primary)   _row custody ok   "keychain custody" "primary" ;;
+      primary)
+        # receive reads ONLY the Keychain, so an item left on a previous key (a rekey whose Keychain write
+        # failed) is not healthy custody even though it reads back. Public halves only are compared.
+        local kpub fpub=""
+        kpub="$(security find-generic-password -s "$AGENT_SECRETS_KC_SERVICE" -w 2>/dev/null | age-keygen -y 2>/dev/null | tr -d '[:space:]')" || kpub=""
+        [ -s "$(agsec_age_pub_file)" ] && fpub="$(tr -d '[:space:]' <"$(agsec_age_pub_file)")"
+        if [ -n "$kpub" ] && [ -n "$fpub" ] && [ "$kpub" != "$fpub" ]; then
+          _row custody bad "keychain custody" "the Keychain holds a different key than age.pub names (receive reads only the Keychain)" core "agent-secrets rekey"
+        else
+          _row custody ok "keychain custody" "primary"
+        fi ;;
       degraded*) _row custody attn "keychain custody" "file custody (works, not cached by macOS)" core "agent-secrets setup --keychain" ;;
       missing)   _row custody bad  "keychain custody" "missing" ;;
       *)         _row custody attn "keychain custody" "unknown state" ;;

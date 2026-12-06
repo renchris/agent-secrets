@@ -284,3 +284,14 @@ _key_class_row() {  # → $row = "status|detail" of the store "key class" row
   run bash "$REPO_ROOT/bin/agent-secrets" doctor --json
   printf '%s\n' "$output" | tail -1 | jq -e '[.checks[] | select(.category=="store" and .check=="rekey")][0].detail | endswith("run: agent-secrets rekey --rollback")' >/dev/null
 }
+
+@test "doctor's custody row is bad when the Keychain item holds a key other than age.pub's (review R6)" {
+  setup_store
+  kc_populate_stdin >/dev/null 2>&1 || true
+  local other="$BATS_TEST_TMPDIR/other.key" svc
+  age-keygen -pq -o "$other" 2>/dev/null
+  svc="$(bash -c ". '$REPO_ROOT/lib/common.sh'; printf '%s' \"\$AGENT_SECRETS_KC_SERVICE\"")"
+  printf 'add-generic-password -U -a t -s "%s" -w "%s"\n' "$svc" "$(grep '^AGE-SECRET-KEY-' "$other")" | security -i
+  run bash "$REPO_ROOT/bin/agent-secrets" doctor --json
+  printf '%s\n' "$output" | tail -1 | jq -e '[.checks[] | select(.category=="custody" and .check=="keychain custody")][0].status == "bad"' >/dev/null
+}
