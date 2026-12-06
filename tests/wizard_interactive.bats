@@ -373,12 +373,15 @@ EXP
   [[ "$output" == *"no age private key"* ]] || return 1
 }
 
+# The outer `bash -c` stands in for the user's login shell, which survives Ctrl-\. It catches QUIT (`trap :`,
+# reset to default inside the `( … )` that runs the code under test): bash 3.2's non-interactive shell
+# otherwise dies of SIGQUIT while it waits on a child that trapped it (bash 5 waits), and no RC= is printed.
 @test "Ctrl-\\ during the hidden key paste restores terminal echo" {
   command -v expect >/dev/null 2>&1 || skip "expect not available"
   cat >"$AGENT_SECRETS_HOME/quit.exp" <<'EOF2'
 set timeout -1
 after 900000 { puts "\nDESYNC-TIMEOUT"; exit 90 }
-spawn bash --norc --noprofile -c {cd "$REPO_ROOT"; ( . lib/common.sh; . lib/ui.sh; . lib/keychain.sh; . lib/store.sh; . lib/restore.sh; restore_flow ); echo "RC=$?"; stty -a}
+spawn bash --norc --noprofile -c {trap : QUIT; cd "$REPO_ROOT"; ( . lib/common.sh; . lib/ui.sh; . lib/keychain.sh; . lib/store.sh; . lib/restore.sh; restore_flow ); echo "RC=$?"; stty -a}
 proc again {} { global again_id; catch { send "\034" }; set again_id [after 20000 again] }
 expect "then press Enter" { send "AGE-SECRET-KEY-1PARTIAL"; sleep 1; send "\034"; set again_id [after 20000 again] }
 expect "RC=" { after cancel $again_id }
@@ -525,10 +528,11 @@ EXP
   for at in paste enter add setup; do
     for sig in '\003' '\034'; do
       rm -f "$rec"; age-keygen -pq -o "$rec" 2>/dev/null
+      # `trap : QUIT` keeps the wrapper shell alive on bash 3.2, as in the Ctrl-\ test above.
       case "$at" in
-        add) cmd="bash -c '\\\"\\\$REPO_ROOT/bin/agent-secrets\\\" add ZSIG; echo RC=\\\$?'" ;;
-        setup) cmd="bash -c '( . \\\"\\\$REPO_ROOT/cmd/setup.sh\\\"; _read_secret_store ZSIG ); echo RC=\\\$?'" ;;
-        *)   cmd="cd \\\"\\\$REPO_ROOT\\\"; bash -c '( . lib/common.sh; . lib/ui.sh; . lib/recovery.sh; _recovery_handoff \\\"\\\$REC\\\" ); echo RC=\\\$?'" ;;
+        add) cmd="bash -c 'trap : QUIT; \\\"\\\$REPO_ROOT/bin/agent-secrets\\\" add ZSIG; echo RC=\\\$?'" ;;
+        setup) cmd="bash -c 'trap : QUIT; ( . \\\"\\\$REPO_ROOT/cmd/setup.sh\\\"; _read_secret_store ZSIG ); echo RC=\\\$?'" ;;
+        *)   cmd="cd \\\"\\\$REPO_ROOT\\\"; bash -c 'trap : QUIT; ( . lib/common.sh; . lib/ui.sh; . lib/recovery.sh; _recovery_handoff \\\"\\\$REC\\\" ); echo RC=\\\$?'" ;;
       esac
       cat >"$AGENT_SECRETS_HOME/sig.exp" <<EXP
 set timeout -1
