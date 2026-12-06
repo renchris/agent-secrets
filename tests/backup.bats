@@ -441,3 +441,41 @@ _stage_identity_as_recovery_pub() {  # PQFLAG
   grep -q 'former-primary.pub' "$work/README.md"
   rm -rf "$work"; _rm_remote
 }
+
+# Round 7 (G-r7): a grep that cannot run a guard's pattern (ugrep first on PATH exits 2: "exceeds complexity
+# limits") must make backup refuse, never read as "no key found" or "every line is ciphertext".
+_ugrep_like() {  # DIR — a grep that fails (exit 2) on the two guard patterns, real grep otherwise
+  mkdir -p "$1"
+  cat >"$1/grep" <<'SH'
+#!/bin/sh
+for a; do case "$a" in *AGE-SECRET-KEY*|*'^$|^sops_'*) echo "grep: exceeds complexity limits" >&2; exit 2 ;; esac; done
+exec /usr/bin/grep "$@"
+SH
+  chmod +x "$1/grep"
+}
+
+@test "backup refuses a staged key when grep cannot run the private-key check (G-r7)" {
+  setup_store
+  _ugrep_like "$BATS_TEST_TMPDIR/ug"
+  _mk_remote
+  _stage_identity_as_recovery_pub -pq
+  run env PATH="$BATS_TEST_TMPDIR/ug:$PATH" bash "$REPO_ROOT/bin/agent-secrets" backup --repo me/store --yes
+  [ "$status" -ne 0 ] || { echo "a staged key was pushed: $output"; return 1; }
+  [[ "$output" != *"AGE-SECRET-KEY-PQ-1"* ]] || return 1
+  _rm_remote
+}
+
+@test "backup refuses a plaintext entry when grep cannot run the ciphertext check (G-r7)" {
+  setup_store
+  _ugrep_like "$BATS_TEST_TMPDIR/ug"
+  _mk_remote
+  local cfg; cfg="$(agsec_config_dir)"
+  { _store_decrypt; printf 'OLD_unencrypted=dummy-plain-value\n'; } >"$BATS_TEST_TMPDIR/plain" 2>/dev/null
+  sops --config /dev/null -e --input-type dotenv --output-type dotenv --age "$(_store_recipients)" \
+    "$BATS_TEST_TMPDIR/plain" >"$cfg/secrets.env"
+  rm -f "$BATS_TEST_TMPDIR/plain"
+  run env PATH="$BATS_TEST_TMPDIR/ug:$PATH" bash "$REPO_ROOT/bin/agent-secrets" backup --repo me/store --yes
+  [ "$status" -ne 0 ] || { echo "a plaintext entry was pushed: $output"; return 1; }
+  [ ! -d "$AGSEC_MOCK_GH_REMOTE" ] || [ -z "$(git -C "$AGSEC_MOCK_GH_REMOTE" log --oneline 2>/dev/null)" ]
+  _rm_remote
+}

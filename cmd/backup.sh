@@ -126,7 +126,11 @@ fi
 #  (1) NO private-key material (the file list already excludes age.key; this catches a future mistake).
 #      Matched by key SHAPE so a hybrid (AGE-SECRET-KEY-PQ-1…) or plugin identity is caught too; .git is
 #      skipped (its objects are compressed, and what matters is the tree about to be committed).
-if grep -rqliE --exclude-dir=.git "$AGENT_SECRETS_PRIVKEY_ERE" "$stage" 2>/dev/null; then
+#      /usr/bin/grep, and only its "no match" (exit 1) passes: a grep that cannot run the pattern (ugrep
+#      first on PATH exits 2 on it) must refuse, never read as "no key found" (G-r7).
+_krc=0; /usr/bin/grep -rqliE --exclude-dir=.git "$AGENT_SECRETS_PRIVKEY_ERE" "$stage" 2>/dev/null || _krc=$?
+if [ "$_krc" -ne 1 ]; then
+  [ "$_krc" -eq 0 ] || agsec_die "refusing to push — the private-key check could not run (grep exit $_krc); backup is ciphertext-only"
   agsec_die "refusing to push — private age key material detected in staging (backup is ciphertext-only)"
 fi
 #  (2) secrets.env must be sops CIPHERTEXT on every line: one plaintext entry beside encrypted ones (a name

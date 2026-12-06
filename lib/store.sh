@@ -174,10 +174,13 @@ store_foreign_key_groups() {  # [FILE]
 # comment could hold a secret. sops metadata (sops_*) and blank lines are skipped. Reads no value.
 store_file_is_ciphertext() {  # FILE
   local enc='ENC\[AES256_GCM,data:[^],]*,iv:[^],]+,tag:[^],]+,type:[a-z]+\]$'
-  grep -q '^sops_mac=ENC\[AES256_GCM,' "$1" 2>/dev/null || return 1
+  /usr/bin/grep -q '^sops_mac=ENC\[AES256_GCM,' "$1" 2>/dev/null || return 1
   # One grep, no pipe: a pipeline under pipefail turned the second grep's early exit (SIGPIPE in the
-  # first) into "every line is ciphertext", so a large store with one plaintext line was pushed.
-  ! grep -vqE "^$|^sops_|^([A-Za-z_][A-Za-z0-9_]*=|#)$enc" "$1"
+  # first) into "every line is ciphertext", so a large store with one plaintext line was pushed. And only
+  # its "no line left over" (exit 1) means ciphertext: a grep error (exit 2, a PATH grep that cannot run
+  # the pattern) must not read as success (G-r7). /usr/bin/grep, never whatever grep is first on PATH.
+  local rc=0; /usr/bin/grep -vqE "^$|^sops_|^([A-Za-z_][A-Za-z0-9_]*=|#)$enc" "$1" 2>/dev/null || rc=$?
+  [ "$rc" -eq 1 ]
 }
 
 # Encrypt plaintext dotenv read from STDIN to OUT for an EXACT recipient list, with no plaintext file:
