@@ -352,3 +352,45 @@ _wire_env() {
   [[ "$output" == *"cannot read post-quantum keys"* ]] || return 1
   [ ! -e "$AGENT_SECRETS_HOME/.config/secrets/age.key" ]
 }
+
+# Task 1.5 (R§4.8): the installer runs setup, which mints a fresh pair; restoring the old store and key
+# over that must leave age.pub/recovery.pub matching the STORE, so the next add keeps both saved keys.
+@test "restore over freshly minted stray keys, then add: the restored key and the saved recovery key both open the store" {
+  local old="$BATS_TEST_TMPDIR/old" cfg="$AGENT_SECRETS_HOME/.config/secrets" k1 r1 k
+  mkdir -p "$old"
+  age-keygen -pq -o "$old/age.key" 2>/dev/null; age-keygen -pq -o "$old/recovery.key" 2>/dev/null
+  k1="$(age-keygen -y "$old/age.key")"; r1="$(age-keygen -y "$old/recovery.key")"
+  # The old Mac's store, encrypted to its own two keys (fake values only).
+  printf 'AWS_BACKUP_ACCESS_KEY_ID=canary-old\nOLD_SECRET=fake-old-value\n' >"$old/plain"
+  sops --config /dev/null -e --input-type dotenv --output-type dotenv --age "$k1,$r1" "$old/plain" >"$old/secrets.env"
+  # The new Mac: the installer's setup has already minted a stray pair and a store.
+  run bash -c "printf '%s' fakeseed | AGENT_SECRETS_UNATTENDED=1 bash '$REPO_ROOT/bin/agent-secrets' setup"
+  [ "$status" -eq 0 ]
+  [ "$(tr -d '[:space:]' <"$cfg/age.pub")" != "$k1" ]
+  cp "$old/secrets.env" "$cfg/secrets.env"
+  run bash -c "cat '$old/age.key' | env -u CLAUDECODE -u CLAUDE_CODE -u CURSOR_AGENT -u CURSOR_TRACE_ID -u TERM_PROGRAM bash '$REPO_ROOT/bin/agent-secrets' setup --restore"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"restore verified"* ]] || return 1
+  [ "$(tr -d '[:space:]' <"$cfg/age.pub")" = "$k1" ]
+  [ "$(tr -d '[:space:]' <"$cfg/recovery.pub")" = "$r1" ]
+  run bash -c "printf '%s' fake-new-value | bash '$REPO_ROOT/bin/agent-secrets' add NEW_ONE"
+  [ "$status" -eq 0 ]
+  for k in "$old/age.key" "$old/recovery.key"; do
+    run env -u SOPS_AGE_KEY_CMD SOPS_AGE_KEY_FILE="$k" sops -d --input-type dotenv --output-type dotenv "$cfg/secrets.env"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"NEW_ONE="* ]] || return 1
+    [[ "$output" == *"OLD_SECRET="* ]] || return 1
+  done
+}
+
+@test "restore accepts a pasted key file with CRLF line ends and keeps only the identity line" {
+  setup_store
+  local saved="$BATS_TEST_TMPDIR/saved.key"
+  sed 's/$/\r/' "$(agsec_age_key_file)" >"$saved"
+  rm -f "$(agsec_age_key_file)"
+  run bash -c "env -u CLAUDECODE -u CLAUDE_CODE -u CURSOR_AGENT -u CURSOR_TRACE_ID -u TERM_PROGRAM bash '$REPO_ROOT/bin/agent-secrets' setup --restore <'$saved'"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"restore verified"* ]] || return 1
+  [ "$(grep -c . "$(agsec_age_key_file)")" -eq 1 ]               # the identity only: no comments, no CR
+  grep -qE '^AGE-SECRET-KEY-PQ-1[0-9A-Z]+$' "$(agsec_age_key_file)"
+}

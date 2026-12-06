@@ -225,7 +225,7 @@ spawn bash --norc --noprofile -c {cd "$REPO_ROOT"; ( . lib/common.sh; . lib/ui.s
 # a SIGINT that lands while it reaps a subshell, and then blocks in read, so wait a second and repeat
 # the Ctrl-C every 20 s until restore_flow returns. The repeat stops at RC= so it cannot hit stty -a.
 proc again {} { global again_id; catch { send "\003" }; set again_id [after 20000 again] }
-expect "then press Ctrl-D:" { send "AGE-SECRET-KEY-1PARTIAL"; sleep 1; send "\003"; set again_id [after 20000 again] }
+expect "then press Enter:" { send "AGE-SECRET-KEY-1PARTIAL"; sleep 1; send "\003"; set again_id [after 20000 again] }
 expect "RC=" { after cancel $again_id }
 expect eof { }
 catch wait result
@@ -239,4 +239,34 @@ EOF
   [[ " $lflags " == *" echo "* ]] || { echo "echo still off: $lflags"; return 1; }
   [[ "$lflags" != *"-echo "* ]] || { echo "echo still off: $lflags"; return 1; }
   [[ "$output" != *"PARTIAL"* ]] || return 1                       # the paste was never echoed
+}
+
+# ---- restore: a whole post-quantum key file pasted at the hidden prompt (Task 1.5, R§4.5) -------------
+
+@test "pasting a whole post-quantum key file at the hidden restore prompt restores (a >1024-byte line)" {
+  command -v expect >/dev/null 2>&1 || skip "expect not available"
+  setup_store
+  local saved="$BATS_TEST_TMPDIR/saved.key"
+  cp "$(agsec_age_key_file)" "$saved"; rm -f "$(agsec_age_key_file)"
+  # The comment line is what hung the canonical read: macOS drops input past MAX_CANON (1024) on a line.
+  [ "$(awk '{ if (length($0) > m) m = length($0) } END { print m }' "$saved")" -gt 1024 ]
+  cat >"$AGENT_SECRETS_HOME/drive.exp" <<'EXP'
+set timeout -1
+after 900000 { puts "\nDESYNC-TIMEOUT"; exit 90 }
+set fh [open $env(SAVED_KEY) r]; set content [read -nonewline $fh]; close $fh
+spawn bash --norc --noprofile -c {cd "$REPO_ROOT"; ( . lib/common.sh; . lib/ui.sh; . lib/keychain.sh; . lib/store.sh; . lib/restore.sh; restore_flow ); echo "RC=$?"}
+# A terminal paste sends CR line ends; the tty's ICRNL turns them into newlines for the reader.
+expect "then press Enter:" { sleep 1; send -- "[string map [list "\n" "\r"] $content]\r" }
+expect "RC=" { }
+expect eof { }
+catch wait result
+if {[llength $result] > 4} { puts "\nDRIVE-KILLED $result"; exit 92 }
+exit [lindex $result 3]
+EXP
+  run env SAVED_KEY="$saved" expect "$AGENT_SECRETS_HOME/drive.exp"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"RC=0"* ]] || return 1
+  [[ "$output" == *"restore verified"* ]] || return 1
+  [[ "$output" != *"AGE-SECRET-KEY-PQ-1"* ]] || return 1          # echo was off: the key never shows
+  grep -q '^AGE-SECRET-KEY-PQ-1' "$(agsec_age_key_file)"
 }
