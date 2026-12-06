@@ -394,6 +394,11 @@ _rk_run() {
     if [ -e "$STAGE/recovery.key" ]; then
       agsec_die "not re-keyed: the new recovery key is not proven saved, so nothing live was changed. The staged keys are kept; re-running reuses them." 1 "agent-secrets rekey" "Resume with"
     fi
+    : >"$STAGE/recovery.saved"
+  elif [ ! -e "$STAGE/recovery.saved" ]; then
+    # Only a verified paste-back removes the staged recovery key, and it leaves this marker. A key that is
+    # gone (or empty) without it was never proven saved: swapping now would leave no offline way back in.
+    agsec_die "the staged recovery key is gone but was never proven saved, so nothing live was changed. Start over with a new key (you will save it again):  rm -rf $STAGE && agent-secrets rekey"
   fi
   ui_say ""
   ui_say "Swapping in the new keys…"

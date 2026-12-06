@@ -563,3 +563,18 @@ _kc_write_fails() {
   [ "$(_count "$CFG/secrets.env")" = "2 0" ]
   [ "$(_names_with "$AGENT_SECRETS_HOME/old-recovery.key" | grep -c API_TOKEN)" -eq 1 ]
 }
+
+@test "rekey: a staged recovery key that vanished without a proven save blocks the swap" {
+  _classical
+  _answers 'n\n'
+  run rk
+  [ "$status" -eq 1 ]
+  rm -f "$CFG/.rekey/recovery.key"
+  local before; before="$(_snap | grep -v '\./\.rekey/')"
+  _answers ''
+  run rk
+  [ "$status" -ne 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"never proven saved"* ]] || return 1
+  [ "$(_snap | grep -v '\./\.rekey/')" = "$before" ]
+  [ "$(_count "$CFG/secrets.env")" = "2 0" ]
+}
