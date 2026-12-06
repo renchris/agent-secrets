@@ -50,8 +50,21 @@ _store_recipients() {
   fi
   if [ -s "$rec" ]; then
     r="$(tr -d '[:space:]' <"$rec")"
+    if [ "$(grep -c '[^[:space:]]' "$rec" 2>/dev/null)" -gt 1 ] || case "$r" in *,*) true ;; *) false ;; esac; then
+      agsec_warn "$rec holds more than one key; it must hold only your recovery public key (one age1… line). Fix: put back the recovery.pub you saved, or remove $rec to encrypt to your key only"
+      return 3
+    fi
     if [ "$(store_key_class "$p")" != "$(store_key_class "$r")" ]; then
       agsec_warn "your public key is $(store_key_class "$p") but $rec is $(store_key_class "$r"); a store must not mix post-quantum and classical keys (the classical key alone would open it). Fix: put back the recovery.pub that matches your key, or remove $rec to encrypt to your key only"
+      return 3
+    fi
+    # A recovery key the store is not wrapped to would silently replace the one the user saved, at the
+    # next add. Exempt: the staged pair of a rekey that was interrupted after its public-key swap.
+    local recorded staged=""
+    recorded="$(store_recorded_recipients)"
+    [ -s "$(agsec_config_dir)/.rekey/recovery.pub" ] && staged="$(tr -d '[:space:]' <"$(agsec_config_dir)/.rekey/recovery.pub")"
+    if [ -n "$recorded" ] && ! grep -qxF -- "$r" <<<"$recorded" && [ "$r" != "$staged" ]; then
+      agsec_warn "$rec is not a recipient of your store, so the next add would drop the recovery key you saved and encrypt to this one instead. Fix: put back the recovery.pub you saved, or remove $rec to encrypt to your key only"
       return 3
     fi
     p="$p,$r"

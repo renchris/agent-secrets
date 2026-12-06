@@ -445,3 +445,22 @@ _add_refused() {  # MESSAGE-FRAGMENT — add must fail naming it, store unchange
   [ "$(store_foreign_key_groups "$BATS_TEST_TMPDIR/out")" -eq 1 ]
   [ "$(store_foreign_key_groups "$cfg/secrets.env")" -eq 0 ]
 }
+
+# 2026-12-06 review P14: recovery.pub must be one recipient the store is already wrapped to.
+@test "add refuses a recovery.pub the store is not wrapped to (it would replace the saved recovery key)" {
+  setup_store
+  age-keygen -pq -o "$BATS_TEST_TMPDIR/r2.key" 2>/dev/null
+  age-keygen -y "$BATS_TEST_TMPDIR/r2.key" >"$AGENT_SECRETS_HOME/.config/secrets/recovery.pub"
+  _add_refused "is not a recipient of your store"
+}
+
+@test "add refuses a recovery.pub holding two keys, as two lines or as a comma list" {
+  setup_store
+  local rec="$AGENT_SECRETS_HOME/.config/secrets/recovery.pub" r c
+  r="$(tr -d '[:space:]' <"$rec")"
+  age-keygen -pq=false -o "$BATS_TEST_TMPDIR/c.key" 2>/dev/null; c="$(age-keygen -y "$BATS_TEST_TMPDIR/c.key")"
+  printf '%s,%s\n' "$r" "$c" >"$rec"
+  _add_refused "holds more than one key"
+  printf '%s\n%s\n' "$r" "$r" >"$rec"
+  _add_refused "holds more than one key"
+}
