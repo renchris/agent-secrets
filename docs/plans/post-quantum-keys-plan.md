@@ -173,8 +173,16 @@ Status at the time of writing (update as it moves):
   618/618 under age 1.3.1.
 - Re-audit round 1 (4 reviewers): 6 high / 15 medium / 23 low; fixed in `33af5a4`..`666462d`.
 - Re-audit round 2 (4 fresh reviewers): 1 high / 8 medium / 24 low; fixed in `501d352`..`40b66ca` (the
-  high: backup's ciphertext guard, a two-grep pipe under pipefail, failed open on a large store). Round 3
-  running. Rounds and the full findings table go to `docs/research/post-quantum-review-2026-12-06.md`.
+  high: backup's ciphertext guard, a two-grep pipe under pipefail, failed open on a large store).
+- Re-audit round 3: common 0/3/4, store 0/1/5, rekey 0/1/5 (high/medium/low), restore pending; fixed in
+  `67562de`, `76bc57d`, `6fde57e`. The round-2 seam fix had broken seam-dependent tests whenever the
+  checkout sits under a symlinked path (/tmp): a full gate must run from a /tmp worktree to catch that.
+- Working files (this machine): /tmp/pqh/ (triage.md, rounds.md, findings-doc.md = the findings doc
+  draft with {ROUNDS} to fill, release-notes-draft.md, p4b.py + p4b-test.bats = the backup report,
+  gate.sh TAG SHA [AGE_DIR] = full gate in a detached worktree, red.sh/mut.sh/mut2.sh), the reviewers'
+  files in /tmp/pq-reaudit-r{1,2,3}/, the verified age v1.4.0 binaries in /tmp/pqh-age14bin.PeKO2d/age.
+- Next: fix round-3 restore findings → round 4 (same four briefs, rN → r4) → if clean: age pin, backup
+  report, findings doc, VERSION 0.1.4 + release notes, gate under 1.3.1 and 1.4.0 → /ship. Rounds and the full findings table go to `docs/research/post-quantum-review-2026-12-06.md`.
 - Remaining after a clean round: `chore(deps)` age pin v1.4.0 (both digests verified against GitHub and
   Sigsum proofs with sigsum-verify v0.13.1: arm64 `4df1e454…4876`, amd64 `1e857878…fade`); backup's
   retired-recipient report (drafted, `/tmp/pqh/p4b.py` was the working copy); findings doc; release
