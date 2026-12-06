@@ -175,6 +175,8 @@ store_foreign_key_groups() {  # [FILE]
 store_file_is_ciphertext() {  # FILE
   local enc='ENC\[AES256_GCM,data:[^],]*,iv:[^],]+,tag:[^],]+,type:[a-z]+\]$'
   /usr/bin/grep -q '^sops_mac=ENC\[AES256_GCM,' "$1" 2>/dev/null || return 1
+  # grep reads a line only up to its first NUL, so a NUL could hide a plaintext entry behind it (R8-S1).
+  /usr/bin/perl -ne 'exit 1 if /\0/' "$1" 2>/dev/null || return 1
   # One grep, no pipe: a pipeline under pipefail turned the second grep's early exit (SIGPIPE in the
   # first) into "every line is ciphertext", so a large store with one plaintext line was pushed. And only
   # its "no line left over" (exit 1) means ciphertext: a grep error (exit 2, a PATH grep that cannot run

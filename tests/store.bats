@@ -567,3 +567,12 @@ _add_refused() {  # MESSAGE-FRAGMENT — add must fail naming it, store unchange
   [ ! -e "$cfg/.agsec-add.Zz9Yy8" ]
 }
 
+@test "the ciphertext check refuses a store holding a NUL byte, which could hide a plaintext line (R8-S1)" {
+  setup_store
+  local f; f="$(agsec_store_file)"
+  run bash -c ". '$REPO_ROOT/lib/common.sh'; . '$REPO_ROOT/lib/store.sh'; store_file_is_ciphertext '$f'"
+  [ "$status" -eq 0 ]
+  printf '\000PLAIN_ONE=not-encrypted\n' >>"$f"
+  run bash -c ". '$REPO_ROOT/lib/common.sh'; . '$REPO_ROOT/lib/store.sh'; store_file_is_ciphertext '$f'"
+  [ "$status" -ne 0 ]
+}
