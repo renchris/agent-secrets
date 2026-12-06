@@ -14,8 +14,9 @@
 #   * Re-encryption is plaintext-free (sops -d | _store_reencrypt) to an EXACT recipient pair, staged,
 #     digest-checked, compare-and-swapped against the live store under _store_lock, then an atomic mv.
 #   * Swap order: key file → public keys and .sops.yaml → store → Keychain. Every step is idempotent, so a
-#     crash anywhere resumes with a re-run; the store lock is held across the key-file and public-key
-#     swaps, so no `add` sees the half-swapped key set (it would refuse with _store_recipients rc 3 anyway).
+#     crash anywhere resumes with a re-run. The store lock is held across all three file swaps, and
+#     store_add reads the recipient files only once it holds that lock, so an `add` that waited on the
+#     swap encrypts to the swapped-in pair, never to the one it replaced.
 #   * The previous identity lives in age.key.legacy, never beside the new one in age.key.
 #   * Names-only: no key line or secret value is printed; keys transit the clipboard and a hidden read only.
 set -euo pipefail

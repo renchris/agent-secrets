@@ -183,13 +183,15 @@ store_add() {
     # escape hatch (no pipe) — never just "got end of input", which reads as a plumbing bug.
     agsec_die "add takes a NON-EMPTY single-line value on STDIN (got end of input). If you copied a command from the docs, replace the placeholder (e.g. \$YOUR_REAL_KEY) with your real value first — or run 'agent-secrets add $name' with NO pipe for a hidden prompt." 2
   fi
-  local recips rrc=0; recips="$(_store_recipients)" || rrc=$?
-  [ "$rrc" -ne 3 ] || agsec_die "store_add: refusing to re-encrypt the store (see above); nothing was changed"
-  [ "$rrc" -eq 0 ] || agsec_die "store_add: no age recipients (run setup)"
   local store lock plain new=""; store="$(agsec_store_file)"; lock="$(_store_lock_dir)"
   # Read-modify-write under one lock: two concurrent adds would otherwise each decrypt the same old
   # store and the second commit would drop the first one's name.
   _store_lock "agent-secrets add $name"
+  # The recipients are read UNDER the lock too. Read before it, an add that waited on a rekey or a
+  # rollback would commit the store to the key pair that swap just retired.
+  local recips rrc=0; recips="$(_store_recipients)" || rrc=$?
+  [ "$rrc" -ne 3 ] || { agsec_unlock "$lock"; agsec_die "store_add: refusing to re-encrypt the store (see above); nothing was changed"; }
+  [ "$rrc" -eq 0 ] || { agsec_unlock "$lock"; agsec_die "store_add: no age recipients (run setup)"; }
   plain="$(mktemp "$(agsec_config_dir)/.agsec.XXXXXX")" \
     || { agsec_unlock "$lock"; agsec_die "store_add: cannot create a temp file in $(agsec_config_dir)"; }
   # Shred the whole-store plaintext (+ transient copies) on a signal: without this, a signal between

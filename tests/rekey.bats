@@ -318,3 +318,67 @@ _crash_and_resume() {  # POINT
   [[ "$output" != *"RECOVERY key"* ]] || return 1
   [ "$(_count "$CFG/secrets.env")" = "2 2" ]
 }
+
+# --- 2026-12-06 review regressions -----------------------------------------------------------------------
+# Race shims: the first `cmp` that runs while the store lock is held (inside the swap) starts an `add` in
+# the background and waits until that add has read the recipient files (an age-keygen shim drops a marker
+# when the add derives a public key) or 2 s pass. The add then waits on the lock until the swap unlocks.
+_race_shims() {
+  local real_cmp real_kg bin="$AGENT_SECRETS_HOME/racebin"
+  real_cmp="$(command -v cmp)"; real_kg="$(command -v age-keygen)"
+  mkdir -p "$bin"
+  cat >"$bin/cmp" <<SH
+#!/usr/bin/env bash
+if [ -d "$CFG/.store.lock" ] && mkdir "$AGENT_SECRETS_HOME/raced" 2>/dev/null; then
+  ( printf race | RK_IN_ADD=1 bash "$REPO_ROOT/bin/agent-secrets" add RACE >"$AGENT_SECRETS_HOME/add.out" 2>&1
+    echo \$? >"$AGENT_SECRETS_HOME/add.rc" ) </dev/null &
+  for _ in \$(seq 20); do [ -e "$AGENT_SECRETS_HOME/add-read" ] && break; sleep 0.1; done
+fi
+exec "$real_cmp" "\$@"
+SH
+  cat >"$bin/age-keygen" <<SH
+#!/usr/bin/env bash
+[ -z "\${RK_IN_ADD:-}" ] || : >"$AGENT_SECRETS_HOME/add-read"
+exec "$real_kg" "\$@"
+SH
+  chmod +x "$bin/cmp" "$bin/age-keygen"
+}
+# Wait for the raced add to finish. Its lock wait is bounded at 10 s, so on a loaded machine it may give
+# up; the contract is "stored, or refused with the lock message", and either way age.key opens the store.
+# Prints the names the add must have stored (RACE when it succeeded).
+_race_wait() {
+  local _ rc
+  for _ in $(seq 300); do [ -s "$AGENT_SECRETS_HOME/add.rc" ] && break; sleep 0.1; done
+  rc="$(cat "$AGENT_SECRETS_HOME/add.rc" 2>/dev/null)"
+  if [ "$rc" = 0 ]; then printf 'API_TOKEN\nRACE\n'; return 0; fi
+  grep -q "Couldn't lock the store" "$AGENT_SECRETS_HOME/add.out" || { cat "$AGENT_SECRETS_HOME/add.out" >&2; return 1; }
+  printf 'API_TOKEN\n'
+}
+
+@test "rekey: an add that waited on the swap encrypts to the new pair, never the retired one" {
+  _classical
+  _race_shims
+  _answers 'y\n'
+  run env PATH="$AGENT_SECRETS_HOME/racebin:$PATH" RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ -d "$AGENT_SECRETS_HOME/raced" ]
+  local want; want="$(_race_wait)" || return 1
+  [ "$(_count "$CFG/secrets.env")" = "2 2" ]
+  [ "$(_names_with "$CFG/age.key" | grep -x 'RACE\|API_TOKEN' | sort)" = "$want" ]
+}
+
+@test "rekey: an add that waited on a rollback encrypts to the restored pair, so age.key still opens the store" {
+  _classical
+  _answers 'y\n'
+  run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -eq 0 ]
+  _race_shims
+  _answers ''
+  run env PATH="$AGENT_SECRETS_HOME/racebin:$PATH" bash "$REPO_ROOT/bin/agent-secrets" rekey --rollback
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ -d "$AGENT_SECRETS_HOME/raced" ]
+  local want; want="$(_race_wait)" || return 1
+  [ "$(_count "$CFG/secrets.env")" = "2 0" ]
+  [ "$(_names_with "$CFG/age.key" | grep -x 'RACE\|API_TOKEN' | sort)" = "$want" ]
+  [ "$(_names_with "$AGENT_SECRETS_HOME/old-recovery.key" | grep -x 'RACE\|API_TOKEN' | sort)" = "$want" ]
+}
