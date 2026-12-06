@@ -274,7 +274,7 @@ agsec_require() { agsec_have "$1" || agsec_die "required command not found: $1 â
 # The file-based confirm seam for bats is honored ONLY under AGSEC_TEST_CONFIRM=1 AND when operating on
 # a SYNTHETIC store (agsec_synthetic_store). That second clause is the load-bearing hardening: setting
 # AGSEC_TEST_CONFIRM=1 cannot defeat the gate against the REAL store, because the seam needs
-# AGENT_SECRETS_HOME to resolve to a throwaway dir, which holds no real secret to exfiltrate. Production
+# AGENT_SECRETS_HOME to resolve to a throwaway dir that reaches no real store file (agsec_synthetic_store). Production
 # (the real store) ALWAYS requires a genuine controlling terminal. (An attacker who already runs as you
 # can read the store directly via the age key regardless â€” that is the documented honest ceiling, not
 # this gate's job.)
@@ -292,31 +292,40 @@ agsec_src_is_tty() {
 # this stops a process that already runs as the user, which can read age.key directly (the documented
 # ceiling); it keeps the seams out of an installed copy and away from the real store and Keychain.
 agsec_synthetic_store() {
-  local h real root f t
+  local h real rc="" root d t ok="" errs
   root="${AGSEC_SELF_ROOT:-/nonexistent-agsec}"
   [ -f "$root/tests/test_helper.bash" ] || return 1
-  # The login Keychain is one per user, shared by every home, so a seam may run only with the suite's mock
-  # `security` in play: its directory on PATH, and `security` resolving to it or to a test's own shim
-  # inside the throwaway home.
-  case ":$PATH:" in *":$root/tests/mocks:"*) ;; *) return 1 ;; esac
   h="$(cd -P "${AGENT_SECRETS_HOME:-/nonexistent-agsec}" 2>/dev/null && pwd -P)" || return 1
-  t="$(command -v security 2>/dev/null)" || return 1
-  case "$t" in "$root/tests/mocks/security"|"$h"/*) ;; *) return 1 ;; esac
+  # The login Keychain is one per user, shared by every home, so a seam may run only with the suite's mock
+  # in play: its directory on PATH and `security` resolving to it or to a shim inside the throwaway home.
+  # Compared by identity / physical path: on macOS $TMPDIR and /tmp are themselves symlinks.
+  local IFS=:
+  for d in $PATH; do [ -n "$d" ] && [ "$d" -ef "$root/tests/mocks" ] && ok=1; done
+  unset IFS
+  [ -n "$ok" ] || return 1
+  # shellcheck disable=SC2016  # $p and @ARGV belong to perl
+  t="$(/usr/bin/perl -MCwd=abs_path -e '$p = abs_path($ARGV[0]); print $p if defined $p' "$(command -v security 2>/dev/null)" 2>/dev/null)" || return 1
+  [ "$t" -ef "$root/tests/mocks/security" ] || case "$t" in "$h"/*) ;; *) return 1 ;; esac
   real="$(/usr/bin/perl -e 'print +(getpwuid $<)[7]' 2>/dev/null)" || return 1
   [ -n "$h" ] && [ -n "$real" ] && [ -d "$real" ] || return 1
   [ "$h" -ef "$real" ] && return 1
-  for f in .config .config/secrets; do
-    [ -e "$h/$f" ] && [ -e "$real/$f" ] && [ "$h/$f" -ef "$real/$f" ] && return 1
-  done
-  # Nothing under the throwaway config may reach outside the throwaway home: no link at any depth (to a
-  # file or a directory) resolving elsewhere, and no file sharing its inode (a hard link, under any name).
-  [ -e "$h/.config" ] || return 0
+  # The throwaway home must neither contain nor sit inside the real config dir.
+  if [ -d "$real/.config/secrets" ]; then
+    rc="$(cd -P "$real/.config/secrets" && pwd -P)" || return 1
+    case "$rc/" in "$h"/*) return 1 ;; esac
+    case "$h/" in "$rc"/*) return 1 ;; esac
+  fi
+  [ -e "$h/.config" ] || [ -L "$h/.config" ] || return 0
+  # Walk the throwaway config FOLLOWING links: every path must resolve inside the home and outside the
+  # real config dir, no file may be a hard link, and any walk error (an unreadable dir, a loop) refuses.
+  errs="$(find -L "$h/.config" -type f -links +1 2>&1 | head -1)"
+  [ -z "$errs" ] || return 1
   # shellcheck disable=SC2016  # $p and @ARGV belong to perl
-  while IFS= read -r f; do
-    t="$(/usr/bin/perl -MCwd=abs_path -e '$p = abs_path($ARGV[0]); print $p if defined $p' "$f" 2>/dev/null)" || return 1
-    case "$t" in "$h"/*) ;; *) return 1 ;; esac
-  done < <(find "$h/.config" -type l 2>/dev/null; for f in "$h/.config" "$h/.config/secrets"; do [ -L "$f" ] && printf '%s\n' "$f"; done)
-  [ -z "$(find -H "$h/.config" -type f -links +1 2>/dev/null | head -1)" ] || return 1
+  while IFS= read -r d; do
+    t="$(/usr/bin/perl -MCwd=abs_path -e '$p = abs_path($ARGV[0]); print $p if defined $p' "$d" 2>/dev/null)" || return 1
+    case "$t" in "$h"|"$h"/*) ;; *) return 1 ;; esac
+    if [ -n "$rc" ]; then case "$t/" in "$rc"/*) return 1 ;; esac; fi
+  done < <(find -L "$h/.config" 2>/dev/null)
   return 0
 }
 

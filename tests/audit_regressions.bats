@@ -238,6 +238,19 @@ PERL
   rm -f "$cfg/secrets.env"
   run env AGSEC_TEST_CONFIRM=1 PATH="/usr/bin:/bin" bash -c ". '$REPO_ROOT/lib/common.sh'; agsec_src_is_tty '$f'"
   [ "$status" -ne 0 ] || { echo "seam ran with the real security"; return 1; }
+  # Round 3: the mocks on PATH but the real security ahead of them; a hard link reached through a link that
+  # stays inside the home; a directory the walk cannot read.
+  run env AGSEC_TEST_CONFIRM=1 PATH="/usr/bin:$PATH" bash -c ". '$REPO_ROOT/lib/common.sh'; agsec_src_is_tty '$f'"
+  [ "$status" -ne 0 ] || { echo "seam ran with the real security first on PATH"; return 1; }
+  mkdir -p "$AGENT_SECRETS_HOME/in"; printf x >"$AGENT_SECRETS_HOME/in/a"; ln "$AGENT_SECRETS_HOME/in/a" "$AGENT_SECRETS_HOME/in/b"
+  ln -s "$AGENT_SECRETS_HOME/in/b" "$cfg/secrets.env"
+  _seam; [ "$status" -ne 0 ] || { echo "in-home link to a hard link passed"; return 1; }
+  rm -f "$cfg/secrets.env"
+  mkdir -p "$cfg/locked"; ln -s "$out/file" "$cfg/locked/x"; chmod 0311 "$cfg/locked"
+  _seam; local rc=$status; chmod 0700 "$cfg/locked"
+  [ "$rc" -ne 0 ] || { echo "unreadable directory passed"; return 1; }
+  rm -rf "$cfg/locked"
+  _seam; [ "$status" -eq 0 ]                                           # and clean again
 }
 
 # --- HIGH re-audit-r2: install-dir record rolled back LAST so vendored jq survives ------
@@ -287,9 +300,9 @@ PERL
   } >"$f"
   run bash -c '. "'"$REPO_ROOT"'/lib/common.sh"; . "'"$REPO_ROOT"'/lib/manifest.sh"; _manifest_strip_block "'"$f"'" agent-secrets'
   [ "$status" -eq 0 ]
-  [[ "$output" != *"agent-secrets"* ]]      # both blocks gone
-  [[ "$output" != *"legacy rule"* ]]
-  [[ "$output" != *"new rule"* ]]
+  [[ "$output" != *"agent-secrets"* ]] || return 1      # both blocks gone
+  [[ "$output" != *"legacy rule"* ]] || return 1
+  [[ "$output" != *"new rule"* ]] || return 1
   [[ "$output" == *"top"* && "$output" == *"mid"* && "$output" == *"bottom"* ]]   # user lines survive
 }
 
