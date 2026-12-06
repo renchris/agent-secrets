@@ -138,8 +138,10 @@ case "$recip" in age1pq1*|age1tagpq1*) recip_pq=1 ;; esac
 if [ "${to%%:*}" = github ]; then recip_pq=0; grep -qv '^age1pq1' "$usable" || recip_pq=1; fi
 if [ "$recip_pq" = 1 ]; then
   key_class="post-quantum key"
-  # Encrypting TO a post-quantum key needs age >= 1.3.0 here; fail before the confirm, not after it.
-  deps_age_pq_ok || agsec_die "share: your age ($(command -v age)) cannot encrypt to a post-quantum key (needs age >= 1.3.0). Re-run the installer (it vendors age $DEPS_AGE_VER), or: brew upgrade age"
+  # Encrypting TO a post-quantum key needs age >= 1.3.0 here; fail before the confirm, not after it. Probe
+  # the `age` that will encrypt, with these recipients and an empty input (public data only): age-keygen
+  # may come from another install on PATH.
+  printf '' | age "${age_args[@]}" >/dev/null 2>&1 || agsec_die "share: your age ($(command -v age)) cannot encrypt to a post-quantum key (needs age >= 1.3.0). Re-run the installer (it vendors age $DEPS_AGE_VER), or: brew upgrade age"
 else
   key_class="classical key"
   agsec_note "\"$label\" is a classical (not post-quantum) key: a blob that stays in chat history could be opened by a future quantum computer. A post-quantum key from \`agent-secrets pubkey\` (age >= 1.3) avoids that."

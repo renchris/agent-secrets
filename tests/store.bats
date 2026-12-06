@@ -482,3 +482,12 @@ _add_refused() {  # MESSAGE-FRAGMENT — add must fail naming it, store unchange
   run bash -c "env SHELLOPTS=$opts bash '$REPO_ROOT/bin/agent-secrets' run -- true 2>&1"
   [[ "$output" != *"AGE-SECRET-KEY-"* ]] || return 1
 }
+
+@test "store_any_hybrid uses the key-class rule: age1tagpq1 and a padded line both count" {
+  setup_store classical
+  store_any_hybrid && return 1
+  printf '  age1pq1%s\n' "$(printf 'q%.0s' $(seq 60))" >"$AGENT_SECRETS_HOME/.config/secrets/recovery.pub"
+  store_any_hybrid
+  printf 'age1tagpq1%s\n' "$(printf 'q%.0s' $(seq 60))" >"$AGENT_SECRETS_HOME/.config/secrets/recovery.pub"
+  store_any_hybrid
+}

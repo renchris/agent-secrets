@@ -92,12 +92,19 @@ store_key_class() {
   esac
 }
 # 0 iff a local public key or a recipient recorded in the store is post-quantum. Reads public data only.
+# The same rule as store_key_class (age1pq1 and age1tagpq1), on whitespace-trimmed values.
 store_any_hybrid() {
-  local f
+  local f r
   for f in "$(agsec_age_pub_file)" "$(agsec_config_dir)/recovery.pub"; do
-    [ -s "$f" ] && grep -q '^age1pq1' "$f" 2>/dev/null && return 0
+    [ -s "$f" ] || continue
+    while IFS= read -r r; do
+      [ "$(store_key_class "$(printf '%s' "$r" | tr -d '[:space:]')")" = pq ] && return 0
+    done <"$f"
   done
-  [ -s "$(agsec_store_file)" ] && grep -q '^sops_age__list_[0-9]*__map_recipient=age1pq1' "$(agsec_store_file)" 2>/dev/null
+  while IFS= read -r r; do
+    [ "$(store_key_class "$(printf '%s' "$r" | tr -d '[:space:]')")" = pq ] && return 0
+  done < <(store_recorded_recipients)
+  return 1
 }
 
 # Overwrite-and-remove staged plaintext temps (FileVault gives cryptographic erasure on rm).

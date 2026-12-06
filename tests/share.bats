@@ -412,12 +412,23 @@ EOF
 
 @test "a post-quantum recipient with an age that cannot use it fails before the confirm" {
   _share_fixture; _confirm y
-  local shim="$BATS_TEST_TMPDIR/oldage" real; mkdir -p "$shim"; real="$(command -v age-keygen)"
-  printf '#!/bin/sh\ncase "$1" in --help|-h) echo "Usage: age-keygen [-o OUTPUT]" >&2; exit 0;; esac\nexec "%s" "$@"\n' "$real" >"$shim/age-keygen"
-  chmod +x "$shim/age-keygen"
+  # An age older than 1.3.0 hands age1pq1… to a plugin it does not have (age-keygen here is current).
+  local shim="$BATS_TEST_TMPDIR/oldage" real; mkdir -p "$shim"; real="$(command -v age)"
+  printf '#!/bin/sh\nfor a; do case "$a" in age1pq1*) echo "age: error: pq plugin: executable file not found" >&2; exit 1;; esac; done\nexec "%s" "$@"\n' "$real" >"$shim/age"
+  chmod +x "$shim/age"
   PATH="$shim:$PATH" _sh TEAM_WEBHOOK_SECRET --to "$RECIP"
   [ "$status" -ne 0 ]
   [[ "$output" == *"cannot encrypt to a post-quantum key"* ]] || return 1
   [[ "$output" != *"[y/N]"* ]] || return 1
   [[ "$output" != *"BEGIN AGE ENCRYPTED FILE"* ]] || return 1
+}
+
+@test "a post-quantum share works when only age-keygen on PATH is old: the probe asks age itself" {
+  _share_fixture; _confirm y
+  local shim="$BATS_TEST_TMPDIR/oldkeygen" real; mkdir -p "$shim"; real="$(command -v age-keygen)"
+  printf '#!/bin/sh\ncase "$1" in --help|-h) echo "Usage: age-keygen [-o OUTPUT]" >&2; exit 0;; esac\nexec "%s" "$@"\n' "$real" >"$shim/age-keygen"
+  chmod +x "$shim/age-keygen"
+  PATH="$shim:$PATH" _sh TEAM_WEBHOOK_SECRET --to "$RECIP"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"BEGIN AGENT-SECRETS SHARE v1"* ]] || return 1
 }
