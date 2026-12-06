@@ -347,13 +347,24 @@ agsec_interactive() { ! agsec_noninteractive; }
 # --- Atomic write and lock --------------------------------------------------------
 agsec_tmp_sibling() { mktemp "$(dirname "${1:-}")/.$(basename "${1:-}").XXXXXX"; }
 
-# Takes MODE, else the existing target's mode, else keeps mktemp's 0600. A symlinked target is written
-# through rather than replaced, so a dotfile manager's link survives (not atomic, like _manifest_replace).
-# On any failure TMP is removed and the target is untouched, except that a write-through can fail midway.
+# Takes MODE, else the existing target's mode, else keeps mktemp's 0600. A symlinked target keeps its link
+# (a dotfile manager's): the file it points to is replaced by a rename inside ITS directory, so a kill can
+# never leave it truncated (the store is committed this way). Only when that directory takes no temp file
+# is the file written through, which is not atomic. On any failure TMP is removed and the target is
+# untouched, except that a write-through can fail midway.
 agsec_commit() {  # TMP TARGET [MODE]
-  local tmp="${1:-}" target="${2:-}" mode="${3:-}"
+  local tmp="${1:-}" target="${2:-}" mode="${3:-}" real rtmp
   [ -n "$mode" ] || mode="$(stat -L -f %Lp "$target" 2>/dev/null)" || mode=""
   if [ -L "$target" ]; then
+    # shellcheck disable=SC2016  # $p and @ARGV belong to perl
+    real="$(/usr/bin/perl -MCwd=abs_path -e '$p = abs_path($ARGV[0]); print $p if defined $p' "$target" 2>/dev/null)" || real=""
+    if [ -n "$real" ] && [ -f "$real" ] && rtmp="$(agsec_tmp_sibling "$real" 2>/dev/null)"; then
+      if ( umask 077; cat "$tmp" >"$rtmp" ) 2>/dev/null && { [ -z "$mode" ] || chmod "$mode" "$rtmp"; } \
+         && mv -f "$rtmp" "$real"; then
+        rm -f "$tmp"; return 0
+      fi
+      rm -f "$rtmp"
+    fi
     if { [ -z "$mode" ] || [ ! -e "$target" ] || chmod "$mode" "$target"; } \
       && ( umask 077; cat "$tmp" >"$target" ) 2>/dev/null \
       && { [ -z "$mode" ] || chmod "$mode" "$target"; }; then

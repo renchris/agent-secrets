@@ -307,6 +307,23 @@ on_pty() {
   [ "$(find "$d" -name '.*.*' | wc -l | tr -d ' ')" = 0 ]
 }
 
+@test "agsec_commit replaces a symlinked file by a rename in its own directory, never a truncating write" {
+  src
+  local d="$AGENT_SECRETS_HOME" ino tmp
+  mkdir -p "$d/dotfiles"
+  printf old >"$d/dotfiles/secrets.env"; chmod 600 "$d/dotfiles/secrets.env"
+  ln -s "$d/dotfiles/secrets.env" "$d/secrets.env"
+  ino="$(stat -f %i "$d/dotfiles/secrets.env")"
+  tmp="$(agsec_tmp_sibling "$d/secrets.env")"; printf new >"$tmp"
+  agsec_commit "$tmp" "$d/secrets.env" 600
+  [ -L "$d/secrets.env" ]
+  [ "$(cat "$d/dotfiles/secrets.env")" = new ]
+  [ "$(stat -f %Lp "$d/dotfiles/secrets.env")" = 600 ]
+  [ "$(stat -f %i "$d/dotfiles/secrets.env")" != "$ino" ]       # a new file renamed in, not rewritten
+  [ ! -e "$tmp" ]
+  [ -z "$(find "$d" -name '.secrets.env.*')" ]
+}
+
 @test "agsec_commit removes the temp and returns 1 on failure, leaving the target alone" {
   src
   local d="$AGENT_SECRETS_HOME/dir" tmp
