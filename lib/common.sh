@@ -288,7 +288,7 @@ agsec_src_is_tty() {
 # tests/, which .gitattributes export-ignores), the suite's mock Keychain is the one in use, AND
 # AGENT_SECRETS_HOME is a throwaway store, not this account's. "Not this account's" is decided by identity
 # (-ef: device and inode), never by path text, which `//`, a change of letter case or the
-# /System/Volumes/Data firmlink alias; the account's home comes from the user database, not from $HOME;
+# /System/Volumes/Data firmlink alias defeats; the account's home comes from the user database, not from $HOME;
 # and nothing under the throwaway config may link outside the throwaway home or be a hard link. None of
 # this stops a process that already runs as the user, which can read age.key directly (the documented
 # ceiling); it keeps the seams out of an installed copy and away from the real store and Keychain.
@@ -310,35 +310,54 @@ agsec_synthetic_store() {
   real="$(/usr/bin/perl -e 'print +(getpwuid $<)[7]' 2>/dev/null)" || return 1
   [ -n "$h" ] && [ -n "$real" ] && [ -d "$real" ] || return 1
   [ "$h" -ef "$real" ] && return 1
-  # Protected: the real config dir, plus any dir a test names in AGSEC_TEST_PROTECT (colon-separated; it can
-  # only add refusals, so tests can stand in a "real" dir). Nothing the throwaway home reaches may be one of
-  # their files or directories, decided by identity (device:inode): neither a firmlink or letter-case alias
-  # of the home nor a real store file that is itself a link into a dotfiles dir gets past a path compare.
-  local prot="" p rid="" hid paths
+  # Protected roots: the real config dir, any dir a test names in AGSEC_TEST_PROTECT (colon-separated; it can
+  # only add refusals, so tests can stand in a "real" dir), and the target of every link inside them (a store
+  # file linked into a dotfiles dir). A path the throwaway home reaches is refused when it or any ancestor IS a
+  # protected root, decided by identity (`-ef`, a shell builtin: no stat output to parse, so a GNU stat first
+  # on PATH changes nothing): neither a firmlink or letter-case alias nor a dotfile link gets past. Only names
+  # and link targets of the real config dir are read here, never a file's contents.
+  local prot="" p roots="" paths a r
   [ -d "$real/.config/secrets" ] && prot="$real/.config/secrets"
   while IFS= read -r p; do [ -n "$p" ] && [ -d "$p" ] && prot="$prot${prot:+$'\n'}$p"; done \
     < <(printf '%s\n' "${AGSEC_TEST_PROTECT:-}" | tr ':' '\n')
   while IFS= read -r p; do
     [ -n "$p" ] || continue
-    find -L "$p" >/dev/null 2>&1 || return 1          # an unreadable dir or a loop: refuse, never guess
-    rid="$rid$(find -L "$p" -exec stat -L -f '%d:%i' {} + 2>/dev/null)"$'\n'
+    roots="$roots$p"$'\n'
+    /usr/bin/find -L "$p" >/dev/null 2>&1 || return 1      # an unreadable dir: refuse, never guess
+    while IFS= read -r d; do
+      [ -L "$d" ] || continue
+      # shellcheck disable=SC2016  # $p and @ARGV belong to perl
+      t="$(/usr/bin/perl -MCwd=abs_path -e '$p = abs_path($ARGV[0]); print $p if defined $p' "$d" 2>/dev/null)" || return 1
+      [ -n "$t" ] || return 1
+      roots="$roots$t"$'\n'
+    done < <(/usr/bin/find -L "$p" 2>/dev/null)
   done <<<"$prot"
   paths="$h"
   if [ -e "$h/.config" ] || [ -L "$h/.config" ]; then
-    # Walk the throwaway config FOLLOWING links: every path must resolve inside the home, no file may be a
-    # hard link, and any walk error (an unreadable dir, a loop) refuses.
-    errs="$(find -L "$h/.config" -type f -links +1 2>&1 | head -1)"
+    # Walk the throwaway config FOLLOWING links: every path must resolve inside the home (by its text, so an
+    # alias spelling of a target is refused too), no file may be a hard link, and an unreadable dir refuses.
+    errs="$(/usr/bin/find -L "$h/.config" -type f -links +1 2>&1 | head -1)"
     [ -z "$errs" ] || return 1
     # shellcheck disable=SC2016  # $p and @ARGV belong to perl
     while IFS= read -r d; do
       t="$(/usr/bin/perl -MCwd=abs_path -e '$p = abs_path($ARGV[0]); print $p if defined $p' "$d" 2>/dev/null)" || return 1
       case "$t" in "$h"|"$h"/*) ;; *) return 1 ;; esac
-      paths="$paths"$'\n'"$t"$'\n'"${t%/*}"            # the target, and the dir a dangling one would create in
-    done < <(find -L "$h/.config" 2>/dev/null)
+      paths="$paths"$'\n'"$t"
+    done < <(/usr/bin/find -L "$h/.config" 2>/dev/null)
   fi
-  [ -n "$rid" ] || return 0
-  hid="$(printf '%s\n' "$paths" | sort -u | tr '\n' '\0' | xargs -0 stat -L -f '%d:%i' 2>/dev/null)"
-  [ -z "$(comm -12 <(grep -E '^[0-9]+:[0-9]+$' <<<"$rid" | sort -u) <(grep -E '^[0-9]+:[0-9]+$' <<<"$hid" | sort -u))" ] || return 1
+  [ -n "$roots" ] || return 0
+  # Each reached path, and each of its ancestors up to /, against each root (a dangling target is covered
+  # through its parent dir, which is where it would be created).
+  while IFS= read -r a; do
+    while [ -n "$a" ]; do
+      while IFS= read -r r; do
+        [ -n "$r" ] || continue
+        [ "$a" -ef "$r" ] && return 1
+      done <<<"$roots"
+      [ "$a" = / ] && break
+      a="${a%/*}"; [ -n "$a" ] || a=/
+    done
+  done <<<"$paths"
   return 0
 }
 

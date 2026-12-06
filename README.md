@@ -448,7 +448,7 @@ Notes for maintaining this. Driving the CLI itself → [AGENTS.md](AGENTS.md).
 
 **Setup:** `brew install age sops shellcheck bats-core` (add `node` only to work on the diagrams).
 
-- **Test:** `bats tests/` — the behavior suite runs under a synthetic `AGENT_SECRETS_HOME`; the real Keychain and store are never touched.
+- **Test:** `bats tests/` — the behavior suite runs under a synthetic `AGENT_SECRETS_HOME` with a mock Keychain; the real Keychain and store are never read or written (the test-seam guard lists only the real config dir's file names and link targets, to keep every test out of it).
 - **Lint:** `shellcheck bin/* cmd/*.sh lib/*.sh scripts/*.sh install.sh` — CI runs this plus a zero-telemetry gate and the bats suite.
 - **Diagrams:** edit `assets/diagrams/*.mmd`, then `npm install && npm run diagrams`, and commit the regenerated SVGs (CI fails on stale ones).
 - **Commits:** lowercase [Conventional Commits](https://www.conventionalcommits.org).

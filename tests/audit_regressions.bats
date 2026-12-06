@@ -274,15 +274,31 @@ PERL
   local h2="$real/.config"
   mkdir -p "$h2/.config/secrets/.rekey/pre"; ln -s "$h2/secrets/secrets.env" "$h2/.config/secrets/.rekey/pre/secrets.env"
   _seamh "$h2" "$real/.config/secrets"; [ "$status" -ne 0 ] || { echo "B3 passed"; return 1; }
-  # The same home through aliases a path compare misses (each only where the filesystem has it).
-  local up; up="$(printf '%s' "$h2" | tr '[:lower:]' '[:upper:]')"
-  if [ "$up" -ef "$h2" ]; then
-    _seamh "$up" "$real/.config/secrets"; [ "$status" -ne 0 ] || { echo "upper-case alias passed"; return 1; }
-  fi
-  if [ "/System/Volumes/Data$h2" -ef "$h2" ]; then
-    _seamh "/System/Volumes/Data$h2" "$real/.config/secrets"; [ "$status" -ne 0 ] || { echo "firmlink alias passed"; return 1; }
-  fi
+  # The same home through aliases a path compare misses (each only where the filesystem has it); the link is
+  # spelled through the alias too, so only the identity compare can refuse it.
   rm -rf "$h2/.config"
+  local al
+  for al in "$(printf '%s' "$h2" | tr '[:lower:]' '[:upper:]')" "/System/Volumes/Data$h2"; do
+    [ "$al" -ef "$h2" ] || continue
+    mkdir -p "$h2/.config/secrets/.rekey/pre"; ln -s "$al/secrets/secrets.env" "$h2/.config/secrets/.rekey/pre/secrets.env"
+    _seamh "$al" "$real/.config/secrets"; [ "$status" -ne 0 ] || { echo "alias $al passed"; return 1; }
+    rm -rf "$h2/.config"
+    # A dangling link that would CREATE a file inside the protected dir.
+    mkdir -p "$h2/.config/secrets"; ln -s "$al/secrets/new.env" "$h2/.config/secrets/x"
+    _seamh "$al" "$real/.config/secrets"; [ "$status" -ne 0 ] || { echo "dangling alias link $al passed"; return 1; }
+    rm -rf "$h2/.config"
+  done
+  # A home inside the protected dir; and the check must not depend on the stat or find first on PATH.
+  mkdir -p "$real/.config/secrets/sub"
+  _seamh "$real/.config/secrets/sub" "$real/.config/secrets"; [ "$status" -ne 0 ] || { echo "home inside passed"; return 1; }
+  mkdir -p "$h2/.config/secrets/.rekey/pre" "$BATS_TEST_TMPDIR/gnu"
+  ln -s "$h2/secrets/secrets.env" "$h2/.config/secrets/.rekey/pre/secrets.env"
+  printf '#!/bin/sh\necho "  File: x"\n' >"$BATS_TEST_TMPDIR/gnu/stat"; printf '#!/bin/sh\nexit 0\n' >"$BATS_TEST_TMPDIR/gnu/find"
+  chmod +x "$BATS_TEST_TMPDIR/gnu/stat" "$BATS_TEST_TMPDIR/gnu/find"
+  run env PATH="$BATS_TEST_TMPDIR/gnu:$PATH" AGENT_SECRETS_HOME="$h2" AGSEC_TEST_PROTECT="$real/.config/secrets" AGSEC_TEST_CONFIRM=1 \
+    bash -c ". '$REPO_ROOT/lib/common.sh'; agsec_src_is_tty '$f'"
+  [ "$status" -ne 0 ] || { echo "a foreign stat/find on PATH opened it"; return 1; }
+  rm -rf "$h2/.config" "$real/.config/secrets/sub"
   # A protected store file that is a link into a dotfiles dir; the home is that dotfiles dir.
   local dots="$BATS_TEST_TMPDIR/dots"; mkdir -p "$dots/.config/secrets"
   mv "$real/.config/secrets/secrets.env" "$dots/secrets.env"; ln -s "$dots/secrets.env" "$real/.config/secrets/secrets.env"
