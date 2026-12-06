@@ -132,11 +132,11 @@ store_any_hybrid() {
   return 1
 }
 
-# Overwrite-and-remove staged plaintext temps (FileVault gives cryptographic erasure on rm).
-# Variadic so a signal trap can shred every temp (decrypted store, filtered copy, new ciphertext).
 # NAME=value lines in a plaintext dotenv FILE (0 when it cannot be read).
 _store_count_entries() { local c; c="$(/usr/bin/grep -c '^[A-Za-z_][A-Za-z0-9_]*=' "$1" 2>/dev/null)"; printf '%s\n' "${c:-0}"; }
 
+# Overwrite-and-remove staged plaintext temps (FileVault gives cryptographic erasure on rm).
+# Variadic so a signal trap can shred every temp (decrypted store, filtered copy, new ciphertext).
 _store_shred() { local f; for f in "$@"; do [ -e "$f" ] && rm -f "$f"; done; return 0; }
 
 # Encrypt plaintext dotenv FILE to OUT for an exact recipient list. `--config /dev/null` stops sops from
