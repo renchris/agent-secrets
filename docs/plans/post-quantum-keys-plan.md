@@ -132,7 +132,11 @@ matching `*secret*`, which includes `bin/agent-secrets`, so the agent cannot add
 `agent-secrets rekey` still exits 2 "unknown command". Operator step `06ce01aa9585`:
 `bash /tmp/pq-rekey-dispatcher-case.sh` adds the arm, checks that `rekey --check` reaches
 `cmd/rekey.sh` and every other verb still routes, restores the file on failure, and stages it. Until it
-runs, `tests/rekey.bats` and `tests/help.bats` fail through the dispatcher.
+runs, `tests/rekey.bats` and `tests/help.bats` fail through the dispatcher. Full-suite scan on the branch
+(age 1.3.1, before the dispatcher arm): 584 tests, the only failures the 15 `rekey.bats` cases and two
+help cases that route through the dispatcher, plus a second 11-command count (`tests/onboarding.bats`,
+fixed in `9b1ef82`). Carried issues 1 (stray `recovery.key` after a restore, `54f011d`) and 2 (gum in the
+toolchain diagram, `d42d5fa`, `npm run diagrams:check` clean) are committed on the same branch.
 
 **Open decision (default: proceed as above).** Adding a twelfth command is a change to the CLI surface;
 the design judge put it at 80% over `setup --rekey` (refuted: breaks setup's "never mints a second key"
