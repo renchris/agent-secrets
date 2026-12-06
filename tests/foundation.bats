@@ -107,6 +107,16 @@ load test_helper
   [ "$status" -eq 1 ]
 }
 
+# A pipefail caller (receive, add) and a list longer than any pipe buffer: an early-exit reader (grep -q)
+# kills the printf writer with SIGPIPE and reads a stored NAME as absent. 40000 names make that certain.
+@test "store_has finds the first NAME of a long list under a pipefail caller" {
+  export AGENT_SECRETS_LIB="$REPO_ROOT/lib"
+  run bash -c 'set -euo pipefail; . "$1/common.sh"; . "$1/store.sh"
+    store_names() { seq 0 39999 | sed "s/^/NAME_/"; }
+    store_has NAME_0' _ "$AGENT_SECRETS_LIB"
+  [ "$status" -eq 0 ]
+}
+
 @test "store_add drops one trailing CR from a CRLF line, keeps a CR at EOF" {
   setup_store
   printf 'v1\r\n' | store_add CR_LINE

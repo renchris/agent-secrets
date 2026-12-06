@@ -151,7 +151,8 @@ recovery_set_aside_stray() {
   [ -s "$rec" ] || return 0
   pub="$(age-keygen -y "$rec" 2>/dev/null | tr -d '[:space:]')" || pub=""
   [ -n "$pub" ] || return 0
-  store_recorded_recipients | grep -qxF -- "$pub" && return 0
+  # >/dev/null, not -q: under pipefail an early-exit grep can SIGPIPE the writer and move a live key aside.
+  store_recorded_recipients | grep -xF -- "$pub" >/dev/null && return 0
   dest="$rec.unused"; [ -e "$dest" ] && dest="$rec.unused.$(date +%Y%m%d%H%M%S)"
   mv -f "$rec" "$dest" || { agsec_warn "could not move the unused $rec aside"; return 0; }
   agsec_warn "the recovery.key on disk belonged to the keys this restore replaced and opens nothing in your store; moved it to $dest — delete it once you are sure"
