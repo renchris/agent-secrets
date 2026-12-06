@@ -395,3 +395,35 @@ _race_wait() {
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   [ "$(_count "$CFG/secrets.env")" = "2 0" ]
 }
+
+@test "rekey: with file custody (Keychain unreadable) a crash after the key-file swap resumes; --check reports" {
+  _classical
+  export AGENT_SECRETS_MOCK_KC_FAIL=1   # both sops identity sources now yield the file key alone
+  _answers 'y\n'
+  run env RK_AUTOPASTE=1 AGSEC_TEST_REKEY_CRASH=key bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -eq 137 ] || { echo "no crash: $output"; return 1; }
+  # No pooled copy of the private keys survives the crash.
+  [ ! -e "$CFG/.rekey/.ids" ]
+  run rk --check
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"key class: classical (2/2)"* ]] || return 1
+  [[ "$output" == *"agent-secrets rekey"* ]] || return 1
+  _answers ''
+  run rk
+  [ "$status" -eq 0 ] || { echo "resume: $output"; return 1; }
+  [ "$(_count "$CFG/secrets.env")" = "2 2" ]
+  [ "$(_names_with "$CFG/age.key" | grep -c API_TOKEN)" -eq 1 ]
+}
+
+@test "rekey --check reports the key class with an old sops and age, and names what rekey needs" {
+  _classical
+  local real; real="$(command -v sops)"
+  mkdir -p "$AGENT_SECRETS_HOME/sopsbin"
+  printf '#!/usr/bin/env bash\n[ "$1" = --version ] && { echo "sops 3.11.0 (latest)"; exit 0; }\nexec "%s" "$@"\n' "$real" \
+    >"$AGENT_SECRETS_HOME/sopsbin/sops"
+  chmod +x "$AGENT_SECRETS_HOME/sopsbin/sops"
+  run env PATH="$AGENT_SECRETS_HOME/sopsbin:$PATH" bash "$REPO_ROOT/bin/agent-secrets" rekey --check
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"key class: classical (2/2)"* ]] || return 1
+  [[ "$output" == *"sops >= 3.12.1"* ]] || return 1
+}
