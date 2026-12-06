@@ -686,4 +686,9 @@ _old_mac_store() {  # → $old (dir with age.key, recovery.key, secrets.env), $k
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   [ "$(tr -d '[:space:]' <"$cfg/recovery.pub")" = "$r1" ]
   [ ! -e "$cfg/.restore-pending" ]
+  # The add guard on its own: age.pub present and matching age.key, recovery.pub not yet written.
+  rm -f "$cfg/recovery.pub"; : >"$cfg/.restore-pending"; before="$(shasum -a 256 <"$cfg/secrets.env")"
+  run bash -c "printf 'v' | bash '$REPO_ROOT/bin/agent-secrets' add OTHER_NAME"
+  [ "$status" -ne 0 ] || { echo "add ran: $output"; return 1; }
+  [ "$(shasum -a 256 <"$cfg/secrets.env")" = "$before" ]
 }
