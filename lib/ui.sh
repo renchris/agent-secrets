@@ -77,7 +77,18 @@ ui_menu() {
   done
 }
 
-# ui_read_secret PROMPT -> hidden builtin `read -s`. Prompt+hint to STDERR; value to STDOUT
+# ui_susp_off -> prints the terminal state to hand back to ui_susp_restore (nothing when stdin is no
+# terminal), after turning off the suspend characters (Ctrl-Z; Ctrl-Y, delayed suspend). For hidden reads:
+# no process tree can then be stopped from the keyboard mid-read and resumed with echo back on.
+ui_susp_off() {
+  local st; st="$(stty -g 2>/dev/null)" || return 0
+  stty susp undef 2>/dev/null || true; stty dsusp undef 2>/dev/null || true
+  printf '%s' "$st"
+}
+ui_susp_restore() { [ -z "${1:-}" ] || stty "$1" 2>/dev/null || true; }
+
+# ui_read_secret PROMPT -> hidden builtin `read -s`. The secret lands only in this shell (callers run it in
+# `$(…)` or a pipe); the INT/TERM/HUP traps set here hand the terminal back before the subshell exits. Prompt+hint to STDERR; value to STDOUT
 # (caller pipes it onward, e.g. `ui_read_secret "…" | store_add NAME`). Echoes nothing to the tty.
 # A caller that runs it in `$(…)` or a pipe must ignore TSTP in its OWN shell around the call (`trap '' TSTP`):
 # the trap below covers only the reader's subshell, and Ctrl-Z stopping the caller then `fg` would bring the
@@ -87,10 +98,18 @@ ui_read_secret() {
   agsec_plan "  (nothing appears as you type or paste — that's on purpose; Cmd-V works)"
   printf '%s: ' "$prompt" >&2
   # Ctrl-Z is ignored for this read too (a caller that does not fork it relies on this one): after a stop
-  # and `fg`, read -s does not hide the input again, so a pasted key would show on screen.
+  # and `fg`, read -s does not hide the input again, so a pasted key would show on screen. And it is taken
+  # off the TERMINAL for the read (ui_susp_off): ignoring TSTP protects only when every process in the job
+  # ignores it, and an installer or wrapper that runs us as a child would still stop.
+  local _st; _st="$(ui_susp_off)"
   trap '' TSTP
+  trap 'ui_susp_restore "$_st"; printf "\n" >&2; exit 130' INT
+  trap 'ui_susp_restore "$_st"; exit 143' TERM
+  trap 'ui_susp_restore "$_st"; exit 129' HUP
   IFS= read -rs val || true
-  trap - TSTP
+  trap - TSTP INT TERM HUP
+  ui_susp_restore "$_st"
+  val="${val//$'\032'/}"; val="${val//$'\031'/}"   # a Ctrl-Z or Ctrl-Y typed here is not part of the value
   printf '\n' >&2
   printf '%s' "$val"
   unset val

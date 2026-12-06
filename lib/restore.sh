@@ -102,6 +102,9 @@ restore_flow() {
     trap '[ -n "$_stty" ] && stty "$_stty" 2>/dev/null; printf "\n" >&2; exit 131' QUIT
     trap '' TSTP    # Ctrl-Z ignored: after a stop and `fg` the terminal echoes again, and the key would show
     stty -echo -icanon min 1 time 0 2>/dev/null || true
+    # Suspend characters off too (restored with the rest from $_stty): a parent that runs setup as a child
+    # (the installer) does not ignore Ctrl-Z, and a stopped job resumes with echo on.
+    stty susp undef 2>/dev/null || true; stty dsusp undef 2>/dev/null || true
     # Prompt after echo is off and the handlers are set, so nothing typed at the prompt is shown.
     ui_say "Paste your saved age private key (the AGE-SECRET-KEY-… line, or the whole key file), then press Enter (Ctrl-C cancels):"
     key=""

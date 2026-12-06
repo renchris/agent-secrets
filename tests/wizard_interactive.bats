@@ -432,7 +432,7 @@ set timeout -1
 after 180000 { puts "\nDESYNC-TIMEOUT"; exit 90 }
 set fh [open $env(PASTE) r]; set content [read $fh]; close $fh
 spawn env PS1=READY> bash --norc --noprofile -i
-expect "READY>" { send "cd \"\$REPO_ROOT\"; ( . lib/common.sh; . lib/ui.sh; . lib/keychain.sh; . lib/store.sh; . lib/restore.sh; restore_flow ); echo RC=\$?\r" }
+expect "READY>" { send "cd \"\$REPO_ROOT\"; bash -c '( . lib/common.sh; . lib/ui.sh; . lib/keychain.sh; . lib/store.sh; . lib/restore.sh; restore_flow ); echo RC=\$?'\r" }
 expect "then press Enter" { sleep 1; send "\032" }
 set timeout 5
 expect "Stopped" { send "fg\r" }
@@ -446,12 +446,14 @@ catch wait result
 exit 0
 EXP
   run env PASTE="$BATS_TEST_TMPDIR/paste" expect "$AGENT_SECRETS_HOME/tstp.exp"
+  [[ "$output" != *"AGE-SECRET-KEY-PQ-1"* ]] || { echo "key shown"; return 1; }
   [[ "$output" == *"RC=0"* ]] || { echo "$output"; return 1; }
-  [[ "$output" != *"AGE-SECRET-KEY-PQ-1"* ]] || return 1
 }
 
 # Round 4 (R4-R1): the hidden reader runs in `$(…)` or a pipe, so its own TSTP trap covers only its subshell.
 # The CALLING shell must ignore Ctrl-Z too, or it stops and `fg` brings the terminal back with echo on.
+# Round 5 (R5-R1): and so must any PARENT (the installer runs setup as a child), so each of these runs under a
+# non-exec `bash -c` parent that does not ignore Ctrl-Z; the read takes the suspend key off the terminal.
 @test "Ctrl-Z at the recovery-key paste-back is ignored: the key stays hidden and verifies (R4-R1)" {
   command -v expect >/dev/null 2>&1 || skip "expect not available"
   setup_store
@@ -464,7 +466,7 @@ set timeout -1
 after 180000 { puts "\nDESYNC-TIMEOUT"; exit 90 }
 set fh [open $env(PASTE) r]; set content [string trim [read $fh]]; close $fh
 spawn env PS1=READY> PATH=$env(CAP):$env(PATH) bash --norc --noprofile -i
-expect "READY>" { send "cd \"\$REPO_ROOT\"; ( . lib/common.sh; . lib/ui.sh; . lib/recovery.sh; _recovery_handoff \"\$REC\" ); echo RC=\$?\r" }
+expect "READY>" { send "cd \"\$REPO_ROOT\"; bash -c '( . lib/common.sh; . lib/ui.sh; . lib/recovery.sh; _recovery_handoff \"\$REC\" ); echo RC=\$?'\r" }
 expect "Save it off this Mac now" { send "y\r" }
 expect "once it is saved" { send "\r" }
 expect "RECOVERY key (from where" { sleep 1; send "\032" }
@@ -493,7 +495,7 @@ EXP
 set timeout -1
 after 180000 { puts "\nDESYNC-TIMEOUT"; exit 90 }
 spawn env PS1=READY> bash --norc --noprofile -i
-expect "READY>" { send "\"\$REPO_ROOT/bin/agent-secrets\" add ZTOKEN; echo RC=\$?\r" }
+expect "READY>" { send "bash -c '\"\$REPO_ROOT/bin/agent-secrets\" add ZTOKEN; echo RC=\$?'\r" }
 expect "Value for ZTOKEN" { sleep 1; send "\032" }
 set timeout 5
 expect "Stopped" { send "fg\r" }
