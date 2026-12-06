@@ -841,3 +841,24 @@ _rolled_back_mid_swap() {  # a rekey, then a rollback SIGKILLed after its key an
   run env LC_ALL=en_US.UTF-8 bash "$REPO_ROOT/bin/agent-secrets" rekey --check
   [[ "$output" == *"post-quantum"* ]] || { echo "$output"; return 1; }
 }
+
+# Round 14 (R14-K1): a restore left unfinished during the grace period owns the key files, and add refuses
+# while it is (R13-R1). --rollback and --finish must refuse too, and --check must name the restore.
+@test "rekey --rollback and --finish refuse while a restore is unfinished; --check names it (R14-K1)" {
+  setup_store classical
+  local CFG; CFG="$(agsec_config_dir)"
+  _answers 'y\n\n'
+  run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  : >"$CFG/.restore-pending"
+  local before; before="$(shasum -a 256 <"$CFG/age.key")"
+  _answers 'y\n\n'
+  run bash "$REPO_ROOT/bin/agent-secrets" rekey --rollback
+  [ "$status" -ne 0 ] && [[ "$output" == *"setup --restore"* ]] || { echo "rollback: $output"; return 1; }
+  _answers 'y\n\n'
+  run bash "$REPO_ROOT/bin/agent-secrets" rekey --finish
+  [ "$status" -ne 0 ] && [[ "$output" == *"setup --restore"* ]] || { echo "finish: $output"; return 1; }
+  [ "$(shasum -a 256 <"$CFG/age.key")" = "$before" ] && [ -e "$CFG/.rekey/swapped" ]
+  run bash "$REPO_ROOT/bin/agent-secrets" rekey --check
+  [[ "$output" == *"A restore has not finished"* ]] || { echo "$output"; return 1; }
+}

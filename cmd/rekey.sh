@@ -183,7 +183,9 @@ _rk_check() {
   [ -s "$(agsec_store_file)" ] || agsec_die "no store at $(agsec_config_dir) — run: agent-secrets setup"
   local class v; class="$(_rk_class)"
   printf 'key class: %s\n' "$class"
-  if [ -e "$STAGE/rolledback" ] || [ -e "$STAGE/rollingback" ]; then
+  if [ -e "$CFG/.restore-pending" ]; then
+    ui_say "A restore has not finished. In a terminal:  agent-secrets setup --restore"
+  elif [ -e "$STAGE/rolledback" ] || [ -e "$STAGE/rollingback" ]; then
     ui_say "A rollback has not finished. In a terminal:  agent-secrets rekey --rollback"
   elif [ -e "$STAGE/swapped" ] && [ -s "$LEGACY" ]; then
     ui_say "Re-keyed; the previous key is kept for rollback until:  agent-secrets rekey --finish"
@@ -494,6 +496,10 @@ _rk_prev_recovery() {  # PREVIOUS_PRIMARY_PUB
 
 _rk_rollback() {
   _rk_gate --rollback
+  # An unfinished restore owns the key files, and since add refuses during one (R13-R1) a rollback or finish
+  # over it strands the store; finish the restore first (R14-K1).
+  [ ! -e "$CFG/.restore-pending" ] \
+    || agsec_die "a restore has not finished. Nothing was changed." 1 "agent-secrets setup --restore" "Finish it first with"
   # `rolledback`: an earlier run swapped back and stopped before its Keychain step or its cleanup.
   if [ ! -e "$STAGE/rolledback" ]; then
     { [ -e "$STAGE/swapped" ] || [ -e "$STAGE/rollingback" ]; } && [ -s "$LEGACY" ] \
@@ -576,6 +582,10 @@ _rk_kc_ok() {
 # --- --finish -------------------------------------------------------------------------------------------
 _rk_finish() {
   _rk_gate --finish
+  # An unfinished restore owns the key files, and since add refuses during one (R13-R1) a rollback or finish
+  # over it strands the store; finish the restore first (R14-K1).
+  [ ! -e "$CFG/.restore-pending" ] \
+    || agsec_die "a restore has not finished. Nothing was changed." 1 "agent-secrets setup --restore" "Finish it first with"
   if [ -e "$STAGE/rolledback" ] || [ -e "$STAGE/rollingback" ]; then
     agsec_die "a rollback has not finished; there is no rekey to close. Nothing was changed." 1 "agent-secrets rekey --rollback" "Finish it with"
   fi
