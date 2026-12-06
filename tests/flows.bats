@@ -383,6 +383,44 @@ _wire_env() {
   done
 }
 
+# Carried from Phase 1: a HEADLESS install keeps its unsaved recovery.key on disk; a restore over it must
+# not leave that key behind, or doctor and setup keep asking the human to save a key that opens nothing.
+@test "restore over a headless install moves the replaced pair's recovery.key aside; doctor stops asking for it" {
+  local old="$BATS_TEST_TMPDIR/old" cfg="$AGENT_SECRETS_HOME/.config/secrets" k1 r1 stray
+  mkdir -p "$old"
+  age-keygen -pq -o "$old/age.key" 2>/dev/null; age-keygen -pq -o "$old/recovery.key" 2>/dev/null
+  k1="$(age-keygen -y "$old/age.key")"; r1="$(age-keygen -y "$old/recovery.key")"
+  printf 'AWS_BACKUP_ACCESS_KEY_ID=canary-old\nOLD_SECRET=fake-old-value\n' >"$old/plain"
+  sops --config /dev/null -e --input-type dotenv --output-type dotenv --age "$k1,$r1" "$old/plain" >"$old/secrets.env"
+  run bash "$REPO_ROOT/bin/agent-secrets" setup --headless --no-discovery
+  [ -s "$cfg/recovery.key" ]                                      # headless kept the unsaved key
+  stray="$(shasum "$cfg/recovery.key")"
+  cp "$old/secrets.env" "$cfg/secrets.env"
+  run bash -c "cat '$old/age.key' | env -u CLAUDECODE -u CLAUDE_CODE -u CURSOR_AGENT -u CURSOR_TRACE_ID -u TERM_PROGRAM bash '$REPO_ROOT/bin/agent-secrets' setup --restore"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"restore verified"* ]] || return 1
+  [[ "$output" == *"recovery.key.unused"* ]] || return 1
+  [ ! -e "$cfg/recovery.key" ]
+  [ "$(shasum <"$cfg/recovery.key.unused")" = "$(printf '%s\n' "$stray" | awk '{print $1"  -"}')" ]   # moved, not lost
+  run bash "$REPO_ROOT/bin/agent-secrets" doctor --json
+  [[ "$output" != *"recovery key on disk"* ]] || return 1
+}
+
+@test "restore keeps a recovery.key that IS a recipient of the restored store" {
+  local old="$BATS_TEST_TMPDIR/old" cfg="$AGENT_SECRETS_HOME/.config/secrets" k1 r1
+  mkdir -p "$old"
+  age-keygen -pq -o "$old/age.key" 2>/dev/null; age-keygen -pq -o "$old/recovery.key" 2>/dev/null
+  k1="$(age-keygen -y "$old/age.key")"; r1="$(age-keygen -y "$old/recovery.key")"
+  printf 'AWS_BACKUP_ACCESS_KEY_ID=canary-old\n' >"$old/plain"
+  mkdir -p "$cfg"
+  sops --config /dev/null -e --input-type dotenv --output-type dotenv --age "$k1,$r1" "$old/plain" >"$cfg/secrets.env"
+  cp "$old/recovery.key" "$cfg/recovery.key"
+  run bash -c "cat '$old/age.key' | env -u CLAUDECODE -u CLAUDE_CODE -u CURSOR_AGENT -u CURSOR_TRACE_ID -u TERM_PROGRAM bash '$REPO_ROOT/bin/agent-secrets' setup --restore"
+  [ "$status" -eq 0 ]
+  cmp -s "$cfg/recovery.key" "$old/recovery.key"
+  [ ! -e "$cfg/recovery.key.unused" ]
+}
+
 @test "restore accepts a pasted key file with CRLF line ends and keeps only the identity line" {
   setup_store
   local saved="$BATS_TEST_TMPDIR/saved.key"

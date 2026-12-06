@@ -1,6 +1,8 @@
 # shellcheck shell=bash
 # lib/restore.sh — restore flow + returning-user fast path.
 # setup.sh calls these. Names-only: the age key VALUE transits stdin/ui_read_secret, never echoed.
+# shellcheck source=lib/recovery.sh
+declare -F recovery_set_aside_stray >/dev/null 2>&1 || . "$(dirname "${BASH_SOURCE[0]}")/recovery.sh"
 
 # fresh | installed | partial — for setup.sh's returning-user branch (screen 1).
 restore_returning_user_check() {
@@ -40,6 +42,7 @@ _restore_repair_pubkeys() {
     *) rm -f "$rec"
        agsec_warn "the store lists $n recipients besides your key — recovery.pub not rebuilt; the next add encrypts to your key only" ;;
   esac
+  recovery_set_aside_stray
   store_init >/dev/null
 }
 

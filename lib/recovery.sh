@@ -96,3 +96,21 @@ _recovery_handoff() {  # FILE [RESUME_CMD]
   ui_say "  $resume"
   return 0
 }
+
+# A recovery.key on disk whose public half is not a recipient of the store opens nothing in it: the
+# leftover of a key pair that a restore replaced (a headless install keeps its unsaved recovery key on
+# disk, and `setup --restore` then puts the saved keys back). Left in place, doctor and setup keep asking
+# the human to save a key that protects nothing. Move it aside, never delete it (a private key), and say
+# where. rc 0 always; a key that IS a store recipient, or one we cannot read, stays where it is.
+recovery_set_aside_stray() {
+  local rec pub dest
+  rec="$(agsec_config_dir)/recovery.key"
+  [ -s "$rec" ] || return 0
+  pub="$(age-keygen -y "$rec" 2>/dev/null | tr -d '[:space:]')" || pub=""
+  [ -n "$pub" ] || return 0
+  store_recorded_recipients | grep -qxF -- "$pub" && return 0
+  dest="$rec.unused"; [ -e "$dest" ] && dest="$rec.unused.$(date +%Y%m%d%H%M%S)"
+  mv -f "$rec" "$dest" || { agsec_warn "could not move the unused $rec aside"; return 0; }
+  agsec_warn "the recovery.key on disk belonged to the keys this restore replaced and opens nothing in your store; moved it to $dest — delete it once you are sure"
+  return 0
+}
