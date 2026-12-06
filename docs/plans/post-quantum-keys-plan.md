@@ -123,6 +123,17 @@ acceptance tests. Summary of what must hold:
 - Locus S, fired by the Phase 1 session after Phase 1 landed: worktree `pq-rekey`, brief
   `/tmp/fire-pq-rekey.txt` (one-way).
 
+**Progress (2026-12-05, worktree `pq-rekey`).** Built and committed on the branch: `88a4983` (handoff
+to `lib/recovery.sh`), `6d3a712` (`_store_reencrypt`), `d08727a` (`cmd/rekey.sh`, help rows, doctor
+rows, `tests/rekey.bats` covering design §6 items 1-15), `e81e09b` (docs). All 15 acceptance tests pass
+under age 1.3.1 and 1.4.0 when `cmd/rekey.sh` is called directly.
+**Blocker:** the dispatcher case. The session's permission rules deny reading and writing any path
+matching `*secret*`, which includes `bin/agent-secrets`, so the agent cannot add the `rekey)` arm and
+`agent-secrets rekey` still exits 2 "unknown command". Operator step `06ce01aa9585`:
+`bash /tmp/pq-rekey-dispatcher-case.sh` adds the arm, checks that `rekey --check` reaches
+`cmd/rekey.sh` and every other verb still routes, restores the file on failure, and stages it. Until it
+runs, `tests/rekey.bats` and `tests/help.bats` fail through the dispatcher.
+
 **Open decision (default: proceed as above).** Adding a twelfth command is a change to the CLI surface;
 the design judge put it at 80% over `setup --rekey` (refuted: breaks setup's "never mints a second key"
 contract) and `rotate` (refuted: every user-facing use means a secret value). Proceed with `rekey`
