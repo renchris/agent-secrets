@@ -17,7 +17,7 @@ set -euo pipefail
 . "${AGENT_SECRETS_LIB:?run via bin/agent-secrets}/common.sh"
 # help guard — first, so `setup --help` self-documents in every mode
 case "${1:-}" in -h|--help) . "$AGENT_SECRETS_LIB/help.sh"; agsec_help_render setup; exit 0 ;; esac
-for _m in ui store keychain manifest restore wire discovery deps; do . "$AGENT_SECRETS_LIB/$_m.sh"; done
+for _m in ui store keychain manifest restore recovery wire discovery deps; do . "$AGENT_SECRETS_LIB/$_m.sh"; done
 
 UNATTENDED="${AGENT_SECRETS_UNATTENDED:-}"
 HEADLESS=""            # set by --headless, or auto-detected in main (no human to prompt)
@@ -148,96 +148,6 @@ _recovery_kept_note() {
   ui_say "RECOVERY key kept on this Mac (0600 file) — save it off-machine later:"
   ui_say "  $1"
   ui_say "  A human proves the save and clears the file with:  agent-secrets setup"
-}
-
-# The two-key mental model, stated BEFORE the user is asked to act on it (F6). One job each.
-_two_key_model() {
-  ui_say ""
-  ui_say "You now have two keys, one job each:"
-  ui_say "  PRIMARY  — decrypts day-to-day. Lives ON this Mac (file + Keychain)."
-  ui_say "             Nothing for you to save; it dies with this Mac."
-  ui_say "  RECOVERY — your way back in when this Mac is gone. Only useful OFF"
-  ui_say "             this Mac (password manager / printed sheet), paired with"
-  ui_say "             an off-machine store copy:  agent-secrets backup"
-}
-
-# RECOVERY-key handoff (F1+F2 rebuild). Invariants:
-#   * The 0600 file at $1 is the AUTHORITATIVE copy and stays on disk until the user PROVES the
-#     offline copy — so a screenshot, a stray Cmd-C, or an interrupt can never destroy the only
-#     copy (the measured first-run loss). The clipboard is a CONVENIENCE copy, re-issuable at will.
-#   * Deletion fires ONLY on a verified paste-back. Every verification read happens with a
-#     freshly-SCRUBBED clipboard, so a match proves the key came from somewhere durable (the
-#     password manager), not from the copy this wizard just issued — unlike the old public-key
-#     echo-back, which verified nothing (F2).
-#   * Two empty entries = keep the file and move on (doctor carries the reminder row). Names-only:
-#     the key transits pbcopy and a hidden read; it is never echoed, logged, or put in argv.
-_recovery_handoff() {
-  local rec="$1" line try pasted was_empty
-  line="$(grep -m1 '^AGE-SECRET-KEY-' "$rec" 2>/dev/null)" || true
-  if [ -z "$line" ]; then ui_warn "recovery.key unreadable at $rec — leaving it in place"; return 0; fi
-  ui_say ""
-  ui_say "Your RECOVERY key is in a 0600 file on this Mac right now."
-  ui_say "That is safe today. It is not safe against this Mac dying."
-  ui_say "So: save one copy off this Mac — password manager, or paper."
-  ui_say ""
-  # An OPT-IN gate, default yes. Before this, the wizard demanded a verified paste-back from a
-  # password manager the first-time user had not opened yet, so the common path was two hidden
-  # prompts they could only fail, ending in a warning. Declining is now a first-class answer that
-  # changes nothing about safety: the file stays, and doctor carries the reminder either way.
-  if ! _confirm "Save it off this Mac now? (n = later, the file stays put)" y; then
-    ui_say ""
-    ui_say "Later it is — nothing is lost. The key stays in this file:"
-    ui_say "  $rec"
-    ui_say "When you have, run setup again to prove it and clear the file:"
-    ui_say "  agent-secrets setup"
-    return 0
-  fi
-  if agsec_have pbcopy; then
-    printf '%s' "$line" | pbcopy
-    ui_say ""
-    ui_say "It is on your clipboard now — paste it where you keep it."
-    ui_say "The file above stays until you prove the save, so losing the"
-    ui_say "clipboard costs you nothing."
-  else
-    ui_say ""
-    ui_say "Copy the AGE-SECRET-KEY line out of this file:"
-    ui_say "  $rec"
-    ui_say "It stays there until you prove the save."
-  fi
-  for try in 1 2; do
-    agsec_have pbcopy && printf '' | pbcopy    # scrub: the paste-back must come from the SAVED copy
-    ui_say ""
-    ui_say "Clipboard cleared. Prove the save: copy the key from your password"
-    ui_say "manager entry (not this screen) and paste it below."
-    pasted="$(ui_read_secret 'RECOVERY key (from where you saved it)')"
-    was_empty=0; [ -n "$pasted" ] || was_empty=1
-    if [ "$pasted" = "$line" ]; then
-      unset pasted
-      ui_ok "recovery key verified saved — removing the on-disk copy (offline is its home)"
-      rm -f "$rec"
-      return 0
-    fi
-    unset pasted
-    if [ "$try" -eq 1 ]; then
-      if [ "$was_empty" -eq 1 ]; then ui_warn "nothing was pasted."; else ui_warn "that didn't match."; fi
-      if agsec_have pbcopy; then
-        printf '%s' "$line" | pbcopy
-        ui_say "  It is back on your clipboard. Save it, then paste it once more."
-        ui_say "  Press Enter on its own to stop and keep the file instead."
-      else
-        ui_say "  Copy it again from the file above, save it, then paste once more."
-        ui_say "  Press Enter on its own to stop and keep the file instead."
-      fi
-    fi
-  done
-  agsec_have pbcopy && printf '' | pbcopy      # scrub — the file remains the retrievable copy
-  ui_say ""
-  ui_say "Not verified, so the key stays where it is safe — this file:"
-  ui_say "  $rec"
-  ui_say "Once it really is saved, run setup again to prove it and clear"
-  ui_say "the file — no rush, and doctor will remind you meanwhile:"
-  ui_say "  agent-secrets setup"
-  return 0
 }
 
 # Interactive value entry with a forgiving ladder (F3): an EMPTY entry explains the likely
