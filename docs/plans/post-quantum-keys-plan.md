@@ -1,5 +1,5 @@
 ---
-status: open
+status: done
 ---
 
 # Post-quantum keys — deterministic key class, the defects it exposed, and re-key
@@ -87,61 +87,70 @@ Learnings:
   `cc-bats` wrapper refuses when its slots are busy, so dev runs used a recorded waiver.
 
 Known issues carried forward (not fixed here; each would change behavior this plan does not describe):
-- After a restore over a **headless** install, the stray pair's `recovery.key` stays on disk (0600), so
-  doctor's "recovery key on disk" row and a later `setup` handoff refer to a key that no longer opens
-  the store. Candidate fix: `_restore_repair_pubkeys` moves a `recovery.key` whose public half is not a
-  store recipient aside, with a message.
-- README's toolchain diagram (`assets/diagrams/reversible*.svg` and its mermaid source) still lists `gum`;
-  correcting it needs a re-render of the committed SVGs.
+- **DONE in Phase 2 (`54f011d`).** After a restore over a **headless** install, the stray pair's
+  `recovery.key` stays on disk (0600), so doctor's "recovery key on disk" row and a later `setup` handoff
+  refer to a key that no longer opens the store. Candidate fix: `_restore_repair_pubkeys` moves a
+  `recovery.key` whose public half is not a store recipient aside, with a message. Landed as
+  `recovery_set_aside_stray` (`lib/recovery.sh`) → `recovery.key.unused`, never deleted; two
+  `tests/flows.bats` cases (stray moved aside and doctor quiet; a real recipient kept).
+- **DONE in Phase 2 (`d42d5fa`).** README's toolchain diagram (`assets/diagrams/reversible*.svg` and its
+  mermaid source) still lists `gum`; correcting it needs a re-render of the committed SVGs. Re-rendered
+  with `npm run diagrams`; `npm run diagrams:check` clean; README alt text fixed too.
 - With more than one non-primary recipient recorded in a restored store, `recovery.pub` is dropped with a
   warning rather than rebuilt (`_store_recipients` supports one recovery key).
 
-## Phase 2 — `rekey` (the release after Phase 1)
+## Phase 2 — `rekey` — DONE (`88a4983`..`72c693d`, landed on origin/main 2026-12-06)
 
-Design is settled in `docs/research/post-quantum-rekey-design-2026-12-05.md` §4; its §6 lists the
-acceptance tests. Summary of what must hold:
+Ran in worktree `pq-rekey` (locus S, fired one-way by the Phase 1 session). Built to design §4 of
+`docs/research/post-quantum-rekey-design-2026-12-05.md`, including `--rollback` and `--finish`. Gate on
+`72c693d`: shellcheck clean, telemetry gate PASS, `bats -r tests` **569/569 under age v1.3.1 and 569/569
+under age v1.4.0** (release tarball, sha256 `4df1e454…4876` matching GitHub's published asset digest,
+first on PATH for that run only; the installed age untouched).
 
-- New top-level verb `rekey`. `rekey --check` is read-only and headless-safe; the mutating form refuses
-  in an agent session or without a tty. `rotate` stays reserved and refused.
-- Recovery-key handoff happens before any live change. Re-runs reuse staged keys and never re-mint.
-- Re-encrypt plaintext-free through a pipe to an exact two-recipient hybrid set
-  (`sops -d | sops --config /dev/null encrypt --filename-override secrets.env --age <pair>`), staged,
-  digest-checked, compare-and-swapped against the live store, then atomic `mv`. Never `sops updatekeys`;
-  not `sops rotate`.
-- Swap order: key file → public keys and `.sops.yaml` → store → Keychain. The legacy identity never
-  shares `age.key` with the new one.
-- On completion, list the secrets that were ever pushed by `backup` or sent by `share` under the old
-  keys and say that only provider-side rotation retires those copies.
-- Shared refactors: `_two_key_model` and `_recovery_handoff` move from `cmd/setup.sh` to `lib/`;
-  `_store_reencrypt <recipients> <out>` is extracted beside `_store_encrypt` in `lib/store.sh`.
-- Built on Phase 1 (re-grep for current lines): reuse `_store_encrypt`, `_store_assert_ciphertext`,
-  `store_key_class`, `store_any_hybrid`, `store_recorded_recipients` (`lib/store.sh`), `deps_age_pq_ok`,
-  `deps_sops_version`, `DEPS_SOPS_PQ_MIN` (`lib/deps.sh`). Take `_store_lock` for the swap. A
-  half-swapped key set trips `_store_recipients` rc 3 (age.pub not derived from age.key, or mixed
-  classes), so no `add` may run between the key-file swap and the public-key swap: hold the lock across
-  both. Test fixture for the source store: `setup_store classical`.
-- Locus S, fired by the Phase 1 session after Phase 1 landed: worktree `pq-rekey`, brief
-  `/tmp/fire-pq-rekey.txt` (one-way).
+| Commit | What landed |
+|---|---|
+| `88a4983` | `_two_key_model` / `_recovery_handoff` moved to `lib/recovery.sh`; headline and resume command are parameters |
+| `6d3a712` | `_store_reencrypt RECIPS OUT`: plaintext on stdin → `sops --config /dev/null encrypt --filename-override secrets.env --age` |
+| `d08727a` | `cmd/rekey.sh` (`--check`, attended mutate, `--rollback`, `--finish`), help rows and `Keys` group, doctor `key class` points at `rekey` plus a `previous key` attn row, `tests/rekey.bats` (design §6 items 1-15) |
+| `e81e09b` | README, AGENTS.md, llms.txt, FAQ, SECURITY.md (event-driven key rotation replaces the 180-day claim) |
+| `9b1ef82` | second 11-command count (`tests/onboarding.bats`) moved to 12 |
+| `655f4d2` | dispatcher `rekey)` arm (added by the operator's script; see learnings) |
+| `72c693d` | `rekey --help --json` prints the command's manifest entry instead of colored text |
+| `54f011d`, `d42d5fa` | the two carried Phase 1 issues (above) |
 
-**Progress (2026-12-05, worktree `pq-rekey`).** Built and committed on the branch: `88a4983` (handoff
-to `lib/recovery.sh`), `6d3a712` (`_store_reencrypt`), `d08727a` (`cmd/rekey.sh`, help rows, doctor
-rows, `tests/rekey.bats` covering design §6 items 1-15), `e81e09b` (docs). All 15 acceptance tests pass
-under age 1.3.1 and 1.4.0 when `cmd/rekey.sh` is called directly.
-**Blocker:** the dispatcher case. The session's permission rules deny reading and writing any path
-matching `*secret*`, which includes `bin/agent-secrets`, so the agent cannot add the `rekey)` arm and
-`agent-secrets rekey` still exits 2 "unknown command". Operator step `06ce01aa9585`:
-`bash /tmp/pq-rekey-dispatcher-case.sh` adds the arm, checks that `rekey --check` reaches
-`cmd/rekey.sh` and every other verb still routes, restores the file on failure, and stages it. Until it
-runs, `tests/rekey.bats` and `tests/help.bats` fail through the dispatcher. Full-suite scan on the branch
-(age 1.3.1, before the dispatcher arm): 584 tests, the only failures the 15 `rekey.bats` cases and two
-help cases that route through the dispatcher, plus a second 11-command count (`tests/onboarding.bats`,
-fixed in `9b1ef82`). Carried issues 1 (stray `recovery.key` after a restore, `54f011d`) and 2 (gum in the
-toolchain diagram, `d42d5fa`, `npm run diagrams:check` clean) are committed on the same branch.
+How it works, in one pass: gate (agent session or no tty → exit 1, nothing written) → preflight (age `-pq`,
+sops ≥ 3.12.1, store decrypts, no pending `recovery.key`) → stage in `$cfg/.rekey` (0700): snapshot of the
+public files and ciphertext, two `-pq` keys minted once, the store re-encrypted over a pipe to exactly
+the new pair and verified (exact recipient set, every value `ENC[`, both new keys give the same plaintext
+digest, the old keys and `age.key.legacy` fail) → recovery handoff on the staged recovery key, gated on the
+file being gone → swap under `_store_lock`: compare-and-swap re-stage if an `add` ran during the gate,
+`age.key` → `age.key.legacy` (copy) then new key, public keys and `.sops.yaml`, store, verify → Keychain via
+`kc_populate_stdin`, checked through `age-keygen -y` against `age.pub` → report of names that left under
+the old keys (backup repo, `direction = "sent"` manifest rows). Every swap step is idempotent; a re-run
+resumes from any crash window. Decryption during a rekey uses a 0600 identities file in `.rekey`, so it
+does not depend on which custody sink holds which key mid-swap.
 
-**Open decision (default: proceed as above).** Adding a twelfth command is a change to the CLI surface;
-the design judge put it at 80% over `setup --rekey` (refuted: breaks setup's "never mints a second key"
-contract) and `rotate` (refuted: every user-facing use means a secret value). Proceed with `rekey`
-unless the operator rules otherwise before Phase 2 starts.
+**Decision recorded:** the open decision (twelfth command vs `setup --rekey` vs `rotate`) took its default:
+`rekey`. No ruling against it was on disk. Why (design judge, 80%): `setup --rekey` breaks setup's "never
+mints a second key" contract and its headless auto-answering; `rotate` is used everywhere else for a secret
+value, so taking it makes "rotate my leaked token" a key ceremony. `rotate` stays reserved and refused.
+
+Learnings:
+- **The agent cannot touch `bin/agent-secrets`.** The operator's settings deny `Read(./**/*secret*)`, and the
+  harness also refused an in-place write. The dispatcher arm was added by an operator-run script that
+  edits by pattern, proves `rekey --check` reaches `cmd/rekey.sh` and every other verb still routes, and
+  restores on failure. Any future verb needs the same hand-off; plan for it at intake.
+- `<verb> --help --json` for the other verbs is answered outside `cmd/` (the dispatcher, which could not be
+  read); `rekey` answers it in its own help guard from `agsec_help_json`, byte-identical in shape to
+  `pubkey`'s. The colored-help mode-matrix test is what caught it.
+- A test pbcopy shim that appends the copied key to the confirm-seam answer file drives the whole
+  recovery handoff in one run: bash's `read` on a regular file sees bytes appended after it was opened.
+  The same shim runs a concurrent `add` while the gate is open (the compare-and-swap test).
+- Crash windows are tested with a SIGKILL hook (`AGSEC_TEST_REKEY_CRASH=key|pub`) honored only on a
+  synthetic store, the same guard as the confirm seam. The fixture puts the old primary in the mock
+  Keychain (production custody), which is what keeps `run` working after a crash right after the key-file
+  swap; on pure file custody that window is unavailable until a re-run finishes it.
+- Full suites took about an hour each at machine load 70-130; the two age versions ran in parallel.
 
 ## Known unknowns carried forward
 
