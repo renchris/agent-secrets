@@ -36,8 +36,9 @@ and returned to Claude Code's `apiKeyHelper` on demand — and never to a termin
   mirror's own checksum file, is the check). Honest ceiling: those pins are the maintainer's assertion
   of the correct bytes. `sops`/`jq` publish upstream checksums (and cosign/attestation) the pins were
   cross-checked against. `age` publishes no checksum file, but its releases from v1.3.1 on carry a
-  Sigsum transparency-log `.proof` per asset; the pinned v1.3.1 digest matches GitHub's published
-  asset digest and that proof's leaf signature (checked 2026-12-05).
+  Sigsum transparency-log `.proof` per asset; the pinned v1.4.0 digests (arm64 and amd64) match GitHub's
+  published asset digests and verify against their Sigsum proofs with `sigsum-verify` v0.13.1 and the key in
+  age's SIGSUM.md (checked 2026-12-06).
   A downloaded unsigned Go binary runs because `curl` sets no `com.apple.quarantine` xattr (Gatekeeper
   is never consulted); a binary-allowlisting agent (Santa/EDR lockdown) will block it — as it would a
   Homebrew bottle — and the installer fails loud rather than working around it.

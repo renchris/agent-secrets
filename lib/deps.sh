@@ -41,7 +41,7 @@ DEPS_SOPS_MIN="3.10.0"
 DEPS_SOPS_PQ_MIN="3.12.1"
 
 # --- pinned release coordinates (bump = re-pin the sibling SHA) ------------------
-DEPS_AGE_VER="v1.3.1"
+DEPS_AGE_VER="v1.4.0"
 DEPS_SOPS_VER="v3.13.2"
 DEPS_JQ_VER="jq-1.8.2"
 
@@ -166,8 +166,8 @@ _deps_finalize() {
 deps_fetch_age() {   # tar.gz → binaries at age/age and age/age-keygen
   local arch sha url vbin tmp; arch="$(deps_arch)"; vbin="$(_deps_vendor_bin)"; mkdir -p "$vbin"
   case "$arch" in
-    arm64) sha="01120ea2cbf0463d4c6bd767f99f3271bbed1cdc8a9aa718a76ba1fe4f01998b" ;;
-    *)     sha="2b233301ad21ab7b1eabd9ae1198a164005fa4928fcdd745d47c39f8593209d7" ;;
+    arm64) sha="4df1e454ac5385da12332df159e74c1c834cd59aac80dc084d0dcac3a9ce4876" ;;
+    *)     sha="1e85787809b37cd1917f67029f47f47ee9c9940545beb1f60e08ee5feac3fade" ;;
   esac
   url="$(_deps_base)/FiloSottile/age/releases/download/${DEPS_AGE_VER}/age-${DEPS_AGE_VER}-darwin-${arch}.tar.gz"
   tmp="$(mktemp -d)" || return 1
