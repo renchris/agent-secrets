@@ -429,3 +429,15 @@ _stage_identity_as_recovery_pub() {  # PQFLAG
   [[ "$output" == *"private age key material"* ]] || return 1
   _rm_remote
 }
+
+@test "backup carries former-primary.pub, so a restore from the backup keeps the recovery-key warning (R3-R1)" {
+  setup_store
+  _mk_remote
+  printf 'age1pq1formerprimaryplaceholder\n' >"$(agsec_config_dir)/former-primary.pub"
+  run agsec backup --repo me/store --yes
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  local work; work="$(mktemp -d)"; git clone -q "$AGSEC_MOCK_GH_REMOTE" "$work"
+  [ -s "$work/former-primary.pub" ]
+  grep -q 'former-primary.pub' "$work/README.md"
+  rm -rf "$work"; _rm_remote
+}

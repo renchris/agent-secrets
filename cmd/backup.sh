@@ -104,7 +104,9 @@ branch="$(git -C "$stage" symbolic-ref --short HEAD 2>/dev/null || echo main)"
 
 # The encrypted store + PUBLIC metadata needed to use it. NEVER age.key / recovery.key (private keys).
 copied=0
-for f in secrets.env .sops.yaml manifest.toml age.pub recovery.pub; do
+# former-primary.pub (public) records that the store was restored with its recovery key, so the primary of
+# the Mac it came from still opens it; it travels with the backup so the next restore keeps saying so.
+for f in secrets.env .sops.yaml manifest.toml age.pub recovery.pub former-primary.pub; do
   [ -f "$cfg/$f" ] || continue
   cp "$cfg/$f" "$stage/$f"; copied=1
 done
@@ -138,7 +140,8 @@ if [ ! -f "$stage/README.md" ]; then
   { printf '# agent-secrets encrypted-store backup\n\n'
     printf 'Ciphertext only, sops+age encrypted. USELESS without your age PRIVATE key (saved in your\n'
     printf 'password manager, NEVER stored here). Restore: copy secrets.env into ~/.config/secrets/,\n'
-    printf 'then run:  agent-secrets setup --restore  and paste your saved key.\n\n'
+    printf 'then run:  agent-secrets setup --restore  and paste your saved key. Copy former-primary.pub too\n'
+    printf 'if this repo has one: it records that the store was once restored with its recovery key.\n\n'
     printf 'Key class: if age.pub here starts with age1pq1 the store is post-quantum (hybrid ML-KEM-768 +\n'
     printf 'X25519); otherwise it is classical X25519. A commit made under classical keys stays classical\n'
     printf 'forever, so only rotating a secret at its provider retires an old copy.\n'; } >"$stage/README.md"

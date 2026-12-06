@@ -71,7 +71,7 @@ _restore_repair_pubkeys() {
        if [ -n "$cur" ]; then
          printf '%s\n' "$cur" | agsec_atomic_write "$rec" \
            || { agsec_unlock "$lock"; agsec_warn "restore: cannot write $rec"; return 1; }
-         agsec_warn "the store lists $n recipients besides your key; kept your recovery.pub, so the next add encrypts to your key and that one only"
+         agsec_warn "the store lists $n recipients besides your key; kept your recovery key, so the next add encrypts to your key and that one only"
        else
          rm -f "$rec"
          agsec_warn "the store lists $n recipients besides your key — recovery.pub not rebuilt; the next add encrypts to your key only"
@@ -100,6 +100,7 @@ restore_flow() {
     trap '[ -n "$_stty" ] && stty "$_stty" 2>/dev/null; printf "\n" >&2; exit 143' TERM
     trap '[ -n "$_stty" ] && stty "$_stty" 2>/dev/null; printf "\n" >&2; exit 129' HUP
     trap '[ -n "$_stty" ] && stty "$_stty" 2>/dev/null; printf "\n" >&2; exit 131' QUIT
+    trap '' TSTP    # Ctrl-Z ignored: after a stop and `fg` the terminal echoes again, and the key would show
     stty -echo -icanon min 1 time 0 2>/dev/null || true
     # Prompt after echo is off and the handlers are set, so nothing typed at the prompt is shown.
     ui_say "Paste your saved age private key (the AGE-SECRET-KEY-… line, or the whole key file), then press Enter (Ctrl-C cancels):"
@@ -120,7 +121,7 @@ restore_flow() {
     while IFS= read -r line || [ -n "$line" ]; do key="$key$line"$'\n'; done
     unset line
     [ -n "$_stty" ] && stty "$_stty" 2>/dev/null || true
-    trap - INT TERM HUP QUIT
+    trap - INT TERM HUP QUIT TSTP
     printf '\n' >&2
   else
     key="$(cat)"   # a bare identity line or a whole key file (comment lines + identity)
@@ -128,6 +129,14 @@ restore_flow() {
   ids="$(printf '%s' "$key" | _restore_identities)"
   unset key
   [ -n "$ids" ] || { agsec_warn "no age private key (AGE-SECRET-KEY-…) found in what was pasted — cannot restore"; return 1; }
+  # An unfinished rekey or rollback owns the key files; a restore over it mislabels this Mac's own previous
+  # key and leaves the resume confused. Finish that first.
+  local _st; _st="$(agsec_config_dir)/.rekey"
+  if [ -e "$_st/rollingback" ] || [ -e "$_st/rolledback" ] || { [ -d "$_st" ] && [ ! -e "$_st/swapped" ]; }; then
+    unset ids
+    agsec_warn "a rekey or rollback is unfinished on this Mac; finish it first (agent-secrets rekey, or agent-secrets rekey --rollback). Nothing was changed."
+    return 1
+  fi
   if [ ! -f "$(agsec_store_file)" ]; then
     unset ids
     agsec_warn "no store file present — restore the encrypted store copy first, then re-run (nothing was changed)"
@@ -190,6 +199,8 @@ restore_flow() {
     printf '%s\n' "$primary" | agsec_atomic_write "$fp" 600 || true
   fi
   primary=""; [ -s "$fp" ] && primary="$(tr -d '[:space:]' <"$fp")"
+  # Restored with that former primary itself: it is this Mac's key now, not a lost Mac's.
+  if [ -n "$primary" ] && [ "$primary" = "$mine" ]; then rm -f "$fp"; primary=""; fi
   if [ -n "$primary" ] && [ "$primary" != "$mine" ] && grep -qxF -- "$primary" <<<"$(store_recorded_recipients)"; then
     agsec_warn "you restored with your RECOVERY key. The store's other key is the primary of the Mac it came from, and a copy of that Mac's age.key opens this store and every secret you add. If that Mac is lost or stolen, rotate the secrets that matter at their provider, and move to new keys (classical store: agent-secrets rekey)."
   fi

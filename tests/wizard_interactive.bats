@@ -419,3 +419,33 @@ EXP
   [[ "$output" == *"LEFTOVER=0"* ]] || return 1
   [[ "$output" != *"AGE-SECRET-KEY-PQ-1"* ]] || return 1
 }
+
+@test "Ctrl-Z at the hidden key prompt is ignored, so the paste stays hidden and restores (R3-R2)" {
+  command -v expect >/dev/null 2>&1 || skip "expect not available"
+  setup_store
+  { cat "$(agsec_age_key_file)"; printf '\n'; } >"$BATS_TEST_TMPDIR/paste"
+  rm -f "$(agsec_age_key_file)"
+  # An interactive outer shell (job control), as the user has: Ctrl-Z would stop the reader and `fg`
+  # resume it with echo back on.
+  cat >"$AGENT_SECRETS_HOME/tstp.exp" <<'EXP'
+set timeout -1
+after 180000 { puts "\nDESYNC-TIMEOUT"; exit 90 }
+set fh [open $env(PASTE) r]; set content [read $fh]; close $fh
+spawn env PS1=READY> bash --norc --noprofile -i
+expect "READY>" { send "cd \"\$REPO_ROOT\"; ( . lib/common.sh; . lib/ui.sh; . lib/keychain.sh; . lib/store.sh; . lib/restore.sh; restore_flow ); echo RC=\$?\r" }
+expect "then press Enter" { sleep 1; send "\032" }
+set timeout 5
+expect "Stopped" { send "fg\r" }
+set timeout -1
+sleep 2
+send -- [string map [list "\n" "\r"] $content]
+expect "RC=" { }
+expect "READY>" { send "exit\r" }
+expect eof { }
+catch wait result
+exit 0
+EXP
+  run env PASTE="$BATS_TEST_TMPDIR/paste" expect "$AGENT_SECRETS_HOME/tstp.exp"
+  [[ "$output" == *"RC=0"* ]] || { echo "$output"; return 1; }
+  [[ "$output" != *"AGE-SECRET-KEY-PQ-1"* ]] || return 1
+}

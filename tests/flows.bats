@@ -613,3 +613,13 @@ _old_mac_store() {  # → $old (dir with age.key, recovery.key, secrets.env), $k
   run bash "$REPO_ROOT/bin/agent-secrets" doctor --json
   printf '%s\n' "$output" | tail -1 | jq -e '[.checks[] | select(.check=="former primary")] | length == 1' >/dev/null
 }
+
+@test "restore refuses, changing nothing, while a rekey is unfinished on this Mac (R3-R3)" {
+  setup_store
+  local cfg="$AGENT_SECRETS_HOME/.config/secrets" before
+  mkdir -p "$cfg/.rekey"; before="$(shasum <"$cfg/age.key")"
+  run bash -c "$(declare -f _restore_cli); _restore_cli <'$cfg/age.key'"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"rekey or rollback is unfinished"* ]] || { echo "$output"; return 1; }
+  [ "$(shasum <"$cfg/age.key")" = "$before" ]
+}
