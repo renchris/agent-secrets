@@ -287,7 +287,7 @@ Keychain items.
 <!-- Diagram source: assets/diagrams/reversible.mmd — edit it, run `npm run diagrams`, commit the regenerated SVGs. -->
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/diagrams/reversible-dark.svg">
-  <img src="assets/diagrams/reversible-light.svg" alt="Reversible install: one command ensures the age/sops/gum/jq toolchain (no sudo, vendored if needed), the tool and wrappers on PATH, a weekly launchd smoke job, and the settings.json apiKeyHelper — every change recorded in install-manifest.json (path, sha256, mode, edit, launchd); agent-secrets uninstall performs a total rollback — files, PATH block, launchd bootout, settings.json reverted, Keychain item purged (exact service) — to zero residue, with a keep-or-purge prompt for your store">
+  <img src="assets/diagrams/reversible-light.svg" alt="Reversible install: one command ensures the age/sops/jq toolchain (no sudo, vendored if needed), the tool and wrappers on PATH, a weekly launchd smoke job, and the settings.json apiKeyHelper — every change recorded in install-manifest.json (path, sha256, mode, edit, launchd); agent-secrets uninstall performs a total rollback — files, PATH block, launchd bootout, settings.json reverted, Keychain item purged (exact service) — to zero residue, with a keep-or-purge prompt for your store">
 </picture>
 
 <details>
@@ -298,7 +298,7 @@ Keychain items.
 flowchart LR
     subgraph install["one command · every change recorded"]
         direction TB
-        I1["toolchain: age · sops · gum · jq<br/><i>no sudo · vendored if needed</i>"]
+        I1["toolchain: age · sops · jq<br/><i>no sudo · vendored if needed</i>"]
         I2["tool + wrappers → PATH"]
         I3["weekly launchd smoke job"]
         I4["settings.json apiKeyHelper"]
