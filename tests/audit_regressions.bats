@@ -319,7 +319,16 @@ PERL
   [ "$status" -ne 0 ] || { echo "relative home under CDPATH passed"; return 1; }
   run bash -c "cd '$decoy' && cd '$BATS_TEST_TMPDIR' && env AGENT_SECRETS_HOME=- AGSEC_TEST_CONFIRM=1 bash -c \". '$REPO_ROOT/lib/common.sh'; agsec_src_is_tty '$f'\""
   [ "$status" -ne 0 ] || { echo "home '-' passed"; return 1; }
-  _seamraw AGENT_SECRETS_HOME="$h"$'\n'; [ "$status" -ne 0 ] || { echo "home with a trailing newline passed"; return 1; }
+  # A home whose name ends in a newline (the dir exists, so only the newline rule can refuse it), and one with a
+  # newline in the middle (the endless ancestor walk, H-r6; bounded here, so a hang reads as a failure).
+  local nl="$BATS_TEST_TMPDIR/nl"$'\n' mid="$BATS_TEST_TMPDIR/mid"$'\n'"x"
+  mkdir -p "$nl/.config/secrets" "$mid"                 # no .config under $mid: the walk then sees only the home
+  run /usr/bin/perl -e 'alarm 30; exec @ARGV' env AGENT_SECRETS_HOME="$nl" AGSEC_TEST_CONFIRM=1 \
+    bash -c ". '$REPO_ROOT/lib/common.sh'; agsec_src_is_tty '$f'"
+  [ "$status" -eq 1 ] || { echo "home with a trailing newline: status $status"; return 1; }
+  run /usr/bin/perl -e 'alarm 30; exec @ARGV' env AGENT_SECRETS_HOME="$mid" AGSEC_TEST_CONFIRM=1 \
+    bash -c ". '$REPO_ROOT/lib/common.sh'; agsec_src_is_tty '$f'"
+  [ "$status" -eq 1 ] || { echo "home with a newline inside: status $status"; return 1; }
   # A protected store file linked to a dotfiles file that does not exist yet; the home is that dotfiles dir.
   local real; real="$(cd -P "$BATS_TEST_TMPDIR" && pwd -P)/real6"; local dots="$BATS_TEST_TMPDIR/dots6"
   mkdir -p "$real/.config/secrets" "$dots/.config/secrets"; ln -s "$dots/secrets.env" "$real/.config/secrets/secrets.env"
