@@ -157,7 +157,7 @@ Learnings:
   swap; on pure file custody that window is unavailable until a re-run finishes it.
 - Full suites took about an hour each at machine load 70-130; the two age versions ran in parallel.
 
-## Phase 3 — independent review, fixes, re-audit, v0.1.4 prep — IN PROGRESS (branch `pq-hardening`)
+## Phase 3 — independent review, fixes, re-audit, v0.1.4 prep — DONE 2026-12-06 (branch `pq-hardening`)
 
 Fired 2026-12-06 from session agent-secrets-71 (locus S; lead-inline inside it, because every fix touched
 the same four files). **Scope (frozen):** fix every confirmed finding of the six independent reviews of
@@ -167,105 +167,28 @@ report retired-recipient backup commits in `backup` (or record why not); docs an
 and pins to 0.1.4 plus `docs/releases/v0.1.4.md`; gate shellcheck + bats under age 1.3.1 and 1.4.0; land
 with `/ship`. No tag, no GitHub release, no `scripts/release.sh`: publishing is the operator's.
 
-Status at the time of writing (update as it moves):
-- Review triage: 42 merged rows from 6 reviews (R, F, X, RS, T, I). Fix pass `d33b348`..`e38753d` plus
-  `bc5ae28`, `25cd549`, `e5f43da`, `fd552fd`; docs `f83245f`. Full gate on `f83245f`: shellcheck clean,
-  618/618 under age 1.3.1.
-- Re-audit round 1 (4 reviewers): 6 high / 15 medium / 23 low; fixed in `33af5a4`..`666462d`.
-- Re-audit round 2 (4 fresh reviewers): 1 high / 8 medium / 24 low; fixed in `501d352`..`40b66ca` (the
-  high: backup's ciphertext guard, a two-grep pipe under pipefail, failed open on a large store).
-- Re-audit round 3: common 0/3/4, store 0/1/5, rekey 0/1/5, restore 1/2/5 (high/medium/low; total
-  1/7/19); fixed in `67562de`, `76bc57d`, `6fde57e`, `5dedc41` (the high: Ctrl-Z then fg at a hidden key
-  prompt turned echo back on). The round-2 seam fix had broken seam-dependent tests whenever the
-  checkout sits under a symlinked path (/tmp): a full gate must run from a /tmp worktree to catch that.
-- Re-audit round 4: common 0/2/5, store 0/2/4, rekey 1/1/5, restore 1/1/4 (total 2/6/18; distinct 1
-  high, 4 medium); fixed in `71c4e3f` (seam real-config check by device:inode, plus the two untested seam
-  cases), `33dbd6c` (the high: the Ctrl-Z guard sat in the reader's `$(…)` subshell, so Ctrl-Z then fg at
-  the recovery paste-back, setup's value screen or `add` showed the paste; the calling shell now ignores
-  TSTP), `3f831d8` (a staged-only rekey no longer blocks restore; `store_rekey_state`), `3372c3d` (add
-  refuses a value holding backslash-n, which sops's dotenv turned into a newline; present since v0.1.0).
-  Full gate on `96c60fb` (round-3 fixes): shellcheck clean, 658/658 under age 1.3.1.
-- Re-audit round 5: 1 high / 2 medium / 10 low; fixed in `93e2703` (the seam identity check parsed a
-  PATH `stat`, so GNU coreutils opened it; rebuilt on `-ef` ancestor walks), `6747e4b` (the high: a parent
-  that does not exec, as install.sh runs setup, still stopped on Ctrl-Z; hidden reads now turn the
-  terminal's suspend keys off), lows `d52cfaf`, `5cd8869`, `90136f4`. Full gate on `dd114b0`: 664/664
-  under age 1.3.1.
-- Re-audit round 6: 0 high / 1 medium / 17 low. The medium (the seam vetted a resolved home while
-  commands used the raw text; on main since 92c23ba) fixed in `0529f36`; lows fixed in `5904a1b` (the
-  staging dir is renamed aside before deletion), `5713815` (hidden reads use `stty -echo` + `read -r`,
-  since bash's `read -s` re-applied its saved modes after a signal trap; add and setup guard the terminal
-  in their own shell), `8283aa3`. Full gate on `8283aa3`: 666/666 under age 1.3.1.
-- Re-audit round 7: 0 high / 3 medium / 12 low. Fixed in `76d7e88` (backup's two pre-push guards read a
-  PATH grep's error, e.g. ugrep's "exceeds complexity limits", as clean; now /usr/bin/grep and only exit 1
-  passes), `6093345` and `c59948d` (two tests that could not fail), low `b045d20`.
-- Re-audit round 8: 1 high / 0 medium / 11 low. The high (on main too): store_add shredded its
-  whole-store plaintext temp on INT/TERM/HUP but not QUIT, and bash 3.2 dies on Ctrl-\ at once; fixed in
-  `5bf7abd` (QUIT trap, own `.agsec-add.` prefix swept under the lock, doctor row); low `6473093` (NUL).
-- Re-audit round 9: 2 distinct highs / 0 medium / 5 low: deleting a running add's temp (as round 8's new
-  doctor row advised) made add re-encrypt the store to the new entry alone, `49c5c55`; receive's key copy
-  and value survived SIGQUIT (EXIT-trap-only cleanup), `f7d2666`.
-- Re-audit round 10: 0 high / 2 distinct medium / 8 low: doctor's leftover row was hidden by a dead add's
-  stale lock (`21aecd5`, which also calls a live rekey "running" and makes add's entry count exact);
-  receive's temps left by SIGKILL were never swept or reported (`12d31b9`: own prefix, 10-minute sweep,
-  doctor row).
-- Re-audit round 11: 1 high / 3 medium / 11 low, one cause (on main too): a stored value that is not
-  valid UTF-8 made macOS sed stop listing names in a UTF-8 locale, so receive --yes-i-reviewed overwrote a
-  later secret and restore replaced an armed canary (`bd9c73a`, LC_ALL=C); restore read the old primary
-  after a re-encrypting repair (`3fadfe0`); stale temp-name checks in tests (`7b15c5a`); lows `2499571`,
-  `5f58882`. Full gate on `12d31b9`: 677/677 under age 1.3.1.
-- Re-audit round 12: 0 high / 1 distinct medium / 10 low: rekey's staging (and the ciphertext assertion
-  and receive's newline count) still read decrypted values in the user's locale, so a non-UTF-8 value
-  blocked rekey and rollback (`b520846`); lows `79346c9` (backup's key guard missed a key after an invalid
-  byte, on main), `0f5e4ee`.
-- Re-audit round 13: 0 high / 1 medium / 8 low: a restore stopped before writing the public keys let
-  add/setup re-derive age.pub and re-encrypt to the primary alone, dropping the saved recovery key
-  (`aa1b5f2`: refuse while .restore-pending; the repair clears it before store_init); low `87e1de0`.
-- Re-audit round 14: 0 high / 3 distinct medium / 11 low: rekey --rollback/--finish ignored an
-  unfinished restore (`46f1a49`); the foreign key-group count still read the store file in the user's
-  locale, a fail-open doctor row (`01ed373`); a failing restore removed a marker an earlier run left
-  (`67c8ecf`); test `5ce6a2d`.
-- Re-audit round 15: 0 high / 1 distinct medium / 4 distinct low: the R14-K1 test's "changes nothing"
-  check sat as the first operand of a mid-test `&&` and could not fail (`75cebcb`, now a whole-config
-  snapshot); lows `ddc958a` (doctor's rekey rows name setup --restore while a restore is unfinished) and
-  `5b07c02` (test). Carried as a known low: restore and rekey share no lock, so a restore run while a
-  rekey or rollback runs in another terminal can race (R15-K2) or leave a marker beside an unfinished
-  rollback that no command names a way out of (R15-R3); the fix is restore taking `.rekey.lock`.
-  Round 16 launched on `5b07c02`, briefs in /tmp/pq-reaudit-r16/ (four unnamed deep-research agents,
-  each told "Read <brief> and follow it exactly, including its HARD PRECONDITION; your only deliverable
-  is the file it names; create nothing in the worktree"). Append each round's row to /tmp/pqh/rounds.md.
-- Finishing checklist once a round has no confirmed high/medium (each step is mechanical):
-  1. `cd .worktrees/pq-hardening-rel && git rebase pq-hardening` (on a backup.bats append conflict keep
-     both tests AND re-add the shared `  _rm_remote` / `}` close between them).
-  2. Fill `{ROUND9}` in /tmp/pqh/findings-final.md with rows 9..N of /tmp/pqh/rounds.md, commit it as
-     `docs/research/post-quantum-review-2026-12-06.md` on that branch; close this Phase 3 (status DONE,
-     final round counts, learnings: locale, signals, seam, test-reviewer safety).
-  3. Gates on the branch tip, in parallel: `bash /tmp/pqh/gate.sh final131 <sha>` and
-     `bash /tmp/pqh/gate.sh final140 <sha> /tmp/pqh-age14bin.PeKO2d/age`.
-  4. In this worktree: `git merge --ff-only pq-hardening-rel`, then /ship. Leave the untracked `grep`
-     symlink alone (operator's, backlog c7c28a9bcc18).
-- Release prep is ready on branch `pq-hardening-rel` (worktree .worktrees/pq-hardening-rel): age pin,
-  backup report, 0.1.4 pins, release notes; rebase it onto this branch after a clean round. The findings
-  doc draft with rounds filled is /tmp/pqh/findings-final.md ({ROUND9} placeholder = the last rows).
-  Age 1.4.0 gate on that branch at `655b653`: 670/670.
-- A round-8 reviewer left an untracked `grep` symlink in this worktree; deleting or git-excluding it was
-  refused (operator's call, backlog c7c28a9bcc18). /ship stages explicit paths, so it does not block.
+Outcome:
+- Review triage: 42 merged rows from 6 reviews (R, F, X, RS, T, I) consolidated into 31 findings: 10 high,
+  13 medium, 8 low, all FIXED, one commit per root cause, each with a test red on the pre-fix tree or a
+  mutant. Fix pass `d33b348`..`e38753d` plus `bc5ae28`, `25cd549`, `e5f43da`, `fd552fd`; docs `f83245f`.
+- Re-audit: 16 rounds of four fresh read-only reviewers (high/medium/low as reported): 1: 6/15/23,
+  2: 1/8/24, 3: 1/7/19, 4: 2/6/18, 5: 1/2/10, 6: 0/1/17, 7: 0/3/12, 8: 1/0/11, 9: 2/0/5, 10: 0/2/8,
+  11: 1/3/11, 12: 0/1/10, 13: 0/1/8, 14: 0/3/11, 15: 0/1/4, 16: 0/0/2. Round 16 was the first with no
+  confirmed high or medium; its low R16-K1 was fixed after it (`980e7f2`, doctor advice only). Every
+  round's fixes and commits: `docs/research/post-quantum-review-2026-12-06.md` § Re-audit rounds.
+- Release prep (no tag, no release): age pin v1.4.0, digests checked against GitHub and the Sigsum proofs
+  with sigsum-verify v0.13.1; backup reports history commits still wrapped to retired keys; VERSION and
+  every pin 0.1.4; `docs/releases/v0.1.4.md`. Final gate on the landed tip: shellcheck clean and bats
+  green under age 1.3.1 and age 1.4.0 (counts in the closing report to agent-secrets-71).
+- Operator items: the round-5 incident below (backlog 734019f9aa31) and an untracked `grep` symlink a
+  round-8 reviewer left in the pq-hardening worktree (deleting or excluding it was refused; backlog
+  c7c28a9bcc18).
 - INCIDENT (round 5, 2026-12-06): the store reviewer built a scratch copy with `git archive` (no tests/,
   so no mock) and its repro ran `kc_populate_stdin` against the REAL login Keychain: the item
   `agent-age-key` most likely now holds a throwaway classical key. ~/.config/secrets was not touched; the
   item mirrors age.key, so `bash /tmp/pq-keychain-repair.sh --confirm agent-age-key` (operator-run,
   filed as backlog 734019f9aa31) rebuilds it. Every later brief makes the reviewer source a safe-env
   script that refuses unless `security` resolves to the mock.
-- Working files (this machine): /tmp/pqh/ (triage.md, rounds.md, findings-doc.md = the findings doc
-  draft with {ROUNDS} to fill, release-notes-draft.md, p4b.py + p4b-test.bats = the backup report,
-  gate.sh TAG SHA [AGE_DIR] = full gate in a detached worktree, red.sh/mut.sh/mut2.sh), the reviewers'
-  files in /tmp/pq-reaudit-r{1,2,3}/, the verified age v1.4.0 binaries in /tmp/pqh-age14bin.PeKO2d/age.
-- Next: round 15 → if clean: age pin, backup
-  report, findings doc, VERSION 0.1.4 + release notes, gate under 1.3.1 and 1.4.0 → /ship. Rounds and the full findings table go to `docs/research/post-quantum-review-2026-12-06.md`.
-- Remaining after a clean round: `chore(deps)` age pin v1.4.0 (both digests verified against GitHub and
-  Sigsum proofs with sigsum-verify v0.13.1: arm64 `4df1e454…4876`, amd64 `1e857878…fade`); backup's
-  retired-recipient report (drafted, `/tmp/pqh/p4b.py` was the working copy); findings doc; release
-  notes; VERSION 0.1.4 pins (VERSION, common.sh, install.sh, README badge and one-liners, help see-also,
-  AGENTS.md; drop the two "arrive with the next release" notes); gate under both ages; `/ship`.
 
 Carried (not fixed here, with why):
 - Restoring with the RECOVERY key leaves the old Mac's primary as the store's other recipient. Restore now
@@ -292,6 +215,20 @@ Learnings:
   hangs the run. `SHELLOPTS` is readonly inside bash, so tests must pass it with `env`.
 - A red check against the pre-fix tree is necessary but not sufficient for a test that guards an already
   fixed property: check those against a mutant instead (the tests audit's method).
+- Secret values and the store file are bytes: every text tool over decrypted values or the store file runs
+  with `LC_ALL=C`, or macOS sed/grep/tr in a UTF-8 locale stop at an invalid byte and a fail-closed check
+  reads as empty (rounds 11-14 were all this one class).
+- Signals under bash 3.2: an EXIT trap does not run on SIGQUIT, a backgrounded job starts with QUIT
+  ignored, and PATH's bash may be a wrapper; trap INT/TERM/HUP/QUIT explicitly and measure under /bin/bash.
+- A mid-test `[ a ] && [ b ]` (or `[[ ]]` under bash 3.2) cannot fail a bats test; the same inert-test
+  defect recurred in rounds 7, 13 and 15. Put each check on its own line.
+- Reviewer safety: a scratch copy without tests/ has no mock `security`, so a reviewer's repro wrote the
+  real login Keychain (round 5). Every brief must make the reviewer source a check that refuses unless
+  `security` resolves to the mock, and must say "create nothing in the worktree".
+- The round-2 seam fix broke seam-dependent tests whenever the checkout sits under a symlinked path
+  (/tmp is one): run the full gate from a /tmp worktree to catch that.
+- A fix to one advice row tends to miss its siblings (R15-S1, then R16-K1): when a refusal is added, grep
+  every place that names the refused command.
 - Round-1 fixes were committed by area (six commits listing their findings) rather than strictly one per
   root cause, because each fix touched shared files several findings also touched.
 
