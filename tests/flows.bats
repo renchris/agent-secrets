@@ -569,3 +569,13 @@ _old_mac_store() {  # → $old (dir with age.key, recovery.key, secrets.env), $k
   [ "$status" -ne 0 ]
   [[ "$output" == *"cannot read them"* ]] || { echo "$output"; return 1; }
 }
+
+@test "restore works from a directory whose .sops.yaml sops cannot parse (RR-5)" {
+  setup_store
+  local cfg="$AGENT_SECRETS_HOME/.config/secrets"
+  cp "$cfg/age.key" "$BATS_TEST_TMPDIR/saved.key"
+  mkdir -p "$BATS_TEST_TMPDIR/proj"; printf 'creation_rules: [[[ not yaml\n' >"$BATS_TEST_TMPDIR/proj/.sops.yaml"
+  run bash -c "$(declare -f _restore_cli); cd '$BATS_TEST_TMPDIR/proj' && _restore_cli <'$BATS_TEST_TMPDIR/saved.key'"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"restore verified"* ]] || return 1
+}

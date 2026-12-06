@@ -410,3 +410,22 @@ _stage_identity_as_recovery_pub() {  # PQFLAG
     _rm_remote
   done
 }
+
+@test "backup refuses a hand-added plaintext comment line, and a post-quantum key wrapped at 34 columns (S9, C6)" {
+  setup_store
+  local cfg; cfg="$(agsec_config_dir)" k="$BATS_TEST_TMPDIR/pq.key"
+  _mk_remote
+  printf '# note: the token is dummy-plain-value\n' >>"$cfg/secrets.env"
+  run agsec backup --repo me/store --yes
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"not sops ciphertext"* ]] || return 1
+  _rm_remote
+  sed -i '' '/^# note:/d' "$cfg/secrets.env"
+  _mk_remote
+  age-keygen -pq -o "$k" 2>/dev/null
+  grep '^AGE-SECRET-KEY-' "$k" | fold -w 34 >"$cfg/recovery.pub"
+  run agsec backup --repo me/store --yes
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"private age key material"* ]] || return 1
+  _rm_remote
+}

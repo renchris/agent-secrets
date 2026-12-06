@@ -427,7 +427,8 @@ _add_refused() {  # MESSAGE-FRAGMENT — add must fail naming it, store unchange
 @test "add ignores sops key-source variables in the caller's environment (Vault, PGP, KMS, keyservice)" {
   setup_store
   run bash -c "printf '%s' '$FAKE_VALUE' | SOPS_VAULT_URIS=http://127.0.0.1:9/v1/transit/keys/x \
-    SOPS_KEYSERVICE=tcp://127.0.0.1:9 bash '$REPO_ROOT/bin/agent-secrets' add ENV_SOURCES"
+    SOPS_KEYSERVICE=tcp://127.0.0.1:9 SOPS_PGP_FP=0000000000000000000000000000000000000000 \
+    GNUPGHOME='$BATS_TEST_TMPDIR' bash '$REPO_ROOT/bin/agent-secrets' add ENV_SOURCES"
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   local store="$AGENT_SECRETS_HOME/.config/secrets/secrets.env"
   [ "$(grep -c '^sops_[a-z0-9_]*__list_' "$store")" -eq "$(grep -c '^sops_age__list_' "$store")" ]
@@ -489,5 +490,21 @@ _add_refused() {  # MESSAGE-FRAGMENT — add must fail naming it, store unchange
   printf '  age1pq1%s\n' "$(printf 'q%.0s' $(seq 60))" >"$AGENT_SECRETS_HOME/.config/secrets/recovery.pub"
   store_any_hybrid
   printf 'age1tagpq1%s\n' "$(printf 'q%.0s' $(seq 60))" >"$AGENT_SECRETS_HOME/.config/secrets/recovery.pub"
+  store_any_hybrid
+}
+
+@test "every sops key-source variable sops encrypt reads is unset for the store's encrypts (S10)" {
+  setup_store
+  local v body; body="$(declare -f _store_sops_encrypt_env)"
+  for v in $(sops encrypt --help 2>&1 | grep -o '\$SOPS_[A-Z_]*' | tr -d '$' | sort -u); do
+    case "$v" in SOPS_AGE_RECIPIENTS|SOPS_PGP_FP|SOPS_KMS_ARN|SOPS_GCP_KMS_IDS|SOPS_AZURE_KEYVAULT_URLS|SOPS_VAULT_URIS|SOPS_HUAWEICLOUD_KMS_IDS|SOPS_KEYSERVICE|SOPS_ENABLE_LOCAL_KEYSERVICE) ;;
+      *) continue ;; esac
+    [[ "$body" == *"-u $v "* ]] || { echo "not unset: $v"; return 1; }
+  done
+}
+
+@test "store_any_hybrid sees a post-quantum key on a last line with no newline (S7)" {
+  setup_store classical
+  printf 'age1pq1%s' "$(printf 'q%.0s' $(seq 60))" >"$AGENT_SECRETS_HOME/.config/secrets/recovery.pub"
   store_any_hybrid
 }

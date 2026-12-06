@@ -31,35 +31,48 @@ _store_export_key() {
 #   * age.pub is not the public half of age.key (an encrypt to it locks the key out — the restore strand)
 #   * one public key is post-quantum and the other classical: sops accepts the mix, and the classical
 #     key alone would then open the store (age itself refuses to mix them, R§4.3)
+# The "Fix:" a refusal prints. While a rekey or rollback is unfinished the key files legitimately disagree
+# and only resuming it repairs them; editing them by hand (as the default fixes say) can drop a recipient.
+_store_fix() {  # DEFAULT_FIX
+  local st; st="$(agsec_config_dir)/.rekey"
+  if [ -e "$st/rollingback" ] || [ -e "$st/rolledback" ]; then
+    printf 'Fix: a rollback is unfinished; finish it first: agent-secrets rekey --rollback'
+  elif [ -d "$st" ] && [ ! -e "$st/swapped" ]; then
+    printf 'Fix: a rekey is unfinished; resume it first: agent-secrets rekey'
+  else
+    printf 'Fix: %s' "$1"
+  fi
+}
+
 _store_recipients() {
   local pub rec kf p r derived
   pub="$(agsec_age_pub_file)"; rec="$(agsec_config_dir)/recovery.pub"; kf="$(agsec_age_key_file)"
   [ -s "$pub" ] || return 1
   if [ "$(grep -c '[^[:space:]]' "$pub" 2>/dev/null)" -gt 1 ]; then
-    agsec_warn "$pub holds more than one line; it must hold only your public key. Fix: age-keygen -y $kf > $pub"
+    agsec_warn "$pub holds more than one line; it must hold only your public key. $(_store_fix "age-keygen -y $kf > $pub")"
     return 3
   fi
   p="$(tr -d '[:space:]' <"$pub")"
   if [ -s "$kf" ] && [ "$(grep -c '^AGE-SECRET-KEY-' "$kf" 2>/dev/null)" -gt 1 ]; then
-    agsec_warn "$kf holds more than one private key; it must hold only yours (age-keygen -y would print a public key for each, so age.pub can never match). Fix: keep only the key whose public half is in $pub"
+    agsec_warn "$kf holds more than one private key; it must hold only yours (age-keygen -y would print a public key for each, so age.pub can never match). $(_store_fix "keep only the key whose public half is in $pub")"
     return 3
   fi
   if [ -s "$kf" ]; then
     # An unreadable key (or an age too old for its class) skips this check; decrypt reports that itself.
     derived="$(age-keygen -y "$kf" 2>/dev/null | tr -d '[:space:]')" || derived=""
     if [ -n "$derived" ] && [ "$derived" != "$p" ]; then
-      agsec_warn "$pub is not the public key of $kf, so encrypting to it would lock your key out of the store. Fix: age-keygen -y $kf > $pub"
+      agsec_warn "$pub is not the public key of $kf, so encrypting to it would lock your key out of the store. $(_store_fix "age-keygen -y $kf > $pub")"
       return 3
     fi
   fi
   if [ -s "$rec" ]; then
     r="$(tr -d '[:space:]' <"$rec")"
     if [ "$(grep -c '[^[:space:]]' "$rec" 2>/dev/null)" -gt 1 ] || case "$r" in *,*) true ;; *) false ;; esac; then
-      agsec_warn "$rec holds more than one key; it must hold only your recovery public key (one age1… line). Fix: put back the recovery.pub you saved, or remove $rec to encrypt to your key only"
+      agsec_warn "$rec holds more than one key; it must hold only your recovery public key (one age1… line). $(_store_fix "put back the recovery.pub you saved, or remove $rec to encrypt to your key only")"
       return 3
     fi
     if [ "$(store_key_class "$p")" != "$(store_key_class "$r")" ]; then
-      agsec_warn "your public key is $(store_key_class "$p") but $rec is $(store_key_class "$r"); a store must not mix post-quantum and classical keys (the classical key alone would open it). Fix: put back the recovery.pub that matches your key, or remove $rec to encrypt to your key only"
+      agsec_warn "your public key is $(store_key_class "$p") but $rec is $(store_key_class "$r"); a store must not mix post-quantum and classical keys (the classical key alone would open it). $(_store_fix "put back the recovery.pub that matches your key, or remove $rec to encrypt to your key only")"
       return 3
     fi
     # A recovery key the store is not wrapped to would silently replace the one the user saved, at the
@@ -68,7 +81,7 @@ _store_recipients() {
     recorded="$(store_recorded_recipients)"
     [ -s "$(agsec_config_dir)/.rekey/recovery.pub" ] && staged="$(tr -d '[:space:]' <"$(agsec_config_dir)/.rekey/recovery.pub")"
     if [ -n "$recorded" ] && ! grep -qxF -- "$r" <<<"$recorded" && [ "$r" != "$staged" ]; then
-      agsec_warn "$rec is not a recipient of your store, so the next add would drop the recovery key you saved and encrypt to this one instead. Fix: put back the recovery.pub you saved, or remove $rec to encrypt to your key only"
+      agsec_warn "$rec is not a recipient of your store, so the next add would drop the recovery key you saved and encrypt to this one instead. $(_store_fix "put back the recovery.pub you saved, or remove $rec to encrypt to your key only")"
       return 3
     fi
     p="$p,$r"
@@ -97,7 +110,7 @@ store_any_hybrid() {
   local f r
   for f in "$(agsec_age_pub_file)" "$(agsec_config_dir)/recovery.pub"; do
     [ -s "$f" ] || continue
-    while IFS= read -r r; do
+    while IFS= read -r r || [ -n "$r" ]; do
       [ "$(store_key_class "$(printf '%s' "$r" | tr -d '[:space:]')")" = pq ] && return 0
     done <"$f"
   done
@@ -145,11 +158,12 @@ store_foreign_key_groups() {  # [FILE]
 
 # 0 iff sops dotenv FILE has a sops MAC and every entry line is a whole sops ciphertext value,
 # NAME=ENC[AES256_GCM,data:…,iv:…,tag:…,type:…]. A prefix test is not enough: a plaintext value may itself
-# begin with "ENC[". Comment lines and sops metadata (sops_*) are skipped. Reads no value.
+# begin with "ENC[". A comment line must be a sops-encrypted comment (#ENC[…]); a hand-added plaintext
+# comment could hold a secret. sops metadata (sops_*) and blank lines are skipped. Reads no value.
 store_file_is_ciphertext() {  # FILE
+  local enc='ENC\[AES256_GCM,data:[^],]*,iv:[^],]+,tag:[^],]+,type:[a-z]+\]$'
   grep -q '^sops_mac=ENC\[AES256_GCM,' "$1" 2>/dev/null || return 1
-  ! grep -vE '^(#|$)|^sops_' "$1" \
-    | grep -vqE '^[A-Za-z_][A-Za-z0-9_]*=ENC\[AES256_GCM,data:[^],]*,iv:[^],]+,tag:[^],]+,type:[a-z]+\]$'
+  ! grep -vE '^$|^sops_' "$1" | grep -vqE "^([A-Za-z_][A-Za-z0-9_]*=|#)$enc"
 }
 
 # Encrypt plaintext dotenv read from STDIN to OUT for an EXACT recipient list, with no plaintext file:
@@ -185,16 +199,18 @@ store_decrypt_with() {  # KEYFILE STORE
   empty="$(mktemp -d "${TMPDIR:-/tmp}/agsec-nokeys.XXXXXX")" || return 1
   env -u SOPS_AGE_KEY -u SOPS_AGE_KEY_CMD -u SOPS_AGE_SSH_PRIVATE_KEY_FILE -u SOPS_KEYSERVICE \
     HOME="$empty" XDG_CONFIG_HOME="$empty" SOPS_AGE_KEY_FILE="$1" \
-    sops -d --input-type dotenv --output-type dotenv "$2" || rc=$?
+    sops --config /dev/null -d --input-type dotenv --output-type dotenv "$2" || rc=$?
   rmdir "$empty" 2>/dev/null || true
   return "$rc"
 }
 
+# Every sops call here passes `--config /dev/null`: decrypting also loads a .sops.yaml found in the cwd or
+# its parents, and an unparsable one there (any project's) made list, run and restore fail.
 # Decrypt the whole store to a plaintext dotenv on stdout (VALUES present — internal use only,
 # never surfaced to a terminal; consumers are store_has/store_names/store_add which never echo).
 _store_decrypt() {
   _store_export_key
-  sops -d --input-type dotenv --output-type dotenv "$(agsec_store_file)"
+  sops --config /dev/null -d --input-type dotenv --output-type dotenv "$(agsec_store_file)"
 }
 
 # --- public interface --------------------------------------------------------
@@ -412,7 +428,7 @@ store_has() {
 store_extract() {
   local name="${1:?store_extract: NAME required}"
   _store_export_key
-  sops -d --input-type dotenv --extract "[\"$name\"]" "$(agsec_store_file)"
+  sops --config /dev/null -d --input-type dotenv --extract "[\"$name\"]" "$(agsec_store_file)"
 }
 
 # POSIX single-quote each argument and join with spaces. Parameter expansion, not $(sed): a command
@@ -436,7 +452,7 @@ store_exec() {
   [ "$#" -ge 1 ] || agsec_die "store_exec: usage: store_exec -- <cmd> [args...]"
   _store_export_key
   local cmd; cmd="exec $(_store_shquote "$@")"
-  exec sops exec-env --same-process "$(agsec_store_file)" "$cmd"
+  exec sops --config /dev/null exec-env --same-process "$(agsec_store_file)" "$cmd"
 }
 
 # Like store_exec but does NOT replace this process: it starts the child in the background, sets
@@ -453,7 +469,7 @@ store_exec_managed() {
   local cmd; cmd="exec $(_store_shquote "$@")"
   # shellcheck disable=SC2016  # $SIG and @ARGV belong to perl
   /usr/bin/perl -e '$SIG{INT} = $SIG{QUIT} = "DEFAULT"; exec { $ARGV[0] } @ARGV or exit 127' \
-    sops exec-env --same-process "$(agsec_store_file)" "$cmd" <&0 &
+    sops --config /dev/null exec-env --same-process "$(agsec_store_file)" "$cmd" <&0 &
   # shellcheck disable=SC2034  # read by egress_run
   AGSEC_CHILD_PID=$!
 }
