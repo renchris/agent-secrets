@@ -379,3 +379,12 @@ _rekey_answers() {
   run bash "$REPO_ROOT/bin/agent-secrets" doctor --summary
   [[ "$output" == *"agent-secrets rekey"* ]] || { echo "$output"; return 1; }
 }
+
+@test "doctor names a leftover renamed rekey staging dir, which may hold a private key (R7-S2)" {
+  setup_store
+  local cfg; cfg="$(agsec_config_dir)"
+  mkdir -p "$cfg/.rekey.gone.4242"; cp "$cfg/age.key" "$cfg/.rekey.gone.4242/age.key"
+  run bash "$REPO_ROOT/bin/agent-secrets" doctor --summary
+  [[ "$output" == *"rekey leftover"* ]] || { echo "$output"; return 1; }
+  [[ "$output" != *"AGE-SECRET-KEY"* ]] || return 1
+}

@@ -269,6 +269,11 @@ _check_key_class() {
   elif [ -e "$(agsec_config_dir)/age.key.legacy" ]; then
     _row store attn "previous key" "age.key.legacy is left over from a finished rekey; delete it once doctor is otherwise clean (rollback is no longer possible)" optional
   fi
+  # A rekey cleanup killed mid-delete leaves its renamed staging dir, which can hold a private key (R7-S2).
+  local gone; for gone in "$(agsec_config_dir)"/.rekey.gone.*; do
+    [ -e "$gone" ] || continue
+    _row store attn "rekey leftover" "an interrupted rekey cleanup left a copy that may hold a private key; delete it: rm -rf \"$gone\"" core
+  done
   pub=""; [ -s "$(agsec_age_pub_file)" ] && pub="$(tr -d '[:space:]' <"$(agsec_age_pub_file)")"
   # Mid-rekey or mid-rollback the public keys and the store legitimately disagree; the rekey row above names
   # the resume, and "setup --restore" would be the wrong tool.
