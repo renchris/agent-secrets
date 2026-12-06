@@ -494,6 +494,8 @@ _old_mac_store() {  # → $old (dir with age.key, recovery.key, secrets.env), $k
   chmod +x "$BATS_TEST_TMPDIR/mvbin/mv"
   run bash -c "$(declare -f _restore_cli); PATH='$BATS_TEST_TMPDIR/mvbin:$PATH' _restore_cli <'$old/age.key'"
   [ "$status" -ne 0 ]
+  # recovery.pub is written first, so its failure leaves age.pub untouched (a stale pub add refuses).
+  [ "$(tr -d '[:space:]' <"$cfg/age.pub")" != "$k1" ]
   run bash -c "printf v | bash '$REPO_ROOT/bin/agent-secrets' add AFTER_HALF_RESTORE"
   grep -q "^sops_age__list_[0-9]*__map_recipient=$r1\$" "$cfg/secrets.env"
 }
@@ -506,4 +508,64 @@ _old_mac_store() {  # → $old (dir with age.key, recovery.key, secrets.env), $k
   run bash -c "$(declare -f _restore_cli); _restore_cli <'$old/age.key'"
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   [ "$(tr -d '[:space:]' <"$cfg/recovery.pub")" = "$r1" ]
+}
+
+# ---- re-audit round 1 (restore) -------------------------------------------------------------------------
+@test "restoring with the RECOVERY key warns that the old Mac's primary still opens the store" {
+  local old k1 r1 cfg="$AGENT_SECRETS_HOME/.config/secrets"
+  _old_mac_store
+  mkdir -p "$cfg"; cp "$old/secrets.env" "$cfg/secrets.env"
+  run bash -c "$(declare -f _restore_cli); _restore_cli <'$old/recovery.key'"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"you restored with your RECOVERY key"* ]] || return 1
+  run bash -c "$(declare -f _restore_cli); _restore_cli <'$old/age.key'"
+  [[ "$output" != *"RECOVERY key"* ]] || return 1
+}
+
+@test "restore sweeps a candidate-key temp an earlier killed run left, and keeps none of its own" {
+  setup_store
+  local cfg="$AGENT_SECRETS_HOME/.config/secrets"
+  cp "$cfg/age.key" "$cfg/.restore.AbC123"
+  run bash -c "$(declare -f _restore_cli); _restore_cli <'$cfg/age.key'"
+  [ "$status" -eq 0 ]
+  [ -z "$(ls -A "$cfg" | grep '^\.restore\.')" ]
+}
+
+@test "restore stops, writing nothing else, when it cannot write age.key" {
+  setup_store
+  local cfg="$AGENT_SECRETS_HOME/.config/secrets" real
+  cp "$cfg/age.key" "$BATS_TEST_TMPDIR/saved.key"
+  real="$(command -v mv)"; mkdir -p "$BATS_TEST_TMPDIR/mvbin"
+  printf '#!/usr/bin/env bash\ncase "${!#}" in */age.key) exit 1 ;; esac\nexec "%s" "$@"\n' "$real" >"$BATS_TEST_TMPDIR/mvbin/mv"
+  chmod +x "$BATS_TEST_TMPDIR/mvbin/mv"
+  run bash -c "$(declare -f _restore_cli); PATH='$BATS_TEST_TMPDIR/mvbin:$PATH' _restore_cli <'$BATS_TEST_TMPDIR/saved.key'"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"could not write"* ]] || { echo "$output"; return 1; }
+  [[ "$output" != *"restore verified — "* ]] || return 1
+}
+
+@test "restore says when the Keychain still holds another key after its write failed" {
+  setup_store
+  local cfg="$AGENT_SECRETS_HOME/.config/secrets" svc
+  age-keygen -pq -o "$BATS_TEST_TMPDIR/other.key" 2>/dev/null
+  svc="$(bash -c ". '$REPO_ROOT/lib/common.sh'; printf '%s' \"\$AGENT_SECRETS_KC_SERVICE\"")"
+  printf 'add-generic-password -U -a t -s "%s" -w "%s"\n' "$svc" "$(grep '^AGE-SECRET-KEY-' "$BATS_TEST_TMPDIR/other.key")" | security -i
+  mkdir -p "$BATS_TEST_TMPDIR/kcbin"
+  printf '#!/usr/bin/env bash\n[ "$1" = -i ] && { cat >/dev/null; exit 1; }\nexec "%s/tests/mocks/security" "$@"\n' "$REPO_ROOT" >"$BATS_TEST_TMPDIR/kcbin/security"
+  chmod +x "$BATS_TEST_TMPDIR/kcbin/security"
+  run bash -c "$(declare -f _restore_cli); PATH='$BATS_TEST_TMPDIR/kcbin:$PATH' _restore_cli <'$cfg/age.key'"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"Keychain still holds a different key"* ]] || return 1
+  [[ "$output" == *"setup --keychain"* ]] || return 1
+}
+
+@test "restoring a post-quantum store with a sops too old to read it says so, not that the key is wrong" {
+  setup_store
+  local cfg="$AGENT_SECRETS_HOME/.config/secrets" real
+  real="$(command -v sops)"; mkdir -p "$BATS_TEST_TMPDIR/sopsbin"
+  printf '#!/usr/bin/env bash\n[ "$1" = --version ] && { echo "sops 3.11.0 (latest)"; exit 0; }\nexec "%s" "$@"\n' "$real" >"$BATS_TEST_TMPDIR/sopsbin/sops"
+  chmod +x "$BATS_TEST_TMPDIR/sopsbin/sops"
+  run bash -c "$(declare -f _restore_cli); PATH='$BATS_TEST_TMPDIR/sopsbin:$PATH' _restore_cli <'$cfg/age.key'"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"cannot read them"* ]] || { echo "$output"; return 1; }
 }

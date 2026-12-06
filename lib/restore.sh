@@ -67,6 +67,7 @@ _restore_repair_pubkeys() {
        if [ -n "$cur" ] && grep -qxF -- "$cur" <<<"$others"; then
          printf '%s\n' "$cur" | agsec_atomic_write "$rec" \
            || { agsec_unlock "$lock"; agsec_warn "restore: cannot write $rec"; return 1; }
+         agsec_warn "the store lists $n recipients besides your key; kept your recovery.pub, so the next add encrypts to your key and that one only"
        else
          rm -f "$rec"
          agsec_warn "the store lists $n recipients besides your key — recovery.pub not rebuilt; the next add encrypts to your key only"
@@ -127,20 +128,53 @@ restore_flow() {
     agsec_warn "no store file present — restore the encrypted store copy first, then re-run (nothing was changed)"
     return 1
   fi
+  # A post-quantum store needs a sops that can read it; otherwise every key would look "wrong".
+  local _sv
+  if store_any_hybrid && declare -F deps_sops_version >/dev/null 2>&1; then
+    _sv="$(deps_sops_version)"
+    if [ -z "$_sv" ] || ! _deps_ver_ge "$_sv" "$DEPS_SOPS_PQ_MIN"; then
+      unset ids
+      agsec_warn "this store has post-quantum keys and sops ${_sv:-(unknown)} cannot read them (needs >= $DEPS_SOPS_PQ_MIN). Upgrade it (re-run the installer, or: brew upgrade sops), then re-run. Nothing was changed."
+      return 1
+    fi
+  fi
   # Verify BEFORE custody changes: age.key and the Keychain item may be the only working copies, so a
   # truncated or unrelated paste must never replace them.
+  # The candidate key sits in a 0600 temp only while it is checked; a signal must not leave it behind, and
+  # one an earlier killed run left is swept here.
   mkdir -p "$(agsec_config_dir)"
+  rm -f "$(agsec_config_dir)"/.restore.??????
   cand="$(mktemp "$(agsec_config_dir)/.restore.XXXXXX")" || { unset ids; agsec_warn "restore: cannot create a temp file in $(agsec_config_dir)"; return 1; }
+  trap 'rm -f "$cand"; exit 130' INT; trap 'rm -f "$cand"; exit 143' TERM
+  trap 'rm -f "$cand"; exit 129' HUP; trap 'rm -f "$cand"; exit 131' QUIT
   if ! printf '%s\n' "$ids" | _restore_pick_key "$cand"; then
-    unset ids; rm -f "$cand"
+    unset ids; rm -f "$cand"; trap - INT TERM HUP QUIT
     agsec_warn "restore could NOT decrypt the store — the pasted key may be wrong (no pasted key is one the store is encrypted to and opens it alone). Nothing was changed."
     return 1
   fi
   unset ids
-  kc_add <"$cand"                       # writes the 0600 fallback (+ best-effort Keychain)
-  rm -f "$cand"
+  local mine primary
+  mine="$(age-keygen -y "$cand" 2>/dev/null | tr -d '[:space:]')" || mine=""
+  # writes the 0600 fallback (+ best-effort Keychain)
+  if ! kc_add <"$cand"; then
+    rm -f "$cand"; trap - INT TERM HUP QUIT
+    agsec_warn "restore verified the pasted key but could not write $(agsec_age_key_file) — nothing was changed. Check that the directory is writable, then re-run"
+    return 1
+  fi
+  rm -f "$cand"; trap - INT TERM HUP QUIT
   kc_write_selector                     # SOPS_AGE_KEY_CMD target
   _restore_repair_pubkeys || { agsec_warn "restore decrypted the store but could not repair its public keys — run: agent-secrets doctor"; return 1; }
   agsec_receipt "restore verified — your store decrypts with the pasted key"
+  # receive reads only the Keychain: say so when its write did not take over an item holding another key.
+  local kp; kp="$(kc_pub)"
+  if [ -n "$kp" ] && [ -n "$mine" ] && [ "$kp" != "$mine" ]; then
+    agsec_warn "the Keychain still holds a different key (its update did not take); file custody works meanwhile. Fix: agent-secrets setup --keychain"
+  fi
+  # Restored with the RECOVERY key (not the store's first recipient, which setup and rekey make the
+  # primary): the other key still on the store is the primary of the Mac this store came from.
+  primary="$(sed -n 's/^sops_age__list_0__map_recipient=//p' "$(agsec_store_file)" | tr -d '[:space:]')"
+  if [ -n "$primary" ] && [ -n "$mine" ] && [ "$primary" != "$mine" ]; then
+    agsec_warn "you restored with your RECOVERY key. The store's other key is the primary of the Mac it came from, and a copy of that Mac's age.key opens this store and every secret you add. If that Mac is lost or stolen, rotate the secrets that matter at their provider, and move to new keys (classical store: agent-secrets rekey)."
+  fi
   return 0
 }

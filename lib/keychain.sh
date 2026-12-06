@@ -45,9 +45,18 @@ kc_add() {
   local key; key="$(cat)"
   agsec_secure_umask
   local f; f="$(agsec_age_key_file)"; mkdir -p "$(dirname "$f")"
-  printf '%s' "$key" | agsec_atomic_write "$f" 600                   # primary custody: 0600 file
+  if ! printf '%s' "$key" | agsec_atomic_write "$f" 600; then         # primary custody: 0600 file
+    unset key; return 1
+  fi
   unset key
   kc_populate_stdin >/dev/null 2>&1 || true
+}
+
+# The public key of the Keychain item, or nothing (no item, unreadable, or not an age identity).
+# The private key goes only through the pipe into age-keygen.
+kc_pub() {
+  security find-generic-password -s "$AGENT_SECRETS_KC_SERVICE" -w 2>/dev/null | age-keygen -y 2>/dev/null \
+    | tr -d '[:space:]' || true
 }
 
 # The age-key-cmd selector body: Keychain primary, 0600 file fallback. Value → STDOUT only
