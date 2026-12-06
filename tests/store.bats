@@ -156,10 +156,14 @@ _foreign_cfg_dir() { mkdir -p "$BATS_TEST_TMPDIR/proj/sub"; printf '%s' "$1" >"$
 
 @test "add refuses an encrypt result that is not all ciphertext and leaves the live store unchanged" {
   setup_store
-  local store="$AGENT_SECRETS_HOME/.config/secrets/secrets.env" before
+  local store="$AGENT_SECRETS_HOME/.config/secrets/secrets.env" before real
   before="$(shasum -a 256 "$store")"
-  # sops leaves a key ending in its default unencrypted_suffix in PLAINTEXT; the assertion must catch it.
-  run bash -c "printf '%s' '$FAKE_VALUE' | bash '$REPO_ROOT/bin/agent-secrets' add LEAK_unencrypted"
+  # A sops that leaves one value in plaintext (as its default `_unencrypted` suffix did): the assertion
+  # must catch it before the commit.
+  real="$(command -v sops)"; mkdir -p "$BATS_TEST_TMPDIR/sopsbin"
+  printf '#!/usr/bin/env bash\n"%s" "$@" | sed "s/^LEAKY=.*/LEAKY=%s/"\n' "$real" "$FAKE_VALUE" >"$BATS_TEST_TMPDIR/sopsbin/sops"
+  chmod +x "$BATS_TEST_TMPDIR/sopsbin/sops"
+  run bash -c "printf '%s' '$FAKE_VALUE' | PATH='$BATS_TEST_TMPDIR/sopsbin:$PATH' bash '$REPO_ROOT/bin/agent-secrets' add LEAKY"
   [ "$status" -ne 0 ]
   [[ "$output" == *"not fully encrypted"* ]] || return 1
   [[ "$output" != *"$FAKE_VALUE"* ]] || return 1
@@ -168,6 +172,42 @@ _foreign_cfg_dir() { mkdir -p "$BATS_TEST_TMPDIR/proj/sub"; printf '%s' "$1" >"$
   [ "$output" -eq 0 ]
   run bash -c "ls -A '$AGENT_SECRETS_HOME/.config/secrets' | grep -c '^\.agsec\.\|^\.secrets\.env\.'"
   [ "$output" -eq 0 ]
+}
+# 2026-12-06 review P9: sops leaves a key ending in `_unencrypted` in plaintext by default.
+@test "add encrypts a NAME ending in _unencrypted like any other (sops's default suffix is neutralized)" {
+  setup_store
+  local store="$AGENT_SECRETS_HOME/.config/secrets/secrets.env"
+  run bash -c "printf '%s' '$FAKE_VALUE' | bash '$REPO_ROOT/bin/agent-secrets' add LEAK_unencrypted"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" != *"$FAKE_VALUE"* ]] || return 1
+  [ "$(grep -c "$FAKE_VALUE" "$store")" -eq 0 ]
+  grep -q '^LEAK_unencrypted=ENC\[AES256_GCM,' "$store"
+  run bash "$REPO_ROOT/bin/agent-secrets" run -- printenv LEAK_unencrypted
+  [ "$output" = "$FAKE_VALUE" ]
+}
+
+@test "a store v0.1.3 left with a plaintext _unencrypted entry is healed by the next add, not wedged" {
+  setup_store
+  local cfg="$AGENT_SECRETS_HOME/.config/secrets"
+  { _store_decrypt; printf 'OLD_unencrypted=%s\n' "$FAKE_VALUE"; } >"$BATS_TEST_TMPDIR/plain" 2>/dev/null
+  sops --config /dev/null -e --input-type dotenv --output-type dotenv --age "$(_store_recipients)" \
+    "$BATS_TEST_TMPDIR/plain" >"$cfg/secrets.env"
+  rm -f "$BATS_TEST_TMPDIR/plain"
+  grep -q "^OLD_unencrypted=$FAKE_VALUE\$" "$cfg/secrets.env"          # the v0.1.3 state: plaintext
+  run bash -c "printf v | bash '$REPO_ROOT/bin/agent-secrets' add NEXT_ONE"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$(grep -c "$FAKE_VALUE" "$cfg/secrets.env")" -eq 0 ]
+  grep -q '^OLD_unencrypted=ENC\[AES256_GCM,' "$cfg/secrets.env"
+}
+
+@test "the ciphertext assertion wants a whole sops value, not a plaintext that begins with ENC[" {
+  setup_store
+  printf 'X=v\n' >"$BATS_TEST_TMPDIR/plain"
+  _store_encrypt "$(_store_recipients)" "$BATS_TEST_TMPDIR/plain" "$BATS_TEST_TMPDIR/out"
+  _store_assert_ciphertext "$BATS_TEST_TMPDIR/plain" "$BATS_TEST_TMPDIR/out"
+  sed 's/^X=.*/X=ENC[dummy-plain/' "$BATS_TEST_TMPDIR/out" >"$BATS_TEST_TMPDIR/bad"
+  run _store_assert_ciphertext "$BATS_TEST_TMPDIR/plain" "$BATS_TEST_TMPDIR/bad"
+  [ "$status" -ne 0 ]
 }
 
 # ---- add / list stream and usage contract ----------------------------------------------------------

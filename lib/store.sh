@@ -93,8 +93,14 @@ _store_shred() { local f; for f in "$@"; do [ -e "$f" ] && rm -f "$f"; done; ret
 # `encrypted_regex` that matches no key, and then sops exits 0 with the values in PLAINTEXT. The
 # recipients are always passed explicitly, so no creation rule is ever needed here.
 _store_encrypt() {
-  _store_sops_encrypt_env sops --config /dev/null -e --input-type dotenv --output-type dotenv --age "$1" "$2" >"$3"
+  _store_sops_encrypt_env sops --config /dev/null -e --unencrypted-suffix "$_STORE_NO_SUFFIX" \
+    --input-type dotenv --output-type dotenv --age "$1" "$2" >"$3"
 }
+
+# sops leaves any key ending in its default unencrypted_suffix (`_unencrypted`) in PLAINTEXT, with or
+# without a config, and v0.1.3 stored such a NAME that way. A suffix no valid NAME can end in ('=') makes
+# sops encrypt every entry; it is recorded in the file's metadata, which sops 3.10 and later read back.
+_STORE_NO_SUFFIX='='
 
 # Run an encrypting sops with no key source but the --age flag. `--config /dev/null` covers .sops.yaml
 # only: sops also takes extra key groups from these variables on every encrypt (a PGP fingerprint, a KMS
@@ -113,6 +119,15 @@ store_foreign_key_groups() {  # [FILE]
   sed -n 's/^\(sops_[a-z0-9_]*__list_[0-9]*\)__map_.*/\1/p' "$f" 2>/dev/null | grep -v '^sops_age__' | sort -u | grep -c . || true
 }
 
+# 0 iff sops dotenv FILE has a sops MAC and every entry line is a whole sops ciphertext value,
+# NAME=ENC[AES256_GCM,data:…,iv:…,tag:…,type:…]. A prefix test is not enough: a plaintext value may itself
+# begin with "ENC[". Comment lines and sops metadata (sops_*) are skipped. Reads no value.
+store_file_is_ciphertext() {  # FILE
+  grep -q '^sops_mac=ENC\[AES256_GCM,' "$1" 2>/dev/null || return 1
+  ! grep -vE '^(#|$)|^sops_' "$1" \
+    | grep -vqE '^[A-Za-z_][A-Za-z0-9_]*=ENC\[AES256_GCM,data:[^],]*,iv:[^],]+,tag:[^],]+,type:[a-z]+\]$'
+}
+
 # Encrypt plaintext dotenv read from STDIN to OUT for an EXACT recipient list, with no plaintext file:
 # `sops -d … | _store_reencrypt <recips> <out>`. A fresh data key every time, and the output carries
 # exactly RECIPIENTS whatever the input was wrapped to (never `sops updatekeys`, which keeps the old
@@ -120,8 +135,8 @@ store_foreign_key_groups() {  # [FILE]
 # about). Needs sops >= 3.10.0 (stdin encrypt); the caller runs it under pipefail and checks a digest,
 # because a decrypt that dies mid-stream would otherwise feed a truncated plaintext.
 _store_reencrypt() {  # RECIPIENTS OUT
-  _store_sops_encrypt_env sops --config /dev/null encrypt --input-type dotenv --output-type dotenv \
-    --filename-override secrets.env --age "$1" >"$2"
+  _store_sops_encrypt_env sops --config /dev/null encrypt --unencrypted-suffix "$_STORE_NO_SUFFIX" \
+    --input-type dotenv --output-type dotenv --filename-override secrets.env --age "$1" >"$2"
 }
 
 # 0 iff OUT (a sops dotenv) carries ciphertext for every entry: a sops MAC, no key group but age, no
@@ -129,11 +144,10 @@ _store_reencrypt() {  # RECIPIENTS OUT
 # Reads names only.
 _store_assert_ciphertext() {
   local plain="$1" out="$2" n
-  grep -q '^sops_mac=ENC\[' "$out" 2>/dev/null || return 1
+  store_file_is_ciphertext "$out" || return 1
   [ "$(store_foreign_key_groups "$out")" -eq 0 ] || return 1
-  if grep -vE '^(#|$)|^sops_' "$out" | grep -vqE '^[A-Za-z_][A-Za-z0-9_]*=ENC\['; then return 1; fi
   while IFS= read -r n; do
-    grep -q "^${n}=ENC\[" "$out" || return 1
+    grep -q "^${n}=ENC\[AES256_GCM," "$out" || return 1
   done < <(sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' "$plain")
   return 0
 }
