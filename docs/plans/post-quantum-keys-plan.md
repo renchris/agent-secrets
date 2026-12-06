@@ -194,7 +194,22 @@ Status at the time of writing (update as it moves):
   commands used the raw text; on main since 92c23ba) fixed in `0529f36`; lows fixed in `5904a1b` (the
   staging dir is renamed aside before deletion), `5713815` (hidden reads use `stty -echo` + `read -r`,
   since bash's `read -s` re-applied its saved modes after a signal trap; add and setup guard the terminal
-  in their own shell), `8283aa3`. Next: round 7 (/tmp/pq-reaudit-r7/).
+  in their own shell), `8283aa3`. Full gate on `8283aa3`: 666/666 under age 1.3.1.
+- Re-audit round 7: 0 high / 3 medium / 12 low. Fixed in `76d7e88` (backup's two pre-push guards read a
+  PATH grep's error, e.g. ugrep's "exceeds complexity limits", as clean; now /usr/bin/grep and only exit 1
+  passes), `6093345` and `c59948d` (two tests that could not fail), low `b045d20`.
+- Re-audit round 8: 1 high / 0 medium / 11 low. The high (on main too): store_add shredded its
+  whole-store plaintext temp on INT/TERM/HUP but not QUIT, and bash 3.2 dies on Ctrl-\ at once; fixed in
+  `5bf7abd` (QUIT trap, own `.agsec-add.` prefix swept under the lock, doctor row); low `6473093` (NUL).
+- Re-audit round 9: 2 distinct highs / 0 medium / 5 low: deleting a running add's temp (as round 8's new
+  doctor row advised) made add re-encrypt the store to the new entry alone, `49c5c55`; receive's key copy
+  and value survived SIGQUIT (EXIT-trap-only cleanup), `f7d2666`. Next: round 10 (/tmp/pq-reaudit-r10/).
+- Release prep is ready on branch `pq-hardening-rel` (worktree .worktrees/pq-hardening-rel): age pin,
+  backup report, 0.1.4 pins, release notes; rebase it onto this branch after a clean round. The findings
+  doc draft with rounds filled is /tmp/pqh/findings-final.md ({ROUND9} placeholder = the last rows).
+  Age 1.4.0 gate on that branch at `655b653`: 670/670.
+- A round-8 reviewer left an untracked `grep` symlink in this worktree; deleting or git-excluding it was
+  refused (operator's call, backlog c7c28a9bcc18). /ship stages explicit paths, so it does not block.
 - INCIDENT (round 5, 2026-12-06): the store reviewer built a scratch copy with `git archive` (no tests/,
   so no mock) and its repro ran `kc_populate_stdin` against the REAL login Keychain: the item
   `agent-age-key` most likely now holds a throwaway classical key. ~/.config/secrets was not touched; the
@@ -205,7 +220,7 @@ Status at the time of writing (update as it moves):
   draft with {ROUNDS} to fill, release-notes-draft.md, p4b.py + p4b-test.bats = the backup report,
   gate.sh TAG SHA [AGE_DIR] = full gate in a detached worktree, red.sh/mut.sh/mut2.sh), the reviewers'
   files in /tmp/pq-reaudit-r{1,2,3}/, the verified age v1.4.0 binaries in /tmp/pqh-age14bin.PeKO2d/age.
-- Next: round 7 → if clean: age pin, backup
+- Next: round 10 → if clean: age pin, backup
   report, findings doc, VERSION 0.1.4 + release notes, gate under 1.3.1 and 1.4.0 → /ship. Rounds and the full findings table go to `docs/research/post-quantum-review-2026-12-06.md`.
 - Remaining after a clean round: `chore(deps)` age pin v1.4.0 (both digests verified against GitHub and
   Sigsum proofs with sigsum-verify v0.13.1: arm64 `4df1e454…4876`, amd64 `1e857878…fade`); backup's
