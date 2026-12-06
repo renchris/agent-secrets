@@ -118,12 +118,20 @@ _rk_exclusive() {
   RK_HELD=1
   _rk_sweep_temps
 }
+# Remove the staging dir in one step as far as any reader can tell: renamed aside first, so a kill during
+# the delete never leaves a part-deleted .rekey that reads as a staged rekey to resume (R6-S1).
+_rk_drop_stage() {
+  local gone="$CFG/.rekey.gone.$$"
+  if mv "$STAGE" "$gone" 2>/dev/null; then rm -rf "$gone"; else rm -rf "$STAGE"; fi
+}
+
 # A kill between _rk_copy's cp and its rename leaves a hidden copy of a private key beside age.key. Sweep
 # them at the start of every mutating run (only rekey writes these names while holding $RK_LOCK).
 # A symlinked key file is committed by a rename beside the file it points to, so sweep there too.
 _rk_sweep_temps() {
   local f real
   rm -f "$CFG"/.age.key.?????? "$CFG"/.age.key.legacy.??????
+  rm -rf "$CFG"/.rekey.gone.*                    # a _rk_drop_stage killed mid-delete
   for f in "$(agsec_age_key_file)" "$LEGACY"; do
     [ -L "$f" ] || continue
     # shellcheck disable=SC2016  # $p and @ARGV belong to perl
@@ -522,7 +530,7 @@ _rk_rollback() {
   lock="$(_store_lock_dir)"; _store_lock "agent-secrets rekey --rollback"
   _rk_live_ok || { agsec_unlock "$lock"; agsec_die "the store does not open with the restored key alone, so nothing was deleted (the post-quantum keys stay in $STAGE). Run: agent-secrets doctor"; }
   # The previous key first: interrupted in between, .rekey/rolledback lets a re-run finish the cleanup.
-  rm -f "$LEGACY"; rm -rf "$STAGE"
+  rm -f "$LEGACY"; _rk_drop_stage
   agsec_unlock "$lock"
   ui_say ""
   if [ -s "$CFG/recovery.pub" ]; then
@@ -585,7 +593,7 @@ _rk_finish() {
   local lock; lock="$(_store_lock_dir)"; _store_lock "agent-secrets rekey --finish"
   _rk_live_ok || { agsec_unlock "$lock"; agsec_die "the store changed and age.key alone no longer opens it — nothing was deleted. Run: agent-secrets doctor"; }
   # The previous key first: interrupted in between, .rekey/swapped still lets a re-run of --finish finish.
-  rm -f "$LEGACY"; rm -rf "$STAGE"
+  rm -f "$LEGACY"; _rk_drop_stage
   agsec_unlock "$lock"
   ui_ok "rekey finished: previous key deleted; rollback is no longer possible"
 }
