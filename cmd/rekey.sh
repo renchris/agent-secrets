@@ -1,0 +1,428 @@
+#!/usr/bin/env bash
+# cmd/rekey.sh — move an existing store from classical (X25519) keys to post-quantum hybrid keys
+# (ML-KEM-768 + X25519, age1pq1…). Design: docs/research/post-quantum-rekey-design-2026-12-05.md §4.
+#
+#   rekey --check     read-only, safe headless: the key class and whether a rekey is needed or under way.
+#   rekey             attended only (a human at a terminal, never an agent session): stage new keys and a
+#                     re-encrypted store, prove the new RECOVERY key is saved, then swap under the store lock.
+#   rekey --rollback  during the grace period: back to the previous keys (secrets added since are kept).
+#   rekey --finish    end the grace period: delete the previous key and the staging area.
+#
+# Invariants:
+#   * Nothing live changes until the new recovery key is PROVEN saved. A re-run reuses the staged keys and
+#     never mints again, so a key the human already saved is never orphaned.
+#   * Re-encryption is plaintext-free (sops -d | _store_reencrypt) to an EXACT recipient pair, staged,
+#     digest-checked, compare-and-swapped against the live store under _store_lock, then an atomic mv.
+#   * Swap order: key file → public keys and .sops.yaml → store → Keychain. Every step is idempotent, so a
+#     crash anywhere resumes with a re-run; the store lock is held across the key-file and public-key
+#     swaps, so no `add` sees the half-swapped key set (it would refuse with _store_recipients rc 3 anyway).
+#   * The previous identity lives in age.key.legacy, never beside the new one in age.key.
+#   * Names-only: no key line or secret value is printed; keys transit the clipboard and a hidden read only.
+set -euo pipefail
+. "${AGENT_SECRETS_LIB:?run via bin/agent-secrets}/common.sh"
+case "${1:-}" in -h|--help) . "$AGENT_SECRETS_LIB/help.sh"; agsec_help_render rekey; exit 0 ;; esac
+for _m in ui store keychain manifest recovery deps; do . "$AGENT_SECRETS_LIB/$_m.sh"; done
+
+MODE=rekey
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --check|--rollback|--finish)
+      [ "$MODE" = rekey ] || agsec_die "rekey: can't use --$MODE with $1 (one at a time)" 2
+      MODE="${1#--}" ;;
+    -*) agsec_unknown_option rekey "$1" ;;
+    *)  agsec_unexpected_argument rekey ;;
+  esac
+  shift
+done
+agsec_parse_only_exit
+agsec_secure_umask
+
+CFG="$(agsec_config_dir)"
+STAGE="$CFG/.rekey"            # 0700: staged keys, staged store, the pre-rekey snapshot, state markers
+LEGACY="$CFG/age.key.legacy"   # the previous primary identity, kept for rollback until --finish
+IDS="$STAGE/.ids"              # transient: every identity this run may decrypt with (0600, removed on exit)
+
+# --- small helpers ------------------------------------------------------------------------------------
+_rk_sha() { shasum -a 256 <"$1" 2>/dev/null | awk '{print $1}'; }
+_rk_pub() { age-keygen -y "$1" 2>/dev/null | tr -d '[:space:]'; }
+_rk_recips_of() { sed -n 's/^sops_age__list_[0-9]*__map_recipient=//p' "$1" 2>/dev/null | sort; }
+_rk_sorted() { printf '%s\n' "$1" | tr ',' '\n' | sort; }
+_rk_sops_cfg() { printf 'creation_rules:\n  - path_regex: secrets\\.env$\n    age: "%s"\n' "$1"; }
+
+# "classical (2/2)", "post-quantum (2/2)", "MIXED (1 post-quantum, 1 classical)" — from the store's own
+# recipient lines (public data, no key needed).
+_rk_class() {
+  local r n=0 pq=0
+  while IFS= read -r r; do
+    [ -n "$r" ] || continue
+    n=$((n + 1)); [ "$(store_key_class "$r")" = pq ] && pq=$((pq + 1))
+  done < <(store_recorded_recipients)
+  if [ "$n" -eq 0 ]; then printf 'unknown (no recipients recorded)\n'
+  elif [ "$pq" -eq "$n" ]; then printf 'post-quantum (%s/%s)\n' "$pq" "$n"
+  elif [ "$pq" -eq 0 ]; then printf 'classical (%s/%s)\n' "$n" "$n"
+  else printf 'MIXED (%s post-quantum, %s classical)\n' "$pq" "$((n - pq))"; fi
+}
+_rk_live_is_pq() { case "$(_rk_class)" in post-quantum*) return 0 ;; esac; return 1; }
+
+# Decrypt a store with exactly the identities in $IDS (no Keychain, no caller-provided age key), so the
+# result does not depend on which custody sink holds which key mid-swap.
+_rk_decrypt() {  # STORE
+  env -u SOPS_AGE_KEY -u SOPS_AGE_KEY_CMD -u SOPS_AGE_SSH_PRIVATE_KEY_FILE SOPS_AGE_KEY_FILE="$IDS" \
+    sops -d --input-type dotenv --output-type dotenv "$1"
+}
+# The plaintext digest of STORE as KEYFILE alone opens it; non-zero (and no digest) when it cannot.
+_rk_digest() {  # STORE KEYFILE
+  ( set -o pipefail
+    env -u SOPS_AGE_KEY -u SOPS_AGE_KEY_CMD -u SOPS_AGE_SSH_PRIVATE_KEY_FILE SOPS_AGE_KEY_FILE="$2" \
+      sops -d --input-type dotenv --output-type dotenv "$1" 2>/dev/null | shasum -a 256 | awk '{print $1}' )
+}
+
+# Gather every identity line this run may need into $IDS: the live key, the staged new key, the legacy key.
+_rk_ids() {
+  local f
+  : >"$IDS"; chmod 600 "$IDS"
+  for f in "$(agsec_age_key_file)" "$STAGE/age.key" "$LEGACY"; do
+    [ -s "$f" ] && grep '^AGE-SECRET-KEY-' "$f" >>"$IDS" 2>/dev/null
+  done
+  [ -s "$IDS" ]
+}
+
+# Copy SRC over TARGET atomically (temp sibling + mv), mode 600. Never a partial target.
+_rk_copy() {  # SRC TARGET
+  local tmp; tmp="$(agsec_tmp_sibling "$2")" || return 1
+  cp "$1" "$tmp" 2>/dev/null || { rm -f "$tmp"; return 1; }
+  agsec_commit "$tmp" "$2" 600
+}
+
+# Test-only crash hook: on a SYNTHETIC store (the same guard as the confirm seam), AGSEC_TEST_REKEY_CRASH=
+# <point> kills this process with SIGKILL at that point, so the suite can prove every window resumes.
+_rk_crash_point() {
+  [ "${AGSEC_TEST_REKEY_CRASH:-}" = "$1" ] && [ -n "${AGSEC_TEST_CONFIRM:-}" ] || return 0
+  local h r
+  h="$(cd -P "${AGENT_SECRETS_HOME:-/nonexistent-agsec}" 2>/dev/null && pwd -P)" || h=""
+  r="$(cd -P "${HOME:-/nonexistent-home}" 2>/dev/null && pwd -P)" || r=""
+  [ -n "$h" ] && [ "$h" != "$r" ] && kill -KILL $$
+  return 0
+}
+
+# --- gates ----------------------------------------------------------------------------------------------
+# The mutating forms need a human at a real terminal: they invalidate a recovery key the human saved and
+# ask for a new one. An agent session's terminal is transcript-captured, so it is refused outright, as
+# share does. On success, stdin is the terminal every prompt below reads from.
+_rk_gate() {
+  local cmd="agent-secrets rekey${1:+ $1}"
+  if agsec_in_agent_session; then
+    agsec_die "rekey${1:+ $1} changes your keys and asks you to save a new recovery key, so it refuses inside an agent session. Nothing was changed. (Read-only, fine here: agent-secrets rekey --check)" 1 "$cmd" "Ask the user to run this in Terminal.app"
+  fi
+  local src="${AGSEC_CONFIRM_SRC:-/dev/tty}"
+  if agsec_noninteractive_requested || ! agsec_src_is_tty "$src"; then
+    agsec_die "rekey${1:+ $1} needs you at an interactive terminal (no flag skips this). Nothing was changed. (Read-only: agent-secrets rekey --check)" 1 "$cmd" "Run this in Terminal.app"
+  fi
+  exec 0<"$src"
+}
+
+# Everything a rekey needs before it touches anything. MODE check reports instead of refusing where it can.
+_rk_preflight() {
+  agsec_require sops; agsec_require age-keygen
+  [ -s "$(agsec_store_file)" ] && [ -s "$(agsec_age_key_file)" ] \
+    || agsec_die "no store to re-key at $(agsec_config_dir) — run: agent-secrets setup"
+  deps_age_pq_ok \
+    || agsec_die "age-keygen on PATH ($(command -v age-keygen)) cannot make post-quantum keys (needs age >= 1.3.0). Re-run the installer (it vendors age $DEPS_AGE_VER), or: brew upgrade age. Nothing was changed."
+  local v; v="$(deps_sops_version)"
+  { [ -n "$v" ] && _deps_ver_ge "$v" "$DEPS_SOPS_PQ_MIN"; } \
+    || agsec_die "sops ${v:-unknown} cannot read post-quantum keys (needs >= $DEPS_SOPS_PQ_MIN). Re-run the installer (it vendors sops $DEPS_SOPS_VER), or: brew upgrade sops. Nothing was changed."
+  local rc=0; store_names >/dev/null || rc=$?
+  [ "$rc" -eq 0 ] || agsec_die_undecryptable
+}
+
+# --- --check --------------------------------------------------------------------------------------------
+_rk_check() {
+  _rk_preflight
+  local class; class="$(_rk_class)"
+  printf 'key class: %s\n' "$class"
+  if [ -e "$STAGE/swapped" ]; then
+    ui_say "Re-keyed; the previous key is kept for rollback until:  agent-secrets rekey --finish"
+  elif [ -d "$STAGE" ]; then
+    ui_say "A rekey is staged but not swapped yet (nothing live changed). Resume in a terminal:  agent-secrets rekey"
+  elif [ -s "$CFG/recovery.key" ]; then
+    ui_say "Your recovery key is still on disk; finish saving it first:  agent-secrets setup"
+  else
+    case "$class" in
+      post-quantum*) ui_say "Already post-quantum — nothing to do." ;;
+      *) ui_say "Move to post-quantum keys in a terminal (you save one new recovery key):  agent-secrets rekey" ;;
+    esac
+  fi
+  return 0
+}
+
+# --- staging ----------------------------------------------------------------------------------------------
+# Mint the staged pair once. A re-run finds them (or, after a proven save, the recovery PUBLIC key alone)
+# and mints nothing.
+_rk_mint() {
+  local out
+  if [ ! -s "$STAGE/age.key" ]; then
+    rm -f "$STAGE/age.key"
+    out="$(age-keygen -pq -o "$STAGE/age.key" 2>&1)" || { printf '%s\n' "$out" >&2; agsec_die "could not generate the new key — nothing live was changed"; }
+    chmod 600 "$STAGE/age.key"
+  fi
+  [ -s "$STAGE/age.pub" ] || _rk_pub "$STAGE/age.key" | agsec_atomic_write "$STAGE/age.pub" 600
+  if [ ! -s "$STAGE/recovery.pub" ]; then
+    rm -f "$STAGE/recovery.key"
+    out="$(age-keygen -pq -o "$STAGE/recovery.key" 2>&1)" || { printf '%s\n' "$out" >&2; agsec_die "could not generate the new recovery key — nothing live was changed"; }
+    chmod 600 "$STAGE/recovery.key"
+    _rk_pub "$STAGE/recovery.key" | agsec_atomic_write "$STAGE/recovery.pub" 600
+  fi
+}
+
+# Re-encrypt the live store to RECIPS into OUT and verify it before it can be swapped in. Sets RK_L0 (the
+# live ciphertext's sha256, for the compare-and-swap) and RK_D0 (the plaintext digest). OK_KEYS (newline-
+# separated key files) must each open OUT to the same plaintext; BAD_KEYS must each fail.
+_rk_stage() {  # RECIPS OUT OK_KEYS BAD_KEYS
+  local recips="$1" out="$2" live tmp k d
+  live="$(agsec_store_file)"
+  RK_L0="$(_rk_sha "$live")"
+  RK_D0="$(_rk_digest "$live" "$IDS")" || return 1
+  ( set -o pipefail; _rk_decrypt "$live" 2>/dev/null | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1=/p' ) >"$STAGE/.names" \
+    || return 1
+  tmp="$(agsec_tmp_sibling "$out")" || return 1
+  if ! ( set -o pipefail; _rk_decrypt "$live" 2>/dev/null | _store_reencrypt "$recips" "$tmp" 2>/dev/null ); then
+    rm -f "$tmp"; return 1
+  fi
+  # Exactly RECIPS, every value ciphertext, the same plaintext for each key that must open it.
+  [ "$(_rk_recips_of "$tmp")" = "$(_rk_sorted "$recips")" ] || { rm -f "$tmp"; return 1; }
+  _store_assert_ciphertext "$STAGE/.names" "$tmp" || { rm -f "$tmp"; return 1; }
+  while IFS= read -r k; do
+    [ -n "$k" ] || continue
+    d="$(_rk_digest "$tmp" "$k")" && [ "$d" = "$RK_D0" ] || { rm -f "$tmp"; return 1; }
+  done <<EOF
+$3
+EOF
+  while IFS= read -r k; do
+    [ -n "$k" ] && [ -s "$k" ] || continue
+    if _rk_digest "$tmp" "$k" >/dev/null; then rm -f "$tmp"; return 1; fi
+  done <<EOF
+$4
+EOF
+  mv -f "$tmp" "$out"
+}
+
+# --- the swap -------------------------------------------------------------------------------------------
+# Swap the key set NEW_KEY / PUB / REC_PUB in, then the store, under the store lock. Idempotent: each step
+# checks whether it already happened, so a re-run after a crash finishes the job. STAGED is the store staged
+# for that recipient set; it is re-staged here if an `add` changed the live store since it was staged.
+_rk_swap() {  # NEW_KEY PUB REC_PUB STAGED OK_KEYS BAD_KEYS
+  local newkey="$1" pub="$2" recpub="$3" staged="$4" store kf lock recips
+  store="$(agsec_store_file)"; kf="$(agsec_age_key_file)"; lock="$(_store_lock_dir)"
+  recips="$pub${recpub:+,$recpub}"
+  _store_lock "agent-secrets rekey"
+  trap 'agsec_unlock "$lock"; exit 130' INT
+  trap 'agsec_unlock "$lock"; exit 143' TERM
+  trap 'agsec_unlock "$lock"; exit 129' HUP
+  # Compare-and-swap: an `add` that ran while the human was saving the recovery key changed the live store.
+  # Re-stage from it (we hold the lock now, so it cannot change again) rather than overwrite it.
+  if [ "$(_rk_recips_of "$store")" != "$(_rk_sorted "$recips")" ] \
+     && { [ ! -s "$staged" ] || [ "$(_rk_sha "$store")" != "${RK_L0:-}" ]; }; then
+    _rk_stage "$recips" "$staged" "$5" "$6" \
+      || { agsec_unlock "$lock"; agsec_die "the store changed while you were saving the key, and re-staging it failed — nothing live was changed. Re-run: agent-secrets rekey"; }
+  fi
+  # 1. Key file. The previous identity moves to its own file first; age.key is replaced in one rename, so
+  #    there is never a moment without a key file.
+  if ! cmp -s "$newkey" "$kf"; then
+    if [ "$newkey" = "$LEGACY" ]; then :   # rollback: the legacy file IS the target key; keep it until the end
+    elif [ ! -e "$LEGACY" ]; then
+      _rk_copy "$kf" "$LEGACY" || { agsec_unlock "$lock"; agsec_die "could not keep the previous key at $LEGACY — nothing live was changed"; }
+    elif ! cmp -s "$LEGACY" "$kf"; then
+      agsec_unlock "$lock"
+      agsec_die "$LEGACY already holds a different key, so the current one cannot be kept for rollback — nothing live was changed. If a past rekey is finished, end it first: agent-secrets rekey --finish"
+    fi
+    _rk_copy "$newkey" "$kf" || { agsec_unlock "$lock"; agsec_die "could not write the new key file — the live store still opens with the previous key; re-run: agent-secrets rekey${MODE_SUFFIX:-}"; }
+  fi
+  _rk_crash_point key
+  # 2. Public keys and .sops.yaml. From here an `add` already encrypts to the new pair.
+  printf '%s\n' "$pub" | agsec_atomic_write "$(agsec_age_pub_file)" 600 \
+    || { agsec_unlock "$lock"; agsec_die "could not write $(agsec_age_pub_file); re-run: agent-secrets rekey${MODE_SUFFIX:-}"; }
+  if [ -n "$recpub" ]; then
+    printf '%s\n' "$recpub" | agsec_atomic_write "$CFG/recovery.pub" 600 \
+      || { agsec_unlock "$lock"; agsec_die "could not write $CFG/recovery.pub; re-run: agent-secrets rekey${MODE_SUFFIX:-}"; }
+  else
+    rm -f "$CFG/recovery.pub"
+  fi
+  _rk_sops_cfg "$recips" | agsec_atomic_write "$(agsec_sops_config)" 600 \
+    || { agsec_unlock "$lock"; agsec_die "could not write $(agsec_sops_config); re-run: agent-secrets rekey${MODE_SUFFIX:-}"; }
+  _rk_crash_point pub
+  # 3. The store, unless it already carries exactly the new pair (an add after step 2, or a resumed run).
+  if [ "$(_rk_recips_of "$store")" != "$(_rk_sorted "$recips")" ]; then
+    agsec_commit "$staged" "$store" 600 \
+      || { agsec_unlock "$lock"; agsec_die "could not replace the store; it is unchanged — re-run: agent-secrets rekey${MODE_SUFFIX:-}"; }
+  fi
+  rm -f "$staged"
+  # 4. Verify the live result with the new key alone.
+  if [ "$(_rk_recips_of "$store")" != "$(_rk_sorted "$recips")" ] || ! _rk_digest "$store" "$kf" >/dev/null; then
+    agsec_unlock "$lock"; agsec_die "the swapped store did not verify — run: agent-secrets doctor"
+  fi
+  trap - INT TERM HUP
+  agsec_unlock "$lock"
+}
+
+# Mirror the new key into the Keychain and prove the Keychain value opens to age.pub (F9). rc 1 when the
+# Keychain still holds a different key (receive reads only the Keychain), 0 otherwise.
+_rk_keychain() {
+  local rc=0 want got
+  kc_populate_stdin || rc=$?
+  want="$(tr -d '[:space:]' <"$(agsec_age_pub_file)")"
+  got="$(security find-generic-password -s "$AGENT_SECRETS_KC_SERVICE" -w 2>/dev/null | age-keygen -y 2>/dev/null | tr -d '[:space:]')" || got=""
+  if [ -n "$got" ] && [ "$got" = "$want" ]; then ui_ok "Keychain custody holds the same key as age.key (checked against age.pub)"; return 0; fi
+  if [ -n "$got" ]; then
+    ui_bad "the Keychain still holds the previous key (the write did not take). The store opens"
+    ui_say "  from the key file meanwhile; re-run to retry:  agent-secrets rekey${MODE_SUFFIX:-}"
+    return 1
+  fi
+  [ "$rc" -eq 0 ] || ui_warn "the Keychain write didn't take on this macOS — file custody (fully supported)"
+  return 0
+}
+
+# Names of secrets whose copies left this Mac under the previous keys: everything a configured backup
+# pushed (its history keeps those commits), and everything `share` sent (a copy sits with each recipient).
+_rk_report_exposure() {
+  local marker repo names sent
+  marker="$CFG/backup-repo"
+  names="$(store_names 2>/dev/null | grep -vxF -- "$AGENT_SECRETS_CANARY_NAME" | paste -sd, - | sed 's/,/, /g')" || names=""
+  sent="$(awk '/^\[\[credential\]\]/{n=""} /^name = "/{n=$0; sub(/^name = "/,"",n); sub(/".*/,"",n)}
+              /^direction = "sent"/{ if(n!="") print n }' "$(agsec_manifest_toml)" 2>/dev/null | sort -u | paste -sd, - | sed 's/,/, /g')" || sent=""
+  [ -s "$marker" ] || [ -n "$sent" ] || return 0
+  ui_say ""
+  ui_say "Copies that already left this Mac keep the previous (classical) wrapping:"
+  if [ -s "$marker" ]; then
+    repo="$(head -n1 "$marker" | tr -d '[:cntrl:]')"
+    ui_say "  Backed up to $repo — its history holds every secret stored when you ran backup${names:+; now stored: $names}"
+    ui_say "  Push a post-quantum copy now:  agent-secrets backup"
+  fi
+  [ -z "$sent" ] || ui_say "  Sent with share: $sent"
+  ui_say "Re-keying cannot reach those copies. Only rotating a secret at its provider (a new value, then"
+  ui_say "agent-secrets add NAME) retires an old copy."
+}
+
+# --- rekey ----------------------------------------------------------------------------------------------
+_rk_run() {
+  _rk_gate ""
+  _rk_preflight
+  ui_title "agent-secrets rekey"
+  if [ -e "$STAGE/swapped" ]; then
+    # Swapped in an earlier run; finish the tail (Keychain) and report again.
+    ui_ok "already re-keyed: $(_rk_class)"
+    local krc=0; _rk_keychain || krc=$?
+    _rk_grace_note
+    return "$krc"
+  fi
+  if [ ! -d "$STAGE" ] && _rk_live_is_pq; then
+    ui_ok "the store is already $(_rk_class) — nothing to do"
+    return 0
+  fi
+  if [ -s "$CFG/recovery.key" ]; then
+    agsec_die "your current recovery key is still on disk (its save was never proven). Finish that first, then re-run rekey. Nothing was changed." 1 "agent-secrets setup" "Run"
+  fi
+  ( umask 077; mkdir -p "$STAGE/pre" ); chmod 700 "$STAGE" "$STAGE/pre"
+  trap 'rm -f "$IDS" "$STAGE/.names"; printf "" | pbcopy 2>/dev/null || true' EXIT
+  [ -s "$STAGE/started" ] || date +%F >"$STAGE/started"
+  # Snapshot the public files and the ciphertext as they were before the rekey (audit, and rollback's
+  # record of the previous recovery key). Once: a resumed run must not snapshot a half-swapped state.
+  if [ ! -e "$STAGE/pre/.done" ]; then
+    local f
+    for f in secrets.env .sops.yaml age.pub recovery.pub; do
+      [ -e "$CFG/$f" ] && cp -p "$CFG/$f" "$STAGE/pre/$f"
+    done
+    : >"$STAGE/pre/.done"
+  fi
+  _rk_mint
+  local pub recpub ok bad
+  pub="$(tr -d '[:space:]' <"$STAGE/age.pub")"; recpub="$(tr -d '[:space:]' <"$STAGE/recovery.pub")"
+  [ "$(store_key_class "$pub")" = pq ] && [ "$(store_key_class "$recpub")" = pq ] \
+    || agsec_die "the staged keys are not post-quantum — nothing live was changed. Remove $STAGE and re-run: agent-secrets rekey"
+  _rk_ids || agsec_die "no readable key to decrypt the store with — run: agent-secrets doctor"
+  ok="$STAGE/age.key"; [ -s "$STAGE/recovery.key" ] && ok="$ok"$'\n'"$STAGE/recovery.key"
+  bad="$LEGACY"; cmp -s "$STAGE/age.key" "$(agsec_age_key_file)" || bad="$bad"$'\n'"$(agsec_age_key_file)"
+  _rk_stage "$pub,$recpub" "$STAGE/secrets.env" "$ok" "$bad" \
+    || agsec_die "could not stage a verified post-quantum copy of the store — nothing live was changed (staging kept in $STAGE). Re-run: agent-secrets rekey"
+  _rk_sops_cfg "$pub,$recpub" | agsec_atomic_write "$STAGE/.sops.yaml" 600
+  ui_ok "staged and verified: a post-quantum copy of your store (both new keys open it, the old ones don't)"
+  # The human gate, BEFORE any live change: prove the new recovery key is saved.
+  if [ -s "$STAGE/recovery.key" ]; then
+    _two_key_model "Your NEW keys (post-quantum), one job each:"
+    ui_say ""
+    ui_say "Your OLD recovery key still opens backups made before today. Keep it, and"
+    ui_say "relabel its entry: \"legacy X25519 — opens backups made before $(cat "$STAGE/started")\"."
+    _recovery_handoff "$STAGE/recovery.key" "agent-secrets rekey"
+    if [ -e "$STAGE/recovery.key" ]; then
+      agsec_die "not re-keyed: the new recovery key is not proven saved, so nothing live was changed. The staged keys are kept; re-running reuses them." 1 "agent-secrets rekey" "Resume with"
+    fi
+  fi
+  ui_say ""
+  ui_say "Swapping in the new keys…"
+  _rk_ids || true
+  ok="$STAGE/age.key"; bad="$LEGACY"; cmp -s "$STAGE/age.key" "$(agsec_age_key_file)" || bad="$bad"$'\n'"$(agsec_age_key_file)"
+  _rk_swap "$STAGE/age.key" "$pub" "$recpub" "$STAGE/secrets.env" "$ok" "$bad"
+  : >"$STAGE/swapped"
+  ui_ok "re-keyed: store, age.pub, recovery.pub and .sops.yaml are $(_rk_class)"
+  local krc=0; _rk_keychain || krc=$?
+  _rk_report_exposure
+  _rk_grace_note
+  return "$krc"
+}
+
+_rk_grace_note() {
+  ui_say ""
+  ui_say "Your previous key is kept at $LEGACY for a rollback:"
+  ui_say "  agent-secrets rekey --rollback"
+  ui_say "When you are sure (doctor is clean, run works), end the grace period:"
+  ui_say "  agent-secrets rekey --finish"
+}
+
+# --- --rollback -----------------------------------------------------------------------------------------
+# Back to the previous key set. Re-encrypts the CURRENT plaintext (so secrets added since the rekey are
+# kept) to the previous primary + the previous recovery key from the pre-rekey snapshot.
+_rk_rollback() {
+  _rk_gate --rollback
+  [ -e "$STAGE/swapped" ] && [ -s "$LEGACY" ] \
+    || agsec_die "no rekey to roll back (rollback works after a rekey and until rekey --finish). Nothing was changed."
+  _rk_preflight
+  ui_title "agent-secrets rekey --rollback"
+  trap 'rm -f "$IDS" "$STAGE/.names"' EXIT
+  local pub recpub="" recips ok bad
+  pub="$(_rk_pub "$LEGACY")"; [ -n "$pub" ] || agsec_die "cannot read the previous key at $LEGACY — nothing was changed"
+  [ -s "$STAGE/pre/recovery.pub" ] && recpub="$(tr -d '[:space:]' <"$STAGE/pre/recovery.pub")"
+  recips="$pub${recpub:+,$recpub}"
+  _rk_ids || agsec_die "no readable key to decrypt the store with — run: agent-secrets doctor"
+  ok="$LEGACY"; bad="$STAGE/age.key"
+  _rk_stage "$recips" "$STAGE/rollback.env" "$ok" "$bad" \
+    || agsec_die "could not stage a verified copy under the previous keys — nothing was changed"
+  MODE_SUFFIX=" --rollback"
+  _rk_swap "$LEGACY" "$pub" "$recpub" "$STAGE/rollback.env" "$ok" "$bad"
+  ui_ok "rolled back: the store is $(_rk_class) again, with every secret it held"
+  local krc=0; _rk_keychain || krc=$?
+  [ "$krc" -eq 0 ] || return "$krc"
+  rm -rf "$STAGE"; rm -f "$LEGACY"
+  ui_say ""
+  ui_say "Your OLD recovery key (the entry you relabelled legacy) is the one that counts again."
+  ui_say "The new post-quantum recovery key you saved opens nothing now; delete that entry."
+}
+
+# --- --finish -------------------------------------------------------------------------------------------
+_rk_finish() {
+  _rk_gate --finish
+  [ -e "$STAGE/swapped" ] || agsec_die "no finished rekey to close (run agent-secrets rekey first). Nothing was changed."
+  _rk_live_is_pq && [ "$(_rk_pub "$(agsec_age_key_file)")" = "$(tr -d '[:space:]' <"$(agsec_age_pub_file)")" ] \
+    || agsec_die "the live keys are not the re-keyed set ($(_rk_class)) — not deleting the previous key. Run: agent-secrets doctor"
+  ui_title "agent-secrets rekey --finish"
+  ui_say "This deletes the previous key ($LEGACY) and the staging area."
+  ui_say "Afterwards rekey --rollback is refused. Your saved OLD recovery key still opens old backups."
+  ui_confirm "Delete the previous key now?" n || agsec_canceled "kept the previous key; nothing was changed" "agent-secrets rekey --finish" "Finish later with"
+  rm -rf "$STAGE"; rm -f "$LEGACY"
+  ui_ok "rekey finished: previous key deleted; rollback is no longer possible"
+}
+
+case "$MODE" in
+  check)    _rk_check ;;
+  rekey)    _rk_run ;;
+  rollback) _rk_rollback ;;
+  finish)   _rk_finish ;;
+esac

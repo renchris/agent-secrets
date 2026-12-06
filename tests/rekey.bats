@@ -1,0 +1,320 @@
+#!/usr/bin/env bats
+# tests/rekey.bats — `rekey`: classical (X25519) store → post-quantum hybrid keys. Acceptance tests from
+# docs/research/post-quantum-rekey-design-2026-12-05.md §6. Synthetic HOME, throwaway keys, mock Keychain.
+bats_require_minimum_version 1.5.0
+load test_helper
+
+# The runner may itself sit in an agent session, which the mutating forms rightly refuse; the refusal
+# test sets CLAUDECODE=1 itself.
+unset CLAUDECODE CLAUDE_CODE CURSOR_AGENT CURSOR_TRACE_ID TERM_PROGRAM AGENT_SECRETS_NONINTERACTIVE
+
+SENTINEL="rekey-sentinel-value-4b1d"
+
+# A classical store as an existing install has it: two X25519 keys, the primary mirrored into the
+# (mock) Keychain, one secret. The OLD recovery key is kept outside the config dir, where a human's
+# password manager would hold it, so rollback can prove it opens the store again.
+_classical() {
+  export AGENT_SECRETS_LIB="$REPO_ROOT/lib"
+  # shellcheck source=/dev/null
+  . "$REPO_ROOT/lib/common.sh"; . "$REPO_ROOT/lib/keychain.sh"; . "$REPO_ROOT/lib/store.sh"
+  CFG="$(agsec_config_dir)"; mkdir -p "$CFG"
+  age-keygen -pq=false -o "$CFG/age.key" 2>/dev/null; chmod 600 "$CFG/age.key"
+  age-keygen -y "$CFG/age.key" 2>/dev/null >"$CFG/age.pub"
+  age-keygen -pq=false -o "$AGENT_SECRETS_HOME/old-recovery.key" 2>/dev/null
+  age-keygen -y "$AGENT_SECRETS_HOME/old-recovery.key" 2>/dev/null >"$CFG/recovery.pub"
+  kc_write_selector
+  store_init >/dev/null 2>&1
+  printf '%s' "$SENTINEL" | store_add API_TOKEN
+  kc_populate_stdin >/dev/null 2>&1
+  cp "$CFG/age.key" "$AGENT_SECRETS_HOME/old-primary.key"
+}
+
+# The confirm seam: answers come from a file. A capturing pbcopy records the recovery key it is handed
+# and, with RK_AUTOPASTE=1, appends it to the answer file — the human pasting it back from where they
+# saved it. RK_ON_COPY runs a command while the recovery gate is open.
+_answers() {
+  export AGSEC_CONFIRM_SRC="$AGENT_SECRETS_HOME/answers"
+  printf '%b' "$1" >"$AGSEC_CONFIRM_SRC"
+  mkdir -p "$AGENT_SECRETS_HOME/capbin"
+  cat >"$AGENT_SECRETS_HOME/capbin/pbcopy" <<'SH'
+#!/usr/bin/env bash
+v="$(cat)"; [ -n "$v" ] || exit 0
+case "$v" in AGE-SECRET-KEY-*)
+  printf '%s\n' "$v" >"$AGENT_SECRETS_HOME/captured.key"
+  [ -z "${RK_AUTOPASTE:-}" ] || printf '%s\n' "$v" >>"$AGSEC_CONFIRM_SRC"
+  [ -z "${RK_ON_COPY:-}" ] || bash -c "$RK_ON_COPY" </dev/null ;;
+esac
+exit 0
+SH
+  chmod +x "$AGENT_SECRETS_HOME/capbin/pbcopy"
+  export PATH="$AGENT_SECRETS_HOME/capbin:$PATH"
+}
+
+rk() { bash "$REPO_ROOT/bin/agent-secrets" rekey "$@"; }
+
+# sha256 of every file under the config dir: "nothing changed" means this is identical.
+_snap() { (cd "$CFG" && find . -type f ! -path './.store.lock/*' -print0 | sort -z | xargs -0 shasum -a 256); }
+# "<total> <post-quantum>" recipients recorded in a sops file.
+_count() {
+  printf '%s %s\n' "$(grep -c '^sops_age__list_[0-9]*__map_recipient=' "$1")" \
+    "$(grep -c '^sops_age__list_[0-9]*__map_recipient=age1pq1' "$1")"
+}
+# Names a key file alone decrypts from the store (no Keychain, no other key).
+_names_with() {
+  env -u SOPS_AGE_KEY_CMD -u SOPS_AGE_KEY SOPS_AGE_KEY_FILE="$1" \
+    sops -d --input-type dotenv --output-type dotenv "$CFG/secrets.env" 2>/dev/null | sed -n 's/=.*//p'
+}
+_kc_pub() {
+  security find-generic-password -s "$AGENT_SECRETS_KC_SERVICE" -w 2>/dev/null | age-keygen -y 2>/dev/null
+}
+
+@test "rekey: --help prints usage and changes nothing; help --json lists it; rotate stays reserved" {
+  _classical
+  local before; before="$(_snap)"
+  run rk --help
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Usage:"*"agent-secrets rekey"* ]] || return 1
+  [ "$(_snap)" = "$before" ]
+  run bash -c "bash '$REPO_ROOT/bin/agent-secrets' help --json | jq -e '[.commands[].name] | index(\"rekey\") != null'"
+  [ "$status" -eq 0 ]
+  run bash "$REPO_ROOT/bin/agent-secrets" rotate
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"v0.2"* ]] || return 1
+}
+
+@test "rekey: refused in an agent session and without a terminal, nothing changed; --check works headless" {
+  _classical
+  _answers 'y\n'
+  local before; before="$(_snap)"
+  run env CLAUDECODE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"agent session"* ]] || return 1
+  [[ "$output" == *"agent-secrets rekey"* ]] || return 1
+  # A plain file is not a terminal once the test seam is off.
+  run env -u AGSEC_TEST_CONFIRM bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"interactive terminal"* ]] || return 1
+  [ "$(_snap)" = "$before" ]
+  [ ! -e "$CFG/.rekey" ]
+  run env CLAUDECODE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey --check
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"classical (2/2)"* ]] || return 1
+  [ "$(_snap)" = "$before" ]
+}
+
+@test "rekey: happy path — both keys post-quantum, same plaintext, old key out, saved recovery key in, names-only" {
+  _classical
+  _answers 'y\n'
+  local plain_before; plain_before="$(_names_with "$CFG/age.key" | shasum)"
+  run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -eq 0 ]
+  [ "$(_count "$CFG/secrets.env")" = "2 2" ]
+  grep -q 'age1pq1' "$CFG/.sops.yaml"
+  [ "$(grep -c '^age1pq1' "$CFG/age.pub")" -eq 1 ]
+  [ "$(grep -c '^age1pq1' "$CFG/recovery.pub")" -eq 1 ]
+  [ "$(grep -c '^AGE-SECRET-KEY-PQ-1' "$CFG/age.key")" -eq 1 ]
+  [ "$(grep -c '^AGE-SECRET-KEY-' "$CFG/age.key")" -eq 1 ]          # never two identities in age.key
+  [ "$(_names_with "$CFG/age.key" | shasum)" = "$plain_before" ]
+  [ -z "$(_names_with "$AGENT_SECRETS_HOME/old-primary.key")" ]      # the old primary opens nothing
+  [ -z "$(_names_with "$AGENT_SECRETS_HOME/old-recovery.key")" ]
+  grep -q '^AGE-SECRET-KEY-PQ-1' "$AGENT_SECRETS_HOME/captured.key"
+  [ "$(_names_with "$AGENT_SECRETS_HOME/captured.key" | grep -c API_TOKEN)" -eq 1 ]   # the saved recovery key alone
+  [ ! -e "$CFG/recovery.key" ] && [ ! -e "$CFG/.rekey/recovery.key" ]
+  cmp -s "$CFG/age.key.legacy" "$AGENT_SECRETS_HOME/old-primary.key"
+  # Names-only: no key line and no value anywhere in what the human saw.
+  [[ "$output" != *"AGE-SECRET-KEY-"* ]] || return 1
+  [[ "$output" != *"$SENTINEL"* ]] || return 1
+  # The Keychain mirror is the new key.
+  [ "$(_kc_pub)" = "$(cat "$CFG/age.pub")" ]
+}
+
+@test "rekey: a wrong paste or a declined save changes nothing live, and the re-run reuses the staged keys" {
+  _classical
+  local before rec1; before="$(_snap)"
+  _answers 'y\nAGE-SECRET-KEY-1WRONG\nAGE-SECRET-KEY-1WRONGAGAIN\n'
+  run rk
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"not proven saved"* ]] || return 1
+  [ "$(_snap | grep -v '\./\.rekey/')" = "$(printf '%s\n' "$before" | grep -v '\./\.rekey/')" ]
+  rec1="$(cat "$CFG/.rekey/recovery.pub")"
+  _answers 'n\n'
+  run rk
+  [ "$status" -eq 1 ]
+  [ "$(_snap | grep -v '\./\.rekey/')" = "$(printf '%s\n' "$before" | grep -v '\./\.rekey/')" ]
+  [ "$(cat "$CFG/.rekey/recovery.pub")" = "$rec1" ]
+  _answers 'y\n'
+  run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -eq 0 ]
+  [ "$(tr -d '[:space:]' <"$CFG/recovery.pub")" = "$rec1" ]      # the key first shown is the one kept
+}
+
+@test "rekey: a stray third classical recipient is dropped — exactly two post-quantum recipients" {
+  _classical
+  age-keygen -pq=false -o "$AGENT_SECRETS_HOME/stray.key" 2>/dev/null
+  local recips; recips="$(cat "$CFG/age.pub"),$(cat "$CFG/recovery.pub"),$(age-keygen -y "$AGENT_SECRETS_HOME/stray.key" 2>/dev/null)"
+  _store_decrypt 2>/dev/null | sops --config /dev/null encrypt --input-type dotenv --output-type dotenv \
+    --filename-override secrets.env --age "$recips" >"$CFG/s.tmp"
+  mv "$CFG/s.tmp" "$CFG/secrets.env"
+  [ "$(_count "$CFG/secrets.env")" = "3 0" ]
+  _answers 'y\n'
+  run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -eq 0 ]
+  [ "$(_count "$CFG/secrets.env")" = "2 2" ]
+  [ -z "$(_names_with "$AGENT_SECRETS_HOME/stray.key")" ]
+}
+
+@test "rekey: an encrypt failure fails closed — live store identical, no value in any file" {
+  _classical
+  local real; real="$(command -v sops)"
+  mkdir -p "$AGENT_SECRETS_HOME/sopsbin"
+  printf '#!/usr/bin/env bash\nfor a; do [ "$a" = encrypt ] && exit 1; done\nexec "%s" "$@"\n' "$real" \
+    >"$AGENT_SECRETS_HOME/sopsbin/sops"
+  chmod +x "$AGENT_SECRETS_HOME/sopsbin/sops"
+  local before; before="$(_snap)"
+  _answers 'y\n'
+  run env PATH="$AGENT_SECRETS_HOME/sopsbin:$PATH" RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"nothing live was changed"* ]] || return 1
+  [ "$(_snap | grep -v '\./\.rekey/')" = "$(printf '%s\n' "$before" | grep -v '\./\.rekey/')" ]
+  run grep -rlF "$SENTINEL" "$CFG"
+  [ "$status" -eq 1 ]
+}
+
+# Crash windows: SIGKILL right after the key-file swap, then right after the public-key swap.
+_crash_and_resume() {  # POINT
+  _classical
+  _answers 'y\n'
+  run env RK_AUTOPASTE=1 AGSEC_TEST_REKEY_CRASH="$1" bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -eq 137 ] || { echo "crash at $1 did not happen: $status"; return 1; }
+  run bash "$REPO_ROOT/bin/agent-secrets" run -- printenv API_TOKEN
+  [ "$status" -eq 0 ] && [ "$output" = "$SENTINEL" ] || { echo "run after crash at $1: $status"; return 1; }
+  run bash -c "printf v | bash '$REPO_ROOT/bin/agent-secrets' add AFTER_CRASH"
+  case "$(_count "$CFG/secrets.env")" in "2 0"|"2 2") : ;; *) echo "mixed after add: $(_count "$CFG/secrets.env")"; return 1 ;; esac
+  _answers ''
+  run rk
+  [ "$status" -eq 0 ] || { echo "resume after crash at $1: $output"; return 1; }
+  [ "$(_count "$CFG/secrets.env")" = "2 2" ]
+  [ "$(_names_with "$CFG/age.key" | grep -c API_TOKEN)" -eq 1 ]
+  [ "$(_kc_pub)" = "$(cat "$CFG/age.pub")" ]
+}
+@test "rekey: a crash right after the key-file swap resumes; reads work and add never mixes classes" {
+  _crash_and_resume key
+}
+@test "rekey: a crash right after the public-key swap resumes; an add in between finishes the move" {
+  _crash_and_resume pub
+  [ "$(_names_with "$CFG/age.key" | grep -c AFTER_CRASH)" -eq 1 ]
+}
+
+@test "rekey: a secret added while the recovery gate is open survives the swap (compare-and-swap)" {
+  _classical
+  _answers 'y\n'
+  run env RK_AUTOPASTE=1 RK_ON_COPY="printf conc | bash '$REPO_ROOT/bin/agent-secrets' add CONCURRENT" \
+    bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -eq 0 ]
+  [ "$(_count "$CFG/secrets.env")" = "2 2" ]
+  [ "$(_names_with "$CFG/age.key" | grep -c CONCURRENT)" -eq 1 ]
+  [ "$(_names_with "$CFG/age.key" | grep -c API_TOKEN)" -eq 1 ]
+}
+
+@test "rekey: an already post-quantum store is a no-op" {
+  setup_store
+  CFG="$(agsec_config_dir)"
+  local key; key="$(shasum "$CFG/age.key")"
+  _answers ''
+  run rk
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"already post-quantum"* ]] || return 1
+  [ "$(shasum "$CFG/age.key")" = "$key" ]
+  [ ! -e "$CFG/.rekey" ]
+}
+
+@test "rekey: refused with an old sops, or with a recovery key still on disk — nothing changed" {
+  _classical
+  local real before; real="$(command -v sops)"; before="$(_snap)"
+  mkdir -p "$AGENT_SECRETS_HOME/sopsbin"
+  printf '#!/usr/bin/env bash\n[ "$1" = --version ] && { echo "sops 3.11.0 (latest)"; exit 0; }\nexec "%s" "$@"\n' "$real" \
+    >"$AGENT_SECRETS_HOME/sopsbin/sops"
+  chmod +x "$AGENT_SECRETS_HOME/sopsbin/sops"
+  _answers 'y\n'
+  run env PATH="$AGENT_SECRETS_HOME/sopsbin:$PATH" bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"3.11.0"* ]] || return 1
+  [ "$(_snap)" = "$before" ]
+  cp "$AGENT_SECRETS_HOME/old-recovery.key" "$CFG/recovery.key"
+  before="$(_snap)"
+  run rk
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"agent-secrets setup"* ]] || return 1
+  [ "$(_snap)" = "$before" ]
+}
+
+@test "rekey: afterwards age.key derives one public key, and add works from a cwd with a foreign .sops.yaml" {
+  _classical
+  _answers 'y\n'
+  run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -eq 0 ]
+  [ "$(age-keygen -y "$CFG/age.key" 2>/dev/null | wc -l | tr -d ' ')" -eq 1 ]
+  mkdir -p "$AGENT_SECRETS_HOME/proj"
+  printf 'creation_rules:\n  - path_regex: nothing-matches$\n    age: age1nothing\n' >"$AGENT_SECRETS_HOME/proj/.sops.yaml"
+  run bash -c "cd '$AGENT_SECRETS_HOME/proj' && printf v | bash '$REPO_ROOT/bin/agent-secrets' add FROM_PROJECT"
+  [ "$status" -eq 0 ]
+  [ "$(_count "$CFG/secrets.env")" = "2 2" ]
+}
+
+@test "rekey: --rollback keeps later secrets and restores the old keys; after --finish it is refused" {
+  _classical
+  _answers 'y\n'
+  run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -eq 0 ]
+  printf 'post' | store_add POST
+  _answers ''
+  run rk --rollback
+  [ "$status" -eq 0 ]
+  [ "$(_count "$CFG/secrets.env")" = "2 0" ]
+  [ "$(_names_with "$CFG/age.key" | grep -c POST)" -eq 1 ]
+  [ "$(_names_with "$AGENT_SECRETS_HOME/old-recovery.key" | grep -c POST)" -eq 1 ]
+  [ "$(_kc_pub)" = "$(cat "$CFG/age.pub")" ]
+  [ ! -e "$CFG/.rekey" ] && [ ! -e "$CFG/age.key.legacy" ]
+  # Again, then finish: declined keeps the previous key (130); accepted deletes it and ends rollback.
+  _answers 'y\n'
+  run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -eq 0 ]
+  _answers 'n\n'
+  run rk --finish
+  [ "$status" -eq 130 ]
+  [ -e "$CFG/age.key.legacy" ]
+  _answers 'y\n'
+  run rk --finish
+  [ "$status" -eq 0 ]
+  [ ! -e "$CFG/age.key.legacy" ] && [ ! -e "$CFG/.rekey" ]
+  run rk --rollback
+  [ "$status" -eq 1 ]
+  [ "$(_count "$CFG/secrets.env")" = "2 2" ]
+}
+
+@test "rekey: the report names secrets that left under the old keys (backup, share), never a value" {
+  _classical
+  printf 'me/agent-secrets-store\n' >"$CFG/backup-repo"
+  printf 'v' | store_add SHARED_ONE
+  store_manifest_set_sharing SHARED_ONE shared_with="sha256:abc" shared_at="2026-12-01" direction="sent"
+  _answers 'y\n'
+  run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"me/agent-secrets-store"* ]] || return 1
+  [[ "$output" == *"Sent with share: SHARED_ONE"* ]] || return 1
+  [[ "$output" == *"rotating a secret at its provider"* ]] || return 1
+  [[ "$output" != *"$SENTINEL"* ]] || return 1
+}
+
+@test "rekey: setup afterwards mints nothing and starts no recovery handoff" {
+  _classical
+  _answers 'y\n'
+  run env RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -eq 0 ]
+  local key; key="$(shasum "$CFG/age.key")"
+  run bash "$REPO_ROOT/bin/agent-secrets" setup --headless --no-discovery
+  [ "$(shasum "$CFG/age.key")" = "$key" ]
+  [[ "$output" == *"not minting a second one"* ]] || return 1
+  [[ "$output" != *"RECOVERY key"* ]] || return 1
+  [ "$(_count "$CFG/secrets.env")" = "2 2" ]
+}

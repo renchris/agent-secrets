@@ -50,9 +50,9 @@ load mode_matrix
   [[ "$output" != *"separator is REQUIRED"* ]] || return 1   # did not fall into run's help
 }
 
-@test "help --json is a valid manifest with all 11 commands" {
+@test "help --json is a valid manifest with all 12 commands" {
   # top-level "agent-secrets" + 10 verbs (setup add list run doctor uninstall share receive pubkey backup)
-  run bash -c "bash '$REPO_ROOT/bin/agent-secrets' help --json | jq -e '.tool==\"agent-secrets\" and (.commands|length==11)'"
+  run bash -c "bash '$REPO_ROOT/bin/agent-secrets' help --json | jq -e '.tool==\"agent-secrets\" and (.commands|length==12)'"
   [ "$status" -eq 0 ]
 }
 

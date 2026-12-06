@@ -221,9 +221,12 @@ _check_key_class() {
   elif [ "$pq" -gt 0 ]; then
     _row store ok "key class" "post-quantum (hybrid ML-KEM-768 + X25519)"
   else
-    # Informational until an attended re-key exists: nothing on this Mac is at risk from it, but a copy
+    # Informational: nothing on this Mac is at risk from it. `rekey` moves the store (attended), but a copy
     # that already left (backup repo, share blob) stays X25519-wrapped whatever happens here later.
-    _row store ok "key class" "classical (X25519) — for anything already backed up or shared, only rotating it at the provider retires those copies" optional
+    _row store ok "key class" "classical (X25519) — move to post-quantum in a terminal; for anything already backed up or shared, only rotating it at the provider retires those copies" optional "agent-secrets rekey"
+  fi
+  if [ -e "$(agsec_config_dir)/age.key.legacy" ]; then
+    _row store attn "previous key" "kept after a rekey so --rollback works; delete it once all is well" optional "agent-secrets rekey --finish"
   fi
   pub="$(tr -d '[:space:]' <"$(agsec_age_pub_file)" 2>/dev/null)" || pub=""
   if [ -n "$pub" ] && ! store_recorded_recipients | grep -qxF -- "$pub"; then

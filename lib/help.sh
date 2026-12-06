@@ -11,7 +11,7 @@
 # derives each flag's type and value_hint from it. Every example must pass the AGSEC_PARSE_ONLY seam
 # (tests/help.bats).
 
-AGSEC_VERBS="setup add list run doctor uninstall share receive pubkey backup"
+AGSEC_VERBS="setup add list run doctor uninstall share receive pubkey backup rekey"
 
 agsec_help_spec() {
   # NOTE: keep this the ONLY place command facts live; both renderers below read it.
@@ -177,6 +177,22 @@ backup	exit	1	no store, gh missing or not authenticated, a public repo, couldn't
 backup	exit	2	usage error, or creating the repo non-interactively without --yes
 backup	exit	130	canceled at the create-repo confirm (nothing was created)
 backup	namesonly	only ciphertext + public keys leave the Mac; the age private key and every secret value stay put
+rekey	synopsis	agent-secrets rekey [--check | --rollback | --finish]
+rekey	summary	Move your store to post-quantum keys. A human at a terminal; --check is read-only.
+rekey	desc	Replaces both keys (primary and recovery) with post-quantum hybrid keys (age1pq1…, ML-KEM-768 + X25519) and re-encrypts the store to exactly that pair. Nothing live changes until you have proven the NEW recovery key is saved (the same paste-back as setup); a declined or interrupted run keeps its staged keys and a re-run reuses them, never minting again. The swap runs under the store lock and is safe to resume after a crash. The previous key is kept as age.key.legacy so --rollback works until --finish. Copies that already left this Mac (backup history, share blobs) keep the old wrapping; rekey lists them by name, and only rotating a secret at its provider retires such a copy. Refuses inside an agent session and without an interactive terminal; --check works anywhere.
+rekey	flag	--check	read-only: print the store's key class and whether a rekey is needed, staged or done (safe in an agent session)
+rekey	flag	--rollback	after a rekey and before --finish: return to the previous keys; secrets added since are kept
+rekey	flag	--finish	end the grace period: delete the previous key and the staging area (rollback is then refused)
+rekey	example	agent-secrets rekey --check	key class: classical (2/2) — and what to do next
+rekey	example	agent-secrets rekey	in a terminal: stage new keys, save the new recovery key, swap
+rekey	example	agent-secrets rekey --finish	after a rekey, once doctor is clean: delete the previous key
+rekey	reads	~/.config/secrets/{secrets.env,age.key,age.pub,recovery.pub,manifest.toml,backup-repo}
+rekey	writes	~/.config/secrets/{age.key,age.key.legacy,age.pub,recovery.pub,.sops.yaml,secrets.env,.rekey/}; the login Keychain item agent-age-key
+rekey	exit	0	re-keyed, already post-quantum, rolled back, finished, or (--check) reported
+rekey	exit	1	refused (agent session, no terminal, old age/sops, a recovery key still on disk), the new recovery key not proven saved, or a step failed; nothing live changes before the swap
+rekey	exit	2	usage error
+rekey	exit	130	canceled at the --finish confirm (the previous key is kept)
+rekey	namesonly	keys move file to file and through the clipboard and a hidden read only; output names secrets, never a value or key
 SPEC
 }
 
@@ -321,7 +337,7 @@ agsec_help_render() {
     # Grouped by task; every verb in AGSEC_VERBS appears exactly once (tests/help.bats).
     local grp v s
     for grp in "Get started:setup doctor uninstall" "Secrets:add list run" \
-               "Share:share receive pubkey" "Back up:backup"; do
+               "Share:share receive pubkey" "Back up:backup" "Keys:rekey"; do
       printf '  %s\n' "${grp%%:*}:"
       for v in ${grp#*:}; do
         s="$(printf '%s\n' "$spec" | awk -F'\t' -v v="$v" '$1==v && $2=="summary"{print $3}')"
