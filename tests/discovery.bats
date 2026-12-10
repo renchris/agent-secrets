@@ -129,6 +129,16 @@ _load_disc() {
   [ "$(agsec_discovery_status_key claude | cut -f2)" = tampered ]
 }
 
+# Under pipefail an early-exit match (grep -q) SIGPIPEs the printf writer once the block passes the pipe
+# buffer (~64 KB), and a block carrying a hidden character read as clean. 200 KB of padding makes that certain.
+@test "HC2: a hidden character at the top of a block padded past 64 KB is still detected" {
+  _load_disc
+  local block
+  block="$(printf '\xe2\x80\xaeNames\n'; head -c 200000 /dev/zero | tr '\0' x)"
+  _disc_has_hidden_unicode "$block"
+  ! _disc_has_hidden_unicode "$(head -c 200000 /dev/zero | tr '\0' x)" || return 1
+}
+
 @test "HC2: an integrity-valid but OLDER-version block is STALE (benign), not tampered" {
   _load_disc
   mkdir -p "$AGENT_SECRETS_HOME/.claude"

@@ -112,6 +112,19 @@ _load_manifest() {
   [ ! -f "$rc" ]                                              # orphan removed (only our block was in it)
 }
 
+# Under pipefail an early-exit blank check (grep -q) kills the printf writer with SIGPIPE once the content
+# passes the pipe buffer (~64 KB), and the file reads as blank. 200 KB of user content makes that certain.
+@test "rollback keeps a tool-CREATED rc file that now holds over 64 KB of the user's content" {
+  _load_manifest
+  local rc="$AGENT_SECRETS_HOME/.zshenv-created-big"
+  manifest_pathblock_install "$rc" "agent-secrets" 'export PATH="$HOME/bin:$PATH"'
+  { printf 'export EDITOR=vim\n'; head -c 200000 /dev/zero | tr '\0' x; printf '\n'; } >>"$rc"
+  manifest_rollback >/dev/null
+  [ -f "$rc" ]                                                # kept: it holds the user's content
+  run grep -c 'EDITOR=vim' "$rc"; [ "$output" -eq 1 ]
+  run grep -c 'HOME/bin' "$rc"; [ "$output" -eq 0 ]          # our block stripped
+}
+
 @test "rollback keeps a PRE-EXISTING rc file, stripping only our block" {
   export AGENT_SECRETS_LIB="$REPO_ROOT/lib"
   # shellcheck source=/dev/null
