@@ -236,10 +236,11 @@ agsec_discovery_status_key() {
 # Backdoor / ATLAS AML-CS0041 class where hidden Unicode makes a block say one thing to a human reviewer
 # and another to the agent. Byte-level (LC_ALL=C) match on the UTF-8 encodings of U+202A-202E,
 # U+2066-2069, U+200B-200F, U+FEFF. Returns 0 if any is present. (Em-dash U+2014 / middot U+00B7 used in
-# our own render do NOT match these ranges.) grep reads to EOF (>/dev/null, not -q): under pipefail, -q's
-# early exit SIGPIPEs printf on a block past the pipe buffer (~64 KB) and a match would read as clean.
+# our own render do NOT match these ranges.) A here-string, not `printf | grep -q`: under pipefail an
+# early-exit grep SIGPIPEs the writer on a block past the pipe buffer (~64 KB) and a match read as clean
+# (GNU grep exits early even without -q when stdout is /dev/null, so the writer itself has to go).
 _disc_has_hidden_unicode() {
-  printf '%s' "$1" | LC_ALL=C grep -E $'\xe2\x80[\xaa-\xae]|\xe2\x81[\xa6-\xa9]|\xe2\x80[\x8b-\x8f]|\xef\xbb\xbf' >/dev/null
+  LC_ALL=C grep -qE $'\xe2\x80[\xaa-\xae]|\xe2\x81[\xa6-\xa9]|\xe2\x80[\x8b-\x8f]|\xef\xbb\xbf' <<<"$1"
 }
 
 # Extract the body BETWEEN our markers (either style) from a shared file; empty if no block.

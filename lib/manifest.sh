@@ -421,10 +421,11 @@ _manifest_rb_pathblock() {
   [ -f "$file" ] || return 3
   stripped="$(_manifest_strip_block "$file" "$marker")"
   # If WE created this file and only blank lines remain after stripping our block, remove it — don't
-  # leave an orphaned empty ~/.zshenv / ~/.claude/CLAUDE.md (the "zero tool residue" claim). grep reads to
-  # EOF (>/dev/null, not -q): under pipefail, -q's early exit SIGPIPEs printf on content past the pipe buffer
-  # (~64 KB) and a file full of the user's content would read as blank and be deleted.
-  if [ "$created" = true ] && ! printf '%s' "$stripped" | LC_ALL=C grep '[^[:space:]]' >/dev/null; then
+  # leave an orphaned empty ~/.zshenv / ~/.claude/CLAUDE.md (the "zero tool residue" claim). A here-string,
+  # not `printf | grep -q`: under pipefail an early-exit grep SIGPIPEs the writer on content past the pipe
+  # buffer (~64 KB) and a file full of the user's content read as blank and was deleted. GNU grep exits
+  # early even without -q when stdout is /dev/null, so only removing the writer fixes it everywhere.
+  if [ "$created" = true ] && ! LC_ALL=C grep -q '[^[:space:]]' <<<"$stripped"; then
     rm -f "$file" || { agsec_receipt_bad "could not remove tool-created: $file"; return 1; }
     agsec_receipt "removed tool-created: $file"
     rmdir "$(dirname "$file")" 2>/dev/null || true   # drop a now-empty tool-created dir (e.g. ~/.claude)
