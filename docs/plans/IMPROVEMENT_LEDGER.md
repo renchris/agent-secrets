@@ -1,0 +1,130 @@
+---
+status: open
+---
+
+# Improvement ledger — agent-secrets
+
+The dedup record for `/exhaust-improvements` and any other review pass. **Read the Pass log first:**
+it says what each lens covered, at which commit, and what it did not. A row in the rejected table is
+not raised again without new evidence; a row in the open table is known work, not a new finding.
+
+This repository is public. An unfixed security finding is never written here: the open table counts
+them and the maintainer holds the detail privately until the fix lands, when the row moves to the
+landed table with its commit.
+
+## Pass log
+
+| Date | Scanned sha | Lenses run | Security-lens enumeration | NOT covered |
+|---|---|---|---|---|
+| 2026-12-10 | `c922266` | A (by hand), C, D, F, G, H, K attempted. B, E, I, J not applicable (no React or Next.js: `package.json` has one dev dependency, `beautiful-mermaid`) | **G Cloudflare security-audit: partial** over the whole repository (24 coverage units: 15 covered, 5 candidate, 4 deferred; its critics and independent verifiers did not run). **H Codex Security: partial** over the whole repository (12 surfaces; deferrals `deferred_dispatcher_unread`, `deferred_line_by_line`). **K GPT-6-Astra: none** (all 5 shards stopped by the vendor's safeguard before review). **D** first-principles review: whole repository, 18 files in full, the rest by grep. | `bin/agent-secrets` (read by no lens: a permission rule denies the path). Line-by-line reads of `install.sh`, `cmd/setup.sh`, `cmd/rekey.sh:260-618`, `cmd/doctor.sh`, `lib/manifest.sh`, `lib/help.sh`. `scripts/`. `tests/` beyond isolation checks. Dependency advisories for age, sops, jq. Rekey crash interleavings. A local full run of the bats suite (CI run 47680395035 is green on this sha). |
+
+**What this means for the next pass.** No security lens has a complete enumeration of this repository,
+so G, H and K run **full** again (a delta needs a complete enumeration by the same tool). The cheap
+lenses (C) re-run whole. Lens A reconciles against this file and `docs/plans/`.
+
+Report for this pass: [`EXHAUST_IMPROVEMENTS_2026-12-10.md`](EXHAUST_IMPROVEMENTS_2026-12-10.md).
+
+## Landed
+
+| Date | Commit | What | Found by |
+|---|---|---|---|
+| — | — | none yet from this pass; pass 4 fills this table | — |
+
+## Open
+
+**12 open findings are held privately** (security or privacy in character; 3 of them wait on a
+maintainer decision because they touch how secrets are encrypted, injected or allowed out).
+
+Open and public (verified real, not security findings):
+
+| # | Where | What | Class | Found by |
+|---|---|---|---|---|
+| L1 | `lib/manifest.sh:425` | `uninstall`'s blank check misreads a tool-created file over about 64 KB as blank under `pipefail` and deletes it | mechanical, land now | A, F |
+| L2 | `docs/FAQ.md:59` | internal-mirror instructions name `v0.1.1`; `install.sh` fetches `v0.1.4` | doc-truth, land now | A |
+| L3 | `SECURITY.md:102`, `README.md:358` | "`setup` offers to arm the canary": the offer was removed | doc-truth, land now | F |
+| L4 | `SECURITY.md:60-61` vs `:177` | "prompt-locked" and "prompt-free" describe the same Keychain custody | doc-truth, land now | F |
+| L5 | `lib/help.sh:63` | `add` help says "upserts … rotate_by"; the row is written once | doc-truth, land now | F |
+| L6 | `lib/help.sh:92-94` | `run` exit codes omit the undecryptable-store case | doc-truth, land now | F |
+| L7 | `lib/store.sh:373-383` | `store_add_multiline` has no caller and a stale comment | dead code, land now | F |
+| L8 | `lib/discovery.sh:48` | a comment mentions an MCP server that is not shipped | doc-truth, land now | F |
+| L9 | six files in `docs/plans/` | status headers contradict their own status logs (list in the report) | doc-truth, land now | A |
+| Q1 | `lib/manifest.sh:45`, `:57-64`, `:329-341` | stale `file` records after an upgrade can remove a restored user file on `uninstall`; `sha256` and `mode` are never read | behavioral | F |
+| Q2 | `lib/manifest.sh:33-46` | install-manifest append has no lock; a concurrent `add ANTHROPIC_API_KEY` can lose a record | behavioral, low | F |
+| Q3 | `lib/store.sh:386-393` | `rotate_by` is never refreshed on re-add | behavioral | F |
+| Q4 | `cmd/receive.sh:199-202`, `cmd/share.sh:225-228` | inert `\|\| true` around the manifest sharing update; `receive` can exit 1 after storing | behavioral | F |
+| Q5 | `cmd/smoke.sh:44-47` | weekly smoke alerts when no `ANTHROPIC_API_KEY` is stored, a designed state | behavioral | F |
+| Q6 | `cmd/doctor.sh:510-512` | gate (e) says "active" when `run` will skip the proxy | behavioral, low | F |
+| Q7 | `lib/discovery.sh:250-255` | a CRLF save reads as "TAMPERED" | behavioral, low | F |
+| Q8 | `cmd/backup.sh:109-112` | `manifest.toml` is pushed and never restored | decide | F |
+| Q9 | `install.sh:127` | `cli-conventions.md` B12.1: POSIX re-fetch has no `-o` and no time budget | plan-open | A |
+
+## Plan status (reconciled by content on 2026-12-10)
+
+| Plan | Status | Note |
+|---|---|---|
+| `AGENT_ENTRYPOINT_HEADLESS.md` | landed | header still says the `v0.1.3` release is pending |
+| `cli-conventions.md` | partly open | waves A and B landed; wave C landed its decision-free part; the rest waits on its decisions D1 to D26; B12.1 is open and not decision-gated |
+| `colleague-sharing-v0.2-plan.md` | landed | — |
+| `FINAL_ONBOARDING.md` | landed | — |
+| `harness-agnostic-discovery-plan.md` | landed | Phase 0 table stale; the MCP wave was dropped by design |
+| `ONBOARDING_UX_REBUILD.md` | landed | — |
+| `ONE_COMMAND_SETUP_V2.md` | landed | names `tests/one_command.exp`; shipped as `.bats` |
+| `post-quantum-keys-plan.md` | landed | four carried items stay carried by the plan's own decision; frontmatter stale |
+| `v0.1-audit-findings.md` | landed | all 49 closed; header stale |
+| `v0.1-remediation-plan.md` | landed | phase headers stale |
+
+## Rejected, by design, or duplicate (do NOT re-surface without new evidence)
+
+Verdicts: BD by design · FP false positive · DUP duplicate of an item a plan already adjudicated ·
+LV low value (true, not worth a change).
+
+| # | Where | Claim | Verdict | Why |
+|---|---|---|---|---|
+| R1 | `lib/store.sh:506-512` | `run` injects every stored entry into the child | BD | whole-store injection is the design (`SECURITY.md` § The honest ceiling) |
+| R2 | `cmd/add.sh:24-26` | `add` accepts any environment-variable name | BD | the name comes from the local user; reserved names are plan item F9 |
+| R3 | `cmd/receive.sh:164-165` | `-y` skips the collision confirm | FP | under `--yes-i-reviewed` a collision is a hard refusal |
+| R4 | `lib/store.sh:325` | `store_add` arms no EXIT trap | BD | every failure path between the temp file and the shred cleans up and unlocks; signals are trapped |
+| R5 | `lib/store.sh:144` | `_store_shred` is a plain `rm` | BD | adjudicated in `v0.1-audit-findings.md`; FileVault gives the erasure |
+| R6 | `lib/store.sh:320` | every `add` stages the whole store as a `0600` plaintext temp file | BD | the documented add design (`lib/store.sh:268-269`) |
+| R7 | `lib/common.sh:513-515` | the store lock is stolen only when its pid is dead | BD | the planned staleness rule |
+| R8 | `lib/store.sh:311-319` | the leftover sweep runs only after the lock is taken | BD | sweeping without the lock would race a live `add` |
+| R9 | `cmd/doctor.sh:287-289` | `doctor` hides the leftover row while the lock pid is alive | BD | a live `add` owns that file; decided in the post-quantum review |
+| R11 | `cmd/receive.sh:173-184` | `receive` keeps a copy of the age key on disk until exit | BD | the copy is removed right after decryption, not at exit |
+| R12 | `cmd/receive.sh:177-197` | the decrypted value stays on disk until exit | BD | removed right after `store_add`; the `0600` temp is the documented design |
+| R13 | `cmd/receive.sh:119-121` | a SIGKILL leaves `receive`'s temp files for up to 10 minutes | BD | documented decision; the next `receive` and `doctor` sweep them |
+| R14 | `cmd/receive.sh:174` | pipe the key into `age` to avoid the copy | LV | possible, small gain |
+| R15 | `lib/manifest.sh:37-45` | the install-manifest append takes no lock | BD | scope documented in the plan (the concurrent-`add` case is open row Q2) |
+| R16 | `install.sh:783` | the installer lock covers only installer runs | BD | documented scope |
+| R17 | `cmd/setup.sh:66`, `:111` | first-time `setup` takes no lock; two parallel headless setups collide | DUP | recorded in the plan; only a 0-byte key file is ever deleted |
+| R18 | `cmd/setup.sh:118` | that race leaves a `recovery.pub` that does not match `recovery.key` | FP | `recovery.pub` is derived from the key in the same run |
+| R19 | `lib/recovery.sh:33` | the recovery handoff does not check the key against `recovery.pub` | LV | true; the recipient check runs elsewhere |
+| R20 | `cmd/rekey.sh:288-315` | a crash mid-swap under file custody takes the store offline until a human resumes | BD | the resumable swap is the design; `doctor` reports it |
+| R21 | `cmd/rekey.sh:461` | the Keychain is rewritten last, outside the lock | BD | deliberate ordering; `doctor` flags the lag |
+| R22 | `cmd/rekey.sh:143-147` | `rekey --check` deletes `.rekey/.names` in its exit trap | LV | needs a `--check` during a live rekey |
+| R23 | `cmd/rekey.sh:274-276` | SIGQUIT is not trapped in the swap | LV | the swap resumes after any uncatchable death |
+| R24 | `lib/common.sh:59`, `lib/manifest.sh:291`, `install.sh:236` | the Keychain service name and launchd label are global, not per home | BD | one real installation per user is the supported shape; `AGENTS.md` says the Keychain is not scoped by `AGENT_SECRETS_HOME` |
+| R25 | `cmd/uninstall.sh:47-69` | docs call `uninstall` human-gated, yet with nobody to ask it keeps the store and rolls back | DUP | a `cli-conventions.md` decision item (uninstall consent) |
+| R26 | `lib/help.sh:128-129` | `share --verify` is "required" but skipped under `AGENT_SECRETS_UNATTENDED` | BD | that variable is the tests-and-CI consent, documented |
+| R27 | `cmd/doctor.sh:442-443` | stale and tampered rows say "re-run the installer" | DUP | recorded in the plan |
+| R28 | `cmd/doctor.sh:42-43` | `AGENT_SECRETS_LAUNCHD_LABEL` is read only by `doctor` | LV | see the report's Direction section |
+| R29 | `lib/store.sh:465-466` | `AGENT_SECRETS_DEBUG` is undocumented | BD | a developer switch the plan specified |
+| R30 | `lib/discovery.sh:61-65` | the discovery `kind=file` branch is dead | LV | every registry row is `block` today |
+| R31 | `lib/deps.sh:231-234` | the deps "optional" tier has no members | LV | the source says so itself |
+| R32 | `lib/common.sh:532-538`, `lib/manifest.sh:172` | four helpers have no production caller | LV | see the report's Direction section |
+| R33 | `lib/store.sh:253-256` | `.sops.yaml` is write-only for the tool | BD | written for a human running `sops` by hand; the tool passes recipients explicitly |
+| R34 | `lib/egress.sh:106-127` | `run` has two signal contracts, with and without the proxy | BD | INT is not forwarded on purpose (the terminal already delivered it to the group) |
+| R35 | `lib/egress-proxy.pl:37-56` | the allowlist is re-read per connection from a file the child could edit | BD | same-user ceiling; the allowlist is a bound, not a jail |
+| R36 | `lib/discovery.sh:203-232` | the integrity marker is an unkeyed self-hash; a deleted marker reads as stale | BD | a writer who can edit the file can recompute any marker; the marker detects accidents and hidden characters |
+| R37 | `lib/discovery.sh:50`, `:98` | `AGSEC_DISCOVERY_KEYS` and `AGENT_SECRETS_MANAGED_DIR` can silence the check | BD | documented test and override variables; same-user ceiling |
+| R38 | `install.sh:723-736` | the baked digest covers only the tarball | FP | `install.sh` is delivered at the pinned tag and is export-ignored, so the digest cannot cover it |
+| R39 | `lib/deps.sh:107-114`, `:213` | a carried-over `vendor/` or a `PATH` copy is accepted without re-checking the pin | BD | presence and version are the check for an existing copy; pins guard downloads |
+| R40 | `install.sh:1007` | `setup`, run as the installer's child, writes the manifest with no lock | BD | the parent's install lock is held for the whole run, `setup` included |
+| R41 | `lib/common.sh:347` | the test-only confirm seam vets links and identity, not file contents | BD | exploiting it needs a same-user process that could read the key directly |
+| R42 | `cmd/share.sh` | the tty gate can be met with a pseudo-terminal and an unset session variable | BD | deliberate exfiltration by a process that controls the environment is outside every gate (`SECURITY.md` § Sharing) |
+| R43 | `install.sh` | the installer's `eval` call sites | FP | every one takes `%q`-quoted paths only |
+| R44 | `.github/workflows/` | CI secret exposure | FP | `pull_request` trigger with `contents: read`; no `${{ }}` in run steps |
+| R45 | `install.sh:650-656` | an empty expected digest | DUP | `v0.1-audit-findings.md` `install.sh:22`; it refuses on the default URL |
+| R46 | `lib/deps.sh` | toolchain pins are maintainer-asserted | BD | documented ceiling (`SECURITY.md` § The honest ceiling) |
+
+Sub-claims that only restate a row above (the consequence of R17, the symptom of Q3, the retry after
+Q4, restatements of plan item F9) are not listed separately; the pass's verify records hold them.
