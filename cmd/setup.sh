@@ -517,7 +517,8 @@ main() {
       --import-env=*)
         _import_env_valid "${1#--import-env=}" || agsec_die "--import-env: bad NAME list (letters, digits, underscore; comma-separated)" 2
         IMPORT_ENV="${1#--import-env=}"; HEADLESS="${HEADLESS:-1}"; HEADLESS_WHY="${HEADLESS_WHY:---import-env}" ;;
-      *) agsec_unknown_option setup "$1" ;;
+      -*) agsec_unknown_option setup "$1" ;;
+      *) agsec_unexpected_argument setup ;;   # a stray positional may be a value: never echoed
     esac
     shift
   done

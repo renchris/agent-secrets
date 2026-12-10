@@ -156,6 +156,18 @@ _setup_cli() { env -u CLAUDECODE -u CLAUDE_CODE -u CURSOR_AGENT -u CURSOR_TRACE_
   [ ! -e "$AGENT_SECRETS_HOME/.claude/CLAUDE.md" ]
 }
 
+@test "setup never echoes a stray positional or a value-shaped option" {
+  run _setup_cli sk-ant-SEKRET </dev/null
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"Unexpected argument for setup."* ]] || return 1
+  [[ "$output" != *"SEKRET"* ]] || return 1
+  run _setup_cli '-sk-ant+SEKRET' </dev/null
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"Unknown option for setup"* ]] || return 1
+  [[ "$output" != *"SEKRET"* ]] || return 1
+  [ ! -e "$AGENT_SECRETS_HOME/.config/secrets" ]
+}
+
 @test "setup --import-env never echoes the token it rejects, and needs at least one NAME" {
   run _setup_cli --import-env 'sk-ant-SEKRET' </dev/null
   [ "$status" -eq 2 ]

@@ -198,9 +198,16 @@ agsec_need_confirmation() {  # WHAT FLAG CMD
 }
 # Names only: a value typo'd onto a flag (--import-envv=VALUE) or a surplus positional (add NAME VALUE)
 # would otherwise land in a transcript, so the first prints only the flag and the second no token at all.
+# A token that is not shaped like an option name (-x, --name-with-dashes) is not printed either: it may be
+# a value that starts with '-', or a positional a verb routed here.
 agsec_unknown_option() {  # CMD TOKEN
-  local token="${2:-}"
-  agsec_fail usage "Unknown option '${token%%=*}' for ${1:-}." "agent-secrets ${1:-} --help" "See the options"
+  local token="${2:-}"; token="${token%%=*}"
+  case "$token" in
+    -[A-Za-z0-9] | --[A-Za-z0-9]*) case "${token#--}" in *[!A-Za-z0-9-]*) token="" ;; esac ;;
+    *) token="" ;;
+  esac
+  [ -n "$token" ] || agsec_fail usage "Unknown option for ${1:-} (not shown: it is not shaped like an option name and may be a value)." "agent-secrets ${1:-} --help" "See the options"
+  agsec_fail usage "Unknown option '$token' for ${1:-}." "agent-secrets ${1:-} --help" "See the options"
 }
 agsec_unexpected_argument() {  # CMD
   agsec_fail usage "Unexpected argument for ${1:-}." "agent-secrets ${1:-} --help" "See the options"

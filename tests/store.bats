@@ -259,6 +259,17 @@ _swap_age_key() {
   [[ "$output" != *JUNK_KEY* ]] || return 1
 }
 
+@test "add never echoes a value typed where the NAME or an option belongs" {
+  setup_store
+  local tok
+  for tok in 'JUNK_KEY=sk-fake-eq' 'sk-fake.dot' '-sk-fake+dash' '--sk-fake/slash'; do
+    run --separate-stderr bash -c 'printf %s fake-placeholder | bash "$1/bin/agent-secrets" add "$2"' _ "$REPO_ROOT" "$tok"
+    [ "$status" -eq 2 ] || { echo "status $status for a token"; return 1; }
+    [ -z "$output" ] || return 1
+    [[ "$stderr" != *sk-fake* ]] || { echo "token echoed: $stderr"; return 1; }
+  done
+}
+
 @test "add with a two-line or an empty value exits 2 with empty stdout" {
   setup_store
   run --separate-stderr bash -c "printf 'fake-one\nfake-two\n' | bash '$REPO_ROOT/bin/agent-secrets' add TWO_LINE"
