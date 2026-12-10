@@ -51,6 +51,22 @@ load mode_matrix
   printf '%s\n' "$output" | jq -e '.checks[] | select(.check=="off-machine backup") | .detail == "configured (repoone)"'
 }
 
+@test "doctor --redact prints no home path and no backup repository, in text and in JSON" {
+  setup_store
+  printf 'secret-owner/secret-repo\n' > "$(agsec_config_dir)/backup-repo"
+  : > "$(agsec_config_dir)/.agsec-add.fake"            # a plaintext-leftover row names its path
+  run bash -c "bash '$REPO_ROOT/bin/agent-secrets' doctor --redact 2>&1"
+  [[ "$output" == *"off-machine backup"* ]] || return 1
+  [[ "$output" == *"plaintext leftover"* ]] || return 1
+  [[ "$output" == *"~/.config/secrets/.agsec-add.fake"* ]] || return 1
+  [[ "$output" != *secret-owner* ]] || return 1
+  [[ "$output" != *"$AGENT_SECRETS_HOME"* ]] || return 1
+  run bash -c "bash '$REPO_ROOT/bin/agent-secrets' doctor --json --redact 2>/dev/null"
+  printf '%s\n' "$output" | jq -e '.checks | length > 0' >/dev/null
+  [[ "$output" != *secret-owner* ]] || return 1
+  [[ "$output" != *"$AGENT_SECRETS_HOME"* ]] || return 1
+}
+
 @test "doctor --json equals doctor --format=json" {
   setup_store
   run --separate-stderr bash "$REPO_ROOT/bin/agent-secrets" doctor --json

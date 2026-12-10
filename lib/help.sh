@@ -97,7 +97,7 @@ doctor	synopsis	agent-secrets doctor [--json] [--redact] [--gates] [--summary] [
 doctor	summary	Health check across custody, toolchain, store, backup, injection, discovery, hygiene, maintenance, supply-chain, onboarding.
 doctor	desc	Each check reports ✓/⚠/✗ with NAMES and status only. Exit is 0 when there is no ✗, else 1 — so an agent can gate on it. Non-destructive by default; --fix applies only safe fixes.
 doctor	flag	--json	machine-readable object {"checks":[{category,status,check,detail}],"exit":0|1}; exit=1 iff any status is "bad"; parse with jq '.checks[]|select(.status=="bad")' (status ∈ ok|attn|bad); no values
-doctor	flag	--redact	replace any sensitive-looking token with a sha256: digest in output
+doctor	flag	--redact	digest secret names and the backup repository (sha256:), and print the home path as ~, so the output is safe to paste
 doctor	flag	--gates	also run the execution gates (c: Keychain read, d: sops exec-env, e: egress allowlist + firewall)
 doctor	flag	--summary	show only ✗ plus core custody/toolchain/store/injection status; hide optional hardening ⚠ (the quiet post-setup view — bare 'doctor' shows everything)
 doctor	flag	--fix	apply SAFE fixes only (never runs without this flag)

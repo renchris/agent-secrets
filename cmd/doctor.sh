@@ -72,6 +72,12 @@ _row_cmd() { [ -n "${1:-}" ] && printf '    → %s\n' "$1"; return 0; }
 _row() {
   local cat=$1 st=$2 name=$3 detail=${4:-} tier=${5:-core} cmd=${6:-}
   if [ "$st" = bad ]; then had_bad=1; fi
+  # --redact: a home path carries the username, so every row prints it as ~ (both output formats).
+  if [ "$REDACT" = 1 ]; then
+    local _rt='~' _rh; _rh="$(agsec_home)"
+    if [ -n "$_rh" ] && [ "$_rh" != / ]; then detail=${detail//"$_rh"/$_rt}; cmd=${cmd//"$_rh"/$_rt}; fi
+    if [ -n "${HOME:-}" ] && [ "$HOME" != / ]; then detail=${detail//"$HOME"/$_rt}; cmd=${cmd//"$HOME"/$_rt}; fi
+  fi
   if [ "$FORMAT" = json ]; then
     # JSON keeps the historical single-field shape: the command is appended to detail, so an agent
     # parsing the manifest sees exactly what it saw before this split existed.
@@ -396,7 +402,10 @@ check_backup() {  # is an off-machine second copy configured? (makes disaster re
   local marker; marker="$(agsec_config_dir)/backup-repo"
   if [ -f "$marker" ] && [ -s "$marker" ]; then
     # First line only, control bytes dropped: the marker is user-editable and this lands in a terminal.
-    _row backup ok "off-machine backup" "configured ($(head -n1 "$marker" | tr -d '[:cntrl:]'))" optional
+    # Under --redact the repository (it names the owner) is digested like a rotation-row name.
+    local repo; repo="$(head -n1 "$marker" | tr -d '[:cntrl:]')"
+    if [ "$REDACT" = 1 ]; then repo=$(printf '%s' "$repo" | agsec_digest); fi
+    _row backup ok "off-machine backup" "configured ($repo)" optional
   elif ! agsec_have_devtool git; then
     # backup stages the ciphertext in a git repo. On a Mac without Apple's developer tools,
     # /usr/bin/git is an inert stub that only offers to install them, so name the real first link.
