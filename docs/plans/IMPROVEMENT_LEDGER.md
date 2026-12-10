@@ -56,6 +56,7 @@ Open and public (verified real, not security findings; L1-L9 landed, see above).
 | Q7 | `lib/discovery.sh:250-255` | a CRLF save reads as "TAMPERED" | behavioral, low | F |
 | Q8 | `cmd/backup.sh:109-112` | `manifest.toml` is pushed and never restored | decide | F |
 | Q9 | `install.sh:127` | `cli-conventions.md` B12.1: POSIX re-fetch has no `-o` and no time budget | plan-open | A |
+| Q10 | `cmd/receive.sh:84`, `:92`, `:94`; `lib/recovery.sh:155`; `lib/store.sh` `store_has` | the `0877e96` reader idiom `grep … >/dev/null` may still SIGPIPE its writer under GNU grep (unverified here: no GNU grep on this machine) | verify, then mechanical | pass-4 security review |
 
 ## Plan status (reconciled by content on 2026-12-10)
 

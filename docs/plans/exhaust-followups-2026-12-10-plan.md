@@ -9,7 +9,7 @@ The 2026-12-10 exhaust-improvements pass ([report](EXHAUST_IMPROVEMENTS_2026-12-
 are too behavioral to land mid-sweep. This plan is their fix list: each item names where the defect
 is, the fix direction, and the bats case that proves it. Line numbers are at `c922266`.
 
-**Scope (frozen):** fix Q1-Q7 and Q9 below, each with its test, and settle Q8 by its decision; no
+**Scope (frozen):** fix Q1-Q7, Q9 and Q10 below, each with its test, and settle Q8 by its decision; no
 change to how secrets are encrypted, injected or allowed out (those wait on filed decisions and are
 not in this plan).
 
@@ -23,7 +23,7 @@ not in this plan).
 |---|---|---|---|---|
 | U1 manifest | Q1, Q2 | `lib/manifest.sh`, `tests/uninstall.bats` | ~120 | — |
 | U2 store and sharing | Q3, Q4 | `lib/store.sh` (manifest-row helpers only), `cmd/receive.sh`, `cmd/share.sh`, `tests/store.bats`, `tests/share.bats` | ~100 | — |
-| U3 doctor, smoke, discovery | Q5, Q6, Q7 | `cmd/smoke.sh`, `cmd/doctor.sh`, `lib/discovery.sh`, `tests/doctor.bats`, `tests/discovery.bats` | ~90 | — |
+| U3 doctor, smoke, discovery, readers | Q5, Q6, Q7, Q10 | `cmd/smoke.sh`, `cmd/doctor.sh`, `lib/discovery.sh`, `cmd/receive.sh` (armor checks only), `lib/recovery.sh:155`, `tests/doctor.bats`, `tests/discovery.bats`, `tests/foundation.bats` | ~110 | — |
 | U4 installer and backup | Q9, Q8 (after its decision) | `install.sh`, `cmd/backup.sh`, `tests/install.bats`, `tests/backup.bats` | ~80 | Q8 decision |
 
 - **Worktrees:** one per unit, branch `followups-<unit>`; units share no file, so they run in
@@ -118,3 +118,18 @@ not in this plan).
 - **Fix direction:** download to a temp file with `-o`, `--max-time` and `--connect-timeout`, check
   it is non-empty, then exec it.
 - **Test:** extend the existing re-fetch case to assert the flags and the temp-file path.
+
+### Q10 — the `grep … >/dev/null` reader idiom may depend on BSD grep (U3)
+
+- **Where:** `cmd/receive.sh:84`, `:92`, `:94`; `lib/recovery.sh:155`. `lib/store.sh` `store_has` uses
+  the same idiom. All of these came from `0877e96`.
+- **Claim (from the security review of `b69578b`, not verified on this machine, which has no GNU
+  grep):** GNU grep 2.27 and later stops at the first match when its stdout is `/dev/null`, as `-q`
+  does. With GNU grep first on `PATH`, the `printf` writer can still die of SIGPIPE under `pipefail`.
+  BSD `/usr/bin/grep` reads to EOF; this was measured (exit `0 0` on 300,000 lines).
+- **Fix direction:** first verify the claim with GNU grep (`brew install grep`, then run
+  `seq 1 300000 | ggrep 1 >/dev/null` under `set -o pipefail`). If it holds, give each site a
+  here-string (`grep -q … <<<"$var"`), as `18e9c53` did for the blank and hidden-character checks.
+- **Test:** the `store_has` case in `tests/foundation.bats`, re-run with a GNU grep shim first on
+  `PATH`.
+
