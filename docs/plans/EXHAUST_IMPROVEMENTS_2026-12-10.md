@@ -1,12 +1,12 @@
 ---
-status: in-progress
+status: complete
 ---
 
 # Exhaust-Improvements Report — 2026-12-10 @ `c922266`
 
-Status: passes 0 to 3 (gather, fan-out, consolidate) are done and recorded here. Pass 4 (land the
-"Land now" list) and pass 5 (close the ledger) follow; this file is a report, and its work items are
-the lists below.
+Status: complete. Passes 0 to 3 (gather, fan-out, consolidate) are recorded below; passes 4 and 5
+(land, close the ledger) are in [Pass 4 and 5](#pass-4-and-5) at the end. The remaining work is the
+queue, planned in [`exhaust-followups-2026-12-10-plan.md`](exhaust-followups-2026-12-10-plan.md).
 
 First multi-lens improvement pass on agent-secrets. Seven lenses ran over the whole repository at
 `c922266` (equal to `origin/main`); every finding went through a default-to-refute verification
@@ -40,7 +40,10 @@ out) and wait on a maintainer decision.
 - **One existing plan item was reached again by four lenses:** `cli-conventions.md` item F9 (reserved
   environment-variable names), held at today's behavior since 2026-11-21. The new evidence is held
   privately and the decision is re-raised.
-- **4 more convergent findings are held privately.**
+- **4 more convergent findings were held privately.** Two have since landed in pass 4 and are named
+  now: the discovery hidden-character check had the same pipe defect (`b69578b`, `18e9c53`; lenses A
+  and F), and `doctor --redact` left home paths and the backup repository in its output (`c238676`;
+  lenses F and G). The other two are still held privately.
 
 ## Land now (safe, mechanical, zero-risk, in-scope)
 
@@ -151,3 +154,30 @@ text is in the maintainer's decision queue, not here.
   bounds flake and a full run takes hours.
 - `grok-wiki` needs the broken `claude` stub stripped from `PATH` before it can detect an agent.
 - The shared workflow wrote lens K's files to a fixed `/tmp` path; this run used a per-repository path.
+
+## Pass 4 and 5
+
+Landed (each commit is in the ledger's landed table):
+
+| Commit | What |
+|---|---|
+| `b69578b`, `18e9c53` | Land now item 1, plus one privately held finding of the same class: the discovery hidden-character check read a padded block as clean. Both checks now take a here-string. The second commit came from the security review of the first, because GNU grep stops early on `>/dev/null` too. |
+| `aed7937` | Land now item 2 (doc-truth, L2-L8). |
+| `561dccd` | Land now item 3 (plan status headers, L9). |
+| `19736a3` | A privately held finding, now fixed: usage errors no longer echo a token that may be a value. |
+| `c238676` | A privately held finding, now fixed: `doctor --redact` covers home paths and the backup repository. |
+| `33a0724` | The adapter `.claude/commands/exhaust-improvements.md` is tracked and export-ignored, and the install tarball listing is unchanged. |
+
+All three of the "three privately held findings" in Land now item 4 landed. **9 findings stay held
+privately:** 5 wait on the three decisions, and 4 behavioral ones are in the maintainer's private fix
+plan.
+
+Queued instead of landed: Q1 to Q9, in
+[`exhaust-followups-2026-12-10-plan.md`](exhaust-followups-2026-12-10-plan.md).
+
+Gates run on the pass-4 commits:
+- Locally: `shellcheck` on every changed shell file, `scripts/telemetry-gate.sh`, the new bats cases
+  and the existing tests next to them.
+- The new cases fail before their fix.
+- The machine's load average was above 600, so the whole bats suite runs in CI on the landed sha.
+

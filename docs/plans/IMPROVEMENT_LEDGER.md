@@ -17,6 +17,7 @@ landed table with its commit.
 | Date | Scanned sha | Lenses run | Security-lens enumeration | NOT covered |
 |---|---|---|---|---|
 | 2026-12-10 | `c922266` | A (by hand), C, D, F, G, H, K attempted. B, E, I, J not applicable (no React or Next.js: `package.json` has one dev dependency, `beautiful-mermaid`) | **G Cloudflare security-audit: partial** over the whole repository (24 coverage units: 15 covered, 5 candidate, 4 deferred; its critics and independent verifiers did not run). **H Codex Security: partial** over the whole repository (12 surfaces; deferrals `deferred_dispatcher_unread`, `deferred_line_by_line`). **K GPT-6-Astra: none** (all 5 shards stopped by the vendor's safeguard before review). **D** first-principles review: whole repository, 18 files in full, the rest by grep. | `bin/agent-secrets` (read by no lens: a permission rule denies the path). Line-by-line reads of `install.sh`, `cmd/setup.sh`, `cmd/rekey.sh:260-618`, `cmd/doctor.sh`, `lib/manifest.sh`, `lib/help.sh`. `scripts/`. `tests/` beyond isolation checks. Dependency advisories for age, sops, jq. Rekey crash interleavings. A local full run of the bats suite (CI run 47680395035 is green on this sha). |
+| 2026-12-10 | `c922266` (pass 4: land) | none new; the land-now list from the row above | unchanged from the row above | the full bats suite locally (load average above 600; the new and adjacent tests ran locally, CI runs the whole suite on the landed sha) |
 
 **What this means for the next pass.** No security lens has a complete enumeration of this repository,
 so G, H and K run **full** again (a delta needs a complete enumeration by the same tool). The cheap
@@ -28,26 +29,24 @@ Report for this pass: [`EXHAUST_IMPROVEMENTS_2026-12-10.md`](EXHAUST_IMPROVEMENT
 
 | Date | Commit | What | Found by |
 |---|---|---|---|
-| — | — | none yet from this pass; pass 4 fills this table | — |
+| 2026-12-10 | `b69578b`, `18e9c53` | L1: `uninstall`'s blank check no longer reads a tool-created file over 64 KB as blank and deletes it; the discovery hidden-character check no longer reads a padded block as clean (both take a here-string, so no `printf` writer can die of SIGPIPE under `pipefail`, with BSD or GNU grep) | A, F |
+| 2026-12-10 | `c238676` | `doctor --redact` prints the home path as `~` and digests the backup repository, in text and JSON, as the docs that call its output safe to paste promise | F, G |
+| 2026-12-10 | `19736a3` | usage errors no longer echo a token that may be a value: `add`'s invalid-name error, an unknown option not shaped like an option name, a stray positional to `setup` | F |
+| 2026-12-10 | `aed7937` | L2-L8: FAQ mirror tag, the removed canary offer, the custody wording, `add` and `run` help, the `store_add_multiline` and discovery comments | A, F |
+| 2026-12-10 | `561dccd` | L9: six plan status headers match the work they log | A |
+| 2026-12-10 | `33a0724` | the `/exhaust-improvements` adapter is tracked and export-ignored from the install tarball (tarball listing unchanged) | pass 5 |
 
 ## Open
 
-**12 open findings are held privately** (security or privacy in character; 3 of them wait on a
-maintainer decision because they touch how secrets are encrypted, injected or allowed out).
+**9 open findings are held privately** (security or privacy in character; 5 of them wait on 3
+maintainer decisions because they touch how secrets are encrypted, injected or allowed out). 3 more
+were fixed in pass 4 and are named in the landed table.
 
-Open and public (verified real, not security findings):
+Open and public (verified real, not security findings; L1-L9 landed, see above). Fix plan:
+[`exhaust-followups-2026-12-10-plan.md`](exhaust-followups-2026-12-10-plan.md).
 
 | # | Where | What | Class | Found by |
 |---|---|---|---|---|
-| L1 | `lib/manifest.sh:425` | `uninstall`'s blank check misreads a tool-created file over about 64 KB as blank under `pipefail` and deletes it | mechanical, land now | A, F |
-| L2 | `docs/FAQ.md:59` | internal-mirror instructions name `v0.1.1`; `install.sh` fetches `v0.1.4` | doc-truth, land now | A |
-| L3 | `SECURITY.md:102`, `README.md:358` | "`setup` offers to arm the canary": the offer was removed | doc-truth, land now | F |
-| L4 | `SECURITY.md:60-61` vs `:177` | "prompt-locked" and "prompt-free" describe the same Keychain custody | doc-truth, land now | F |
-| L5 | `lib/help.sh:63` | `add` help says "upserts … rotate_by"; the row is written once | doc-truth, land now | F |
-| L6 | `lib/help.sh:92-94` | `run` exit codes omit the undecryptable-store case | doc-truth, land now | F |
-| L7 | `lib/store.sh:373-383` | `store_add_multiline` has no caller and a stale comment | dead code, land now | F |
-| L8 | `lib/discovery.sh:48` | a comment mentions an MCP server that is not shipped | doc-truth, land now | F |
-| L9 | six files in `docs/plans/` | status headers contradict their own status logs (list in the report) | doc-truth, land now | A |
 | Q1 | `lib/manifest.sh:45`, `:57-64`, `:329-341` | stale `file` records after an upgrade can remove a restored user file on `uninstall`; `sha256` and `mode` are never read | behavioral | F |
 | Q2 | `lib/manifest.sh:33-46` | install-manifest append has no lock; a concurrent `add ANTHROPIC_API_KEY` can lose a record | behavioral, low | F |
 | Q3 | `lib/store.sh:386-393` | `rotate_by` is never refreshed on re-add | behavioral | F |
