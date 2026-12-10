@@ -1,5 +1,5 @@
 ---
-status: in-progress
+status: complete
 ---
 
 # Post-quantum keys — deterministic key class, the defects it exposed, and re-key

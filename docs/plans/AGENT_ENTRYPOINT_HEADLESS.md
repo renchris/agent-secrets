@@ -1,5 +1,5 @@
 ---
-status: complete (release cut pending — operator-gated)
+status: complete (the `v0.1.3` release was cut; `v0.1.4` is the current tag)
 ---
 
 # Agent entrypoint — zero-human setup, and fewer touchpoints for the human one
@@ -155,6 +155,7 @@ install exits 0.
   `help --json`) · `c56dacc` (version bump to 0.1.3). **Gate: 260 bats pass / 0 fail · shellcheck exit 0.**
   Not yet cut: the `v0.1.3` tag + release (operator-gated) — until then the README one-liner points
   at a tag that does not exist, exactly as the `0.1.1 → 0.1.2` bump did before its release.
+  **Since cut:** the `v0.1.3` tag exists on origin (and `v0.1.4` after it); reconciled by content 2026-12-10, `IMPROVEMENT_LEDGER.md`.
 
 ### The result, measured the same way the defects were
 

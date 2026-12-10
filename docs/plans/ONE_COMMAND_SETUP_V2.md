@@ -28,7 +28,7 @@ verification fans out at the end.
 
 Method: the real published one-liner and the real wizard, driven over a PTY at 80×24 by
 `expect(1)`, in a synthetic `AGENT_SECRETS_HOME`, with `security`/`pbcopy` mocked so the real
-login Keychain and clipboard are never touched. Harness lands as `tests/one_command.exp`.
+login Keychain and clipboard are never touched. Harness lands as `tests/one_command.exp` (shipped as `tests/one_command.bats`; reconciled 2026-12-10).
 
 ### B1 — the published one-liner installs the PRE-REBUILD wizard  ⟵ the headline
 

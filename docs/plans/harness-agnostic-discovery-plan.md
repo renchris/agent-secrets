@@ -31,9 +31,9 @@ core is **lead-solo**; only the genuinely separable leaves are teamed.
 | ~~W2~~ ✅ | Manifest: per-surface marker style (md/sh) + dual-strip + mode preserve (backup/lock deferred) | **lead** | W1 | repo root · `0b5bda9` |
 | ~~W3~~ ✅ | Surface registry `lib/discovery.sh` + Claude rules-file row + Copilot per-reader coverage | **lead** | W2 | repo root · `0b43917` |
 | ~~W4a~~ ✅ | Broader rows: Codex, Gemini, Zed, Cline + per-surface byte-cap guard | **lead** | W3 | repo root · `02b3c62` |
-| **W4b** ⚠️ | `cmd/mcp.sh` names-only MCP server + Cursor registration | **lead** | W2 | repo root — **BLOCKED, see below** |
-| **W5** | `doctor` per-surface coverage table + advisory labeling | **lead** | W3, W4a | repo root |
-| **W6** | Tests (per surface + regression locks) + docs (README who-reads-what, AGENTS.md, help) | teammate C + lead | W5 | worktree |
+| ~~W4b~~ superseded | `cmd/mcp.sh` names-only MCP server + Cursor registration | **lead** | W2 | not built: no MCP server ships (`SECURITY.md` § MCP is intentionally NOT shipped); Cursor stays clipboard-covered |
+| ~~W5~~ ✅ | `doctor` per-surface coverage table + advisory labeling | **lead** | W3, W4a | shipped as the `doctor` discovery rows and `setup --discovery` (the `discovery` subcommand was not built) |
+| ~~W6~~ ✅ | Tests (per surface + regression locks) + docs (README who-reads-what, AGENTS.md, help) | teammate C + lead | W5 | shipped: `tests/discovery.bats`; reconciled by content 2026-12-10, `IMPROVEMENT_LEDGER.md` |
 
 **Serialization:** W1→W2→W3 are strictly sequential (each edits the shared core the next builds on).
 W4a/W4b fan out only AFTER W3 lands (they consume the registry + manifest primitives). Merge W4a/W4b
