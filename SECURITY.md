@@ -57,8 +57,8 @@ files coding agents read (`~/.claude/CLAUDE.md` for Claude Code + VS Code Copilo
 for Codex/Gemini/Zed/Cline). Treat this honestly:
 
 - **It is advisory, never the guarantee.** The rules *make an agent aware* of `agent-secrets`; prose
-  adherence is probabilistic, not enforced. The **encrypted store + prompt-locked Keychain custody are
-  the sole security invariant** — the discovery file is a defense-in-depth affordance.
+  adherence is probabilistic, not enforced. The **encrypted store + the custody of its age key (login Keychain, or the
+  `0600` FileVault-backed file) are the sole security invariant** — the discovery file is a defense-in-depth affordance.
 - **An instruction file is not inert data.** It is latent instructions a capable agent executes at the
   user's full privilege, and it is **bidirectional** — an attacker who can write as you can also author
   hostile standing orders. Mitigations shipped: every block is **abs-path-pinned** (an agent invokes the
@@ -99,7 +99,8 @@ deliberately — never a default.
 The store seeds one plausibly-named **decoy** secret. It ships **INERT** — it provides breach
 detection only once you **arm** it by replacing the placeholder value with a real tripwire token
 (e.g. a [canarytokens.org](https://canarytokens.org) honeytoken bound to your own alert channel):
-`setup` offers to arm it, or run `agent-secrets add AWS_BACKUP_ACCESS_KEY_ID` and paste your token.
+run `agent-secrets add AWS_BACKUP_ACCESS_KEY_ID` and paste your token (`doctor` reminds you with that
+command until you do).
 Once armed, any process that decrypts the whole store and *uses* what it found trips your out-of-band
 alert. It is listed in the manifest among the real entries on purpose, so a manifest-guided
 exfiltration loop grabs it first. `doctor` reports `attn` while it is still the unarmed placeholder.

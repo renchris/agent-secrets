@@ -45,7 +45,7 @@ _disc_vscode_present() {
 # Harness keys in install/report order. "claude" covers Claude Code AND VS Code Copilot (one dedicated
 # file); the broader rows append a marker block to each tool's own shared instruction file, and only
 # fire when that tool is actually present on this Mac (their gate = config dir exists). Cursor is handled
-# out-of-band (clipboard, in setup's done-screen + an MCP server) — it has no writable global file.
+# out-of-band (clipboard, in setup's done-screen; no MCP server ships) — it has no writable global file.
 # Override the list to scope a run (tests do this per row).
 AGSEC_DISCOVERY_KEYS="${AGSEC_DISCOVERY_KEYS:-claude codex gemini zed cline}"
 

@@ -60,7 +60,7 @@ setup	exit	130	interrupted at the hidden key paste of --restore (terminal echo i
 setup	namesonly	never prints the age key or any secret value; interactive input is hidden (echo off); headless reads no secret from any prompt and imports only from named environment variables
 add	synopsis	agent-secrets add <NAME>
 add	summary	Add or update ONE secret by name. The value is read hidden and never echoed.
-add	desc	NAME must match ^[A-Za-z_][A-Za-z0-9_]*$. The value is read from STDIN when piped (scriptable/agent-friendly), otherwise from a hidden prompt. Upserts the encrypted store entry and its manifest.toml row (rotate_by defaults to +180d). Storing ANTHROPIC_API_KEY also wires the Claude Code apiKeyHelper. stdout: the stored NAME only, once everything succeeded; the receipt goes to stderr.
+add	desc	NAME must match ^[A-Za-z_][A-Za-z0-9_]*$. The value is read from STDIN when piped (scriptable/agent-friendly), otherwise from a hidden prompt. Upserts the encrypted store entry; a new NAME also gets a manifest.toml row (rotate_by +180d, set once and not refreshed when the value is replaced). Storing ANTHROPIC_API_KEY also wires the Claude Code apiKeyHelper. stdout: the stored NAME only, once everything succeeded; the receipt goes to stderr.
 add	arg	NAME	the secret's name (e.g. ANTHROPIC_API_KEY); letters, digits, underscore; starts with a letter or _
 add	example	printf '%s' "$ANTHROPIC_API_KEY" | agent-secrets add ANTHROPIC_API_KEY	pipe a value ALREADY set in your shell ($ANTHROPIC_API_KEY must be exported first); never on argv, nothing echoed
 add	example	agent-secrets add ANTHROPIC_API_KEY	interactive: hidden prompt for the value — the simplest way, no shell variable to set
@@ -89,7 +89,7 @@ run	arg	-- <cmd> [args...]	the command to run with secrets in its environment (e
 run	env	AGENT_SECRETS_NO_EGRESS	1 = skip the egress allowlist for this run (same as --no-egress)
 run	example	agent-secrets run -- printenv ANTHROPIC_API_KEY | wc -c	prove injection without displaying the value (counts bytes)
 run	example	agent-secrets run -- node server.js	run any tool with the secrets injected for that process only
-run	exit	0	the child's exit code (128+n if it died of a signal)
+run	exit	0	the child's exit code (128+n if it died of a signal); a store that cannot be decrypted exits with sops's own non-zero code before <cmd> starts (run doctor)
 run	exit	1	no store (run setup)
 run	exit	2	usage error (missing `--`, no command, or an unknown option), or command not found
 run	namesonly	values enter the child env only; the tool never prints them

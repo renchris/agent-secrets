@@ -376,7 +376,8 @@ _store_lock() {  # RECOVERY_CMD
 # then injected base64, not the bytes), and the encoding flag was never cleared on a single-line
 # overwrite. Rather than ship a subtly-broken encoding, the supported unit is a single-line secret
 # injected as an env var; multi-line/file secrets are a v0.2 item (proper file materialization, not env
-# encoding). Kept as a named function because receive.sh + tests reference it — it fails closed (exit 2).
+# encoding). No production caller: receive refuses multi-line values itself. Kept as the named, fail-closed
+# (exit 2) entry point that tests/foundation.bats and tests/store.bats pin.
 store_add_multiline() {
   local name="${1:-}"
   agsec_die "multi-line secrets are not supported in ${AGENT_SECRETS_VERSION:-v0.1} — they cannot round-trip through run/share. Store a SINGLE-LINE value${name:+ for $name}, or keep a multi-line/file secret outside agent-secrets for now." 2
