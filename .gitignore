@@ -25,3 +25,9 @@ node_modules/
 # release artifacts produced by scripts/release.sh (maintainer-only; never committed)
 agent-secrets-*.tar.gz
 agent-secrets-*.tar.gz.sha256
+
+# Shared agent tooling. The global gitignore excludes .claude/; track only commands, so local
+# settings, rules and workspaces stay untracked. .gitattributes export-ignores .claude/.
+!.claude/
+.claude/*
+!.claude/commands/
