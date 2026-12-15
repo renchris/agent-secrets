@@ -165,7 +165,7 @@ load test_helper
   local d="$BATS_TEST_TMPDIR/x.lock" rc1=0 rc2=0
   sleep 30 >/dev/null 2>&1 3>&- & local owner=$!
   mkdir "$d"; printf '%s\n' "$owner" >"$d/pid"
-  LC_ALL=C /bin/ps -o lstart= -p "$owner" | sed 's/^ *//; s/ *$//' >"$d/started"
+  _agsec_pid_started "$owner" >"$d/started"
   agsec_lock "$d" 1 || rc1=$?
   rm -f "$d/started"                                   # a lock taken by an older version
   agsec_lock "$d" 1 || rc2=$?
@@ -186,4 +186,43 @@ load test_helper
   [ ! -e "$d/started" ] || { echo "an unreadable start time left a started file"; return 1; }
   agsec_unlock "$d"
   [ ! -e "$d" ] || return 1
+}
+
+# The start time is read in UTC, so a waiter in another time zone still matches a live owner's lock.
+@test "a live owner's lock is not taken by a waiter in another time zone" {
+  setup_store
+  local d="$BATS_TEST_TMPDIR/x.lock" rc=0
+  sleep 30 >/dev/null 2>&1 3>&- & local owner=$!
+  mkdir "$d"; printf '%s\n' "$owner" >"$d/pid"
+  TZ=Asia/Tokyo _agsec_pid_started "$owner" >"$d/started"
+  TZ=America/Denver agsec_lock "$d" 1 || rc=$?
+  kill "$owner" 2>/dev/null || true
+  [ "$rc" -eq 1 ] || { echo "a live owner's lock was taken across time zones"; return 1; }
+  [ "$(cat "$d/pid")" = "$owner" ] || return 1
+}
+
+# Only a start time read and found different marks a live pid as someone else's; a failed read does not.
+@test "a live owner's lock is not taken when its start time cannot be read now" {
+  setup_store
+  local d="$BATS_TEST_TMPDIR/x.lock" rc=0
+  sleep 30 >/dev/null 2>&1 3>&- & local owner=$!
+  mkdir "$d"; printf '%s\n' "$owner" >"$d/pid"; _agsec_pid_started "$owner" >"$d/started"
+  _agsec_pid_started() { return 1; }
+  agsec_lock "$d" 1 || rc=$?
+  kill "$owner" 2>/dev/null || true
+  [ "$rc" -eq 1 ] || { echo "a live owner's lock was taken on a failed start-time read"; return 1; }
+  [ "$(cat "$d/pid")" = "$owner" ] || return 1
+}
+
+# A steal removes the lock only when it still holds the pid AND start time the waiter judged dead: a fresh
+# owner that was handed the same pid keeps its lock.
+@test "a steal leaves a lock whose start time changed since it was judged dead" {
+  setup_store
+  local d="$BATS_TEST_TMPDIR/x.lock"
+  mkdir "$d"; printf '4242\n' >"$d/pid"; printf 'Fri Jan  2 00:00:00 1970\n' >"$d/started"
+  _agsec_lock_steal "$d" 4242 'Thu Jan  1 00:00:00 1970'
+  [ -d "$d" ] || { echo "a fresh owner's lock was removed"; return 1; }
+  [ "$(cat "$d/pid")" = 4242 ] || return 1
+  _agsec_lock_steal "$d" 4242 'Fri Jan  2 00:00:00 1970'
+  [ ! -e "$d" ] || { echo "the stale lock was not removed"; return 1; }
 }
