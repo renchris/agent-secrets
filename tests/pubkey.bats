@@ -125,3 +125,17 @@ load mode_matrix
   [ "$status" -eq 0 ]
   [[ "$output" != *"age >= 1.3.0"* ]] || return 1
 }
+
+@test "pubkey before setup exits 1 with nothing on stdout; a blank age.pub counts as no key" {
+  run --separate-stderr agsec pubkey
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+  [[ "$stderr" == *"no public key yet"*"agent-secrets setup"* ]] || return 1
+  mkdir -p "$AGENT_SECRETS_HOME/.config/secrets"
+  printf ' \n\t\n' >"$AGENT_SECRETS_HOME/.config/secrets/age.pub"
+  run --separate-stderr agsec pubkey --copy
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+  [[ "$stderr" == *"no public key yet"* ]] || return 1
+  [[ "$stderr" != *"fingerprint"* ]] || return 1
+}
