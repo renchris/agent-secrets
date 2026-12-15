@@ -243,7 +243,8 @@ _disc_has_hidden_unicode() {
   LC_ALL=C grep -qE $'\xe2\x80[\xaa-\xae]|\xe2\x81[\xa6-\xa9]|\xe2\x80[\x8b-\x8f]|\xef\xbb\xbf' <<<"$1"
 }
 
-# Extract the body BETWEEN our markers (either style) from a shared file; empty if no block.
+# Extract the body BETWEEN our markers (either style) from a shared file; empty if no block. A CR ending a
+# line is dropped from the body as it is from the marker match, so a CRLF save reads like the original.
 _disc_extract_block() {
   local file="$1" bsh esh bmd emd
   [ -f "$file" ] || return 0
@@ -253,6 +254,6 @@ _disc_extract_block() {
     { line=$0; sub(/\r$/,"",line) }
     (line==bsh || line==bmd) { inb=1; next }
     inb && (line==esh || line==emd) { inb=0; next }
-    inb { print }
+    inb { print line }
   ' "$file"
 }
