@@ -646,8 +646,11 @@ agsec_agent_rules() { agsec_render_rules plain; }
 # integrity marker), report its integrity: prints "ok <version>" if the embedded sha256 matches a
 # recompute over the body-minus-marker, "tampered" if it mismatches, "unmarked" if no marker is present
 # (a legacy block or a hand-authored one). Used by doctor to distinguish TAMPERED from benign STALE.
+# A CR at the end of a line is dropped before the hash, as _disc_extract_block drops it before matching
+# the markers: an editor that saves CRLF changes no rule. A CR anywhere else still changes the hash.
 agsec_block_integrity() {
   local block="$1" line sha ver body recompute
+  block="$(printf '%s\n' "$block" | LC_ALL=C sed $'s/\r$//')"
   line="$(printf '%s\n' "$block" | grep -oE '<!-- agent-secrets:version=[^ ]+ sha256=[0-9a-f]{64} -->' | tail -1)"
   [ -n "$line" ] || { printf 'unmarked\n'; return 0; }
   ver="$(printf '%s' "$line" | sed -E 's/.*version=([^ ]+) .*/\1/')"

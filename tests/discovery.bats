@@ -149,6 +149,27 @@ _load_disc() {
   [ "$(agsec_discovery_status_key claude | cut -f2)" = stale ]
 }
 
+@test "HC2: a CRLF save of the block stays in-sync, and doctor does not call it TAMPERED (Q7)" {
+  _load_disc
+  mkdir -p "$AGENT_SECRETS_HOME/.claude"
+  local cm="$AGENT_SECRETS_HOME/.claude/CLAUDE.md"
+  printf '# my rules\n' >"$cm"
+  agsec_discovery_write_key claude >/dev/null
+  LC_ALL=C perl -i -pe 's/\n/\r\n/' "$cm"                     # an editor saves the file with CRLF
+  run grep -c $'\r$' "$cm"; [ "$output" -gt 3 ]
+  [ "$(agsec_discovery_status_key claude | cut -f2)" = in-sync ]
+  run agsec doctor
+  [[ "$output" != *"TAMPERED"* ]] || return 1
+}
+
+@test "HC2: a CR inside a block line is still TAMPERED after CR normalization (Q7)" {
+  _load_disc
+  mkdir -p "$AGENT_SECRETS_HOME/.claude"
+  agsec_discovery_write_key claude >/dev/null
+  LC_ALL=C perl -i -pe 's/Names/Na\rmes/ if /Names/' "$AGENT_SECRETS_HOME/.claude/CLAUDE.md"
+  [ "$(agsec_discovery_status_key claude | cut -f2)" = tampered ]
+}
+
 # --- HC3: managed-layer detect + defer (never fight org/MDM policy) ------------------
 @test "HC3: on an org-managed machine the installer DEFERS — writes nothing; doctor reports managed" {
   _load_disc
