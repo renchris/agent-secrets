@@ -30,11 +30,23 @@ _manifest_replace() {  # FILE TMP
 }
 
 # --- low-level append (idempotent init; jq is the only writer) ------------------
+# The append is a read-modify-write, and `add ANTHROPIC_API_KEY` can record while `setup` (or its
+# --keychain / --discovery steps) records too. A lock dir beside the manifest serializes them, with the
+# store lock's rule for a holder that died (agsec_lock).
+_manifest_lock_dir() { printf '%s\n' "$(agsec_state_dir)/.install-manifest.lock"; }
 _manifest_append() {
-  local rec="$1" mf tmp
+  local rec="$1" mf lock rc=0
   mf="$(agsec_install_manifest)"
   manifest_init
-  tmp="$(mktemp "${mf}.XXXXXX")"
+  lock="$(_manifest_lock_dir)"
+  agsec_lock "$lock" 10 || { agsec_warn "another agent-secrets run is writing the install manifest; this record was not saved: $mf"; return 1; }
+  _manifest_append_locked "$rec" "$mf" || rc=$?
+  agsec_unlock "$lock"
+  return "$rc"
+}
+_manifest_append_locked() {  # REC MF
+  local rec="$1" mf="$2" tmp
+  tmp="$(mktemp "${mf}.XXXXXX")" || return 1
   # MOVE-TO-TAIL dedup: drop any identical earlier record and append this one at the END. A re-install /
   # rewire records the same symlink/PATH-block/launchd rows, so a blind append grew the manifest
   # unbounded — but merely DROPPING a re-record was worse: it left the record in its ORIGINAL position,
@@ -46,7 +58,9 @@ _manifest_append() {
   # new bytes, and the stale record left behind would make a later rollback judge the path by old bytes.
   jq --argjson r "$rec" \
     'map(select(. != $r and ($r.type != "file" or .type != "file" or .path != $r.path))) + [$r]' \
-    "$mf" >"$tmp" && mv "$tmp" "$mf"
+    "$mf" >"$tmp" && mv "$tmp" "$mf" && return 0
+  rm -f "$tmp"
+  return 1
 }
 
 manifest_init() {

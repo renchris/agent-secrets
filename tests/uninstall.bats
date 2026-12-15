@@ -73,6 +73,33 @@ _load_manifest() {
   [ ! -L "$l" ]
 }
 
+@test "concurrent manifest appends both land, and no lock dir is left behind (Q2)" {
+  _load_manifest
+  local i
+  for i in 1 2 3 4 5 6; do
+    ( manifest_record_keychain "svc-a-$i" ) &
+    ( manifest_record_keychain "svc-b-$i" ) &
+  done
+  wait
+  run jq '[.[] | select(.type=="keychain")] | length' "$(agsec_install_manifest)"
+  [ "$output" = 12 ]
+  [ ! -e "$(_manifest_lock_dir)" ]
+}
+
+@test "a manifest append that cannot take the lock saves nothing, warns and leaves the holder's lock (Q2)" {
+  _load_manifest
+  local lock; lock="$(_manifest_lock_dir)"
+  mkdir "$lock"; printf '%s\n' "$$" >"$lock/pid"
+  # A live holder makes agsec_lock wait out its 10 s timeout; stand in for that wait with an instant one.
+  agsec_lock() { mkdir "$1" 2>/dev/null; }
+  run manifest_record_keychain svc-blocked
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"this record was not saved"* ]] || return 1
+  run jq 'length' "$(agsec_install_manifest)"
+  [ "$output" = 0 ]
+  [ -d "$lock" ]
+}
+
 @test "pathblock install then rollback strips only the block, preserving surrounding lines" {
   export AGENT_SECRETS_LIB="$REPO_ROOT/lib"
   # shellcheck source=/dev/null
