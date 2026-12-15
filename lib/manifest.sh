@@ -42,7 +42,11 @@ _manifest_append() {
   # `file{symlink}` is removed; if the file record kept its old position BEFORE the edit, rollback
   # restored the user's file then rm'd it — data loss.) Repositioning the identical record to the tail
   # keeps exactly one copy AND the invariant "most-recently recorded is rolled back first". Never sorts.
-  jq --argjson r "$rec" 'map(select(. != $r)) + [$r]' "$mf" >"$tmp" && mv "$tmp" "$mf"
+  # A `file` record is keyed by its path: an upgrade that rewrites a wrapper re-records the same path with
+  # new bytes, and the stale record left behind would make a later rollback judge the path by old bytes.
+  jq --argjson r "$rec" \
+    'map(select(. != $r and ($r.type != "file" or .type != "file" or .path != $r.path))) + [$r]' \
+    "$mf" >"$tmp" && mv "$tmp" "$mf"
 }
 
 manifest_init() {
@@ -54,13 +58,41 @@ manifest_init() {
 }
 
 # --- record ---------------------------------------------------------------------
+# sha256 is of the bytes the path resolves to (empty for a directory). A symlink also records its target
+# as `link`, which is what rollback compares for a link: its target's bytes change on every upgrade.
 manifest_record_file() {
-  local p="$1" sha mode
+  local p="$1" sha mode link=""
   [ -e "$p" ] || { agsec_warn "manifest_record_file: not found: $p"; return 1; }
-  sha="$(shasum -a 256 "$p" 2>/dev/null | awk '{print $1}')"
-  mode="$(stat -f '%Lp' "$p" 2>/dev/null)"
-  _manifest_append "$(jq -cn --arg path "$p" --arg sha "$sha" --arg mode "$mode" \
-    '{type:"file",path:$path,sha256:$sha,mode:$mode}')"
+  sha="$(_manifest_sha "$p")"
+  mode="$(stat -f '%Lp' "$p" 2>/dev/null)" || mode=""
+  if [ -L "$p" ]; then link="$(readlink "$p" 2>/dev/null)" || link=""; fi
+  _manifest_append "$(jq -cn --arg path "$p" --arg sha "$sha" --arg mode "$mode" --arg link "$link" \
+    '{type:"file",path:$path,sha256:$sha,mode:$mode} + (if $link == "" then {} else {link:$link} end)')"
+}
+
+# The sha256 of the bytes at PATH, or empty (a directory, a dangling link, unreadable).
+_manifest_sha() {  # PATH
+  [ -f "$1" ] || return 0
+  local out; out="$(shasum -a 256 "$1" 2>/dev/null)" || return 0
+  printf '%s\n' "${out%% *}"
+}
+
+# 0 when the path still holds what the `file` record wrote: the same link target for a recorded link, the
+# same bytes for a recorded file. A record with neither (a directory) always matches, and so does a path
+# that is gone.
+_manifest_file_matches() {  # REC PATH
+  local rec="$1" p="$2" link sha
+  [ -e "$p" ] || [ -L "$p" ] || return 0
+  link="$(jq -r '.link // ""' <<<"$rec")"
+  if [ -n "$link" ]; then
+    [ -L "$p" ] && [ "$(readlink "$p" 2>/dev/null)" = "$link" ]
+    return
+  fi
+  # A link recorded before `link` existed: its sha is of an older target, so it cannot be judged.
+  [ ! -L "$p" ] || return 0
+  sha="$(jq -r '.sha256 // ""' <<<"$rec")"
+  [ -n "$sha" ] || return 0
+  [ "$(_manifest_sha "$p")" = "$sha" ]
 }
 
 manifest_record_edit() {
@@ -328,6 +360,13 @@ _manifest_keep_failed() {  # MF REC...
 
 _manifest_rb_file() {
   local rec="$1" dry="$2" p; p="$(jq -r '.path' <<<"$rec")"
+  # Whatever is at the path now is not what install wrote (the user restored their own file there, or
+  # changed it): leave it, say why, and count it skipped.
+  if ! _manifest_file_matches "$rec" "$p"; then
+    if [ "$dry" -eq 1 ]; then agsec_plan "(dry-run) keep: $p (changed since install)"
+    else agsec_receipt_attn "kept: $p (changed since install, so it is not ours to remove)"; fi
+    return 3
+  fi
   if [ "$dry" -eq 1 ]; then agsec_plan "(dry-run) rm: $p"; return 0; fi
   # A recorded real directory (the unpacked $INSTALL_DIR) is removed recursively; everything else
   # (files, and symlinks-to-dirs) is rm -f so we never delete THROUGH a symlink.

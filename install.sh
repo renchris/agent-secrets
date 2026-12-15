@@ -912,9 +912,9 @@ main() {
   # Wire the bin dispatcher + wrappers as SYMLINKS onto PATH (they follow the link back to their
   # sibling lib/ under $INSTALL_DIR — a plain copy would strand them from lib/). Record each symlink
   # for rollback, and record $INSTALL_DIR itself so uninstall removes the unpacked tool (no residue).
-  # The `||` context is load-bearing: the record is on a directory, so the shasum inside it exits 1, and
-  # only the `||` keeps errexit from aborting there; the status still reflects the append. A failed
-  # record dies while the pre-manifest cleanup is still armed, so the fresh tool dir goes too.
+  # The record is on a directory, so it carries no sha256. The `||` keeps errexit out of the function
+  # body; the status still reflects the append. A failed record dies while the pre-manifest cleanup is
+  # still armed, so the fresh tool dir goes too.
   manifest_record_file "$INSTALL_DIR" >/dev/null 2>&1 || _die "Couldn't record $INSTALL_DIR in the install manifest."
   # $INSTALL_DIR is recorded → uninstall can roll it back; the cleanup drops back to the work dir and
   # the lock release.
