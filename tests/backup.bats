@@ -513,3 +513,39 @@ SH
   [[ "$output" != *"AGE-SECRET-KEY-"* ]] || return 1
   _rm_remote
 }
+
+# A backup repo whose one commit holds <name> as a symlink to <target>.
+_remote_with_link() {   # <name> <target>
+  local dir seed; dir="$(mktemp -d "${TMPDIR:-/tmp}/agsec-remote.XXXXXX")"
+  export AGSEC_MOCK_GH_REMOTE="$dir/store.git"
+  git init --bare -q "$AGSEC_MOCK_GH_REMOTE"
+  git -C "$AGSEC_MOCK_GH_REMOTE" symbolic-ref HEAD refs/heads/main
+  seed="$dir/seed"; git clone -q "$AGSEC_MOCK_GH_REMOTE" "$seed" 2>/dev/null
+  ln -s "$2" "$seed/$1"
+  git -C "$seed" add -A
+  git -C "$seed" -c user.email=t@localhost -c user.name=t commit -q -m seed
+  git -C "$seed" push -q origin HEAD:main
+}
+
+@test "backup refuses a clone whose secrets.env is a symlink, and the link's target is unchanged" {
+  setup_store
+  local out="$AGENT_SECRETS_HOME/outside.txt" before
+  printf 'keep these bytes\n' >"$out"; before="$(shasum -a 256 <"$out")"
+  _remote_with_link secrets.env "$out"
+  run agsec backup --repo me/store --yes
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"secrets.env"*"not a regular file"* ]] || return 1
+  [ "$(shasum -a 256 <"$out")" = "$before" ]
+  _rm_remote
+}
+
+@test "backup refuses a clone whose README.md is a symlink, and nothing is written at its target" {
+  setup_store
+  local out="$AGENT_SECRETS_HOME/readme-target.md"
+  _remote_with_link README.md "$out"
+  run agsec backup --repo me/store --yes
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"README.md"*"not a regular file"* ]] || return 1
+  [ ! -e "$out" ]
+  _rm_remote
+}
