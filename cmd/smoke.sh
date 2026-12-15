@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # cmd/smoke.sh — weekly maintenance smoke. Run by the launchd job via `agent-secrets smoke`
 # (a HIDDEN dispatcher verb — routed, but deliberately kept out of help and help --json).
-# Six checks: (1) Keychain read, (2) sops decrypt self-test, (3) apiKeyHelper non-empty,
-# (4) wrappers executable, (5) manifest.toml rotate_by scan → local notification, (6) npm
-# ignore-scripts still set. Any failure → notification. Names-only: never prints a value; every
+# Six checks: (1) Keychain read, (2) sops decrypt self-test, (3) apiKeyHelper non-empty (skipped
+# while no ANTHROPIC_API_KEY is stored), (4) wrappers executable, (5) manifest.toml rotate_by scan →
+# local notification, (6) npm ignore-scripts still set. Any failure → notification. Names-only: never prints a value; every
 # lib call is guarded in a subshell so an unset/absent store reports a failure, never crashes.
 # Exit 0 if all pass, else 1.
 set -euo pipefail
@@ -41,9 +41,13 @@ if _try v store_extract "$AGENT_SECRETS_CANARY_NAME" && [ -n "$v" ]; then agsec_
 else agsec_bad "sops decrypt"; notify "agent-secrets smoke" "sops decrypt self-test failed"; fail=1; fi
 v=""
 
-# (3) apiKeyHelper returns non-empty (never printed)
-akh="$(agsec_bin_dir)/apiKeyHelper"; out=""
-if [ -x "$akh" ] && _try out "$akh" && [ -n "$out" ]; then agsec_ok "apiKeyHelper"
+# (3) apiKeyHelper returns non-empty (never printed). With no ANTHROPIC_API_KEY stored the helper has
+# nothing to print and is left unwired on purpose (cmd/doctor.sh check_injection), so that designed state
+# is skipped, not alerted on every week. store_has rc 2 (undecryptable) still runs the check: (2) failed.
+akh="$(agsec_bin_dir)/apiKeyHelper"; out=""; key_rc=0
+_guard store_has ANTHROPIC_API_KEY || key_rc=$?
+if [ -x "$akh" ] && [ "$key_rc" = 1 ]; then agsec_ok "apiKeyHelper (skipped: no ANTHROPIC_API_KEY stored)"
+elif [ -x "$akh" ] && _try out "$akh" && [ -n "$out" ]; then agsec_ok "apiKeyHelper"
 else agsec_bad "apiKeyHelper"; notify "agent-secrets smoke" "apiKeyHelper empty/missing"; fail=1; fi
 out=""
 

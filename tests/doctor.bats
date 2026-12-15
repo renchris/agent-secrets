@@ -458,3 +458,27 @@ _rekey_answers() {
   run bash "$REPO_ROOT/bin/agent-secrets" doctor --summary
   [[ "$output" != *"running in another terminal"* ]] || { echo "a dead lock read as running: $output"; return 1; }
 }
+
+# The weekly smoke, on a store with every wrapper in place: _smoke_fixture links the repo's wrappers.
+_smoke_fixture() {
+  setup_store
+  local bd; bd="$(agsec_bin_dir)"; mkdir -p "$bd"
+  local w; for w in claude-agent cursor-agent apiKeyHelper; do ln -sfn "$REPO_ROOT/bin/$w" "$bd/$w"; done
+}
+
+@test "smoke skips the apiKeyHelper check while no ANTHROPIC_API_KEY is stored, and exits 0 (Q5)" {
+  _smoke_fixture
+  run agsec smoke
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"apiKeyHelper (skipped: no ANTHROPIC_API_KEY stored)"* ]] || return 1
+  [[ "$output" != *"apiKeyHelper empty/missing"* ]] || return 1
+}
+
+@test "smoke still runs the apiKeyHelper check once ANTHROPIC_API_KEY is stored (Q5)" {
+  _smoke_fixture
+  printf '%s' 'sk-ant-fake-smoke-value' | agsec add ANTHROPIC_API_KEY >/dev/null 2>&1
+  run agsec smoke
+  [[ "$output" != *"apiKeyHelper (skipped"* ]] || return 1
+  [[ "$output" == *"✓ apiKeyHelper"* ]] || return 1
+  [[ "$output" != *"sk-ant-fake-smoke-value"* ]] || return 1
+}
