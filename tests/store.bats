@@ -660,3 +660,22 @@ _add_refused() {  # MESSAGE-FRAGMENT — add must fail naming it, store unchange
   run env LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8 bash -c ". '$REPO_ROOT/lib/common.sh'; . '$REPO_ROOT/lib/store.sh'; store_foreign_key_groups '$f'"
   [ "$output" = 1 ] || { echo "got: $output"; return 1; }
 }
+
+@test "re-adding a NAME refreshes its rotate_by and keeps the row's other fields (Q3)" {
+  setup_store
+  printf '%s' "$FAKE_VALUE" | agsec add "$FAKE_NAME"
+  local man; man="$(agsec_manifest_toml)"
+  store_manifest_set_sharing "$FAKE_NAME" shared_with="age1fingerprint" direction="sent"
+  awk -v n="$FAKE_NAME" '/^name = "/{ t = ($0 == "name = \"" n "\"") }
+    t && /^rotate_by = /{ $0 = "rotate_by = \"2020-01-01\"" } { print }' "$man" >"$man.tmp"
+  mv "$man.tmp" "$man"
+  run grep -c 'rotate_by = "2020-01-01"' "$man"; [ "$output" = 1 ]
+  printf '%s' "${FAKE_VALUE}_rotated" | agsec add "$FAKE_NAME"
+  local want; want="$(date -v+"${AGENT_SECRETS_ROTATE_DAYS_DEFAULT}"d +%F)"
+  run awk -v n="$FAKE_NAME" '/^name = "/{ t = ($0 == "name = \"" n "\"") } t' "$man"
+  [[ "$output" == *"rotate_by = \"$want\""* ]] || return 1
+  [[ "$output" == *'shared_with = "age1fingerprint"'* ]] || return 1
+  [[ "$output" == *'direction = "sent"'* ]] || return 1
+  run grep -c "name = \"$FAKE_NAME\"" "$man"; [ "$output" = 1 ]
+  run grep -c '2020-01-01' "$man"; [ "$output" = 0 ]
+}
