@@ -226,3 +226,18 @@ load test_helper
   _agsec_lock_steal "$d" 4242 'Fri Jan  2 00:00:00 1970'
   [ ! -e "$d" ] || { echo "the stale lock was not removed"; return 1; }
 }
+
+# Q10: a `grep` that stops at the first match (ugrep does; GNU grep with >/dev/null does not) must not
+# turn a stored NAME into "absent" under pipefail. The list is far past a pipe buffer (~360 KB).
+@test "store_has finds a NAME in a long list under pipefail with an early-exit grep" {
+  setup_store
+  mkdir -p "$BATS_TEST_TMPDIR/shim"
+  printf '#!/bin/bash\nexec /usr/bin/grep -q "$@"\n' >"$BATS_TEST_TMPDIR/shim/grep"
+  chmod +x "$BATS_TEST_TMPDIR/shim/grep"
+  run bash -c "set -o pipefail; . '$REPO_ROOT/lib/common.sh'; . '$REPO_ROOT/lib/store.sh'
+    store_names() { local i=0; printf 'WANTED_NAME\n'
+      while [ \$i -lt 20000 ]; do printf 'FILLER_NAME_%05d\n' \$i; i=\$((i + 1)); done; }
+    PATH='$BATS_TEST_TMPDIR/shim':\$PATH
+    store_has WANTED_NAME"
+  [ "$status" -eq 0 ] || { echo "store_has rc $status"; return 1; }
+}
