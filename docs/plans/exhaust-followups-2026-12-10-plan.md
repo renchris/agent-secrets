@@ -13,6 +13,26 @@ is, the fix direction, and the bats case that proves it. Line numbers are at `c9
 change to how secrets are encrypted, injected or allowed out (those wait on filed decisions and are
 not in this plan).
 
+## Status (2026-12-15, cloud session)
+
+| Item | State | Commit |
+|---|---|---|
+| Q1 | landed: a `file` record is keyed by path; rollback keeps a path whose link target or bytes changed | `06b5f5c` |
+| Q2 | landed: the append holds a lock dir beside the manifest | `79d1357` |
+| Q3 | landed: a re-add rewrites only that row's `rotate_by` | `79075d1` |
+| Q4 | landed: the sharing update runs in a subshell; a failure warns, exit stays 0 | `b2b7d33` |
+| Q5 | landed: smoke prints a skipped ✓ with no `ANTHROPIC_API_KEY` stored | `b17c467` |
+| Q6 | landed: row (e) is `attn` with `AGENT_SECRETS_NO_EGRESS` or an `HTTPS_PROXY` set | `7e4022c` |
+| Q7 | landed: a line-ending CR is dropped on both sides of the integrity hash | `ce95b53` |
+| Q8 | open: waits on the maintainer's restore-or-stop-pushing decision | — |
+| Q9 | landed: temp file, `-o`, `--connect-timeout 15 --max-time 120`, non-empty check | `3a4b6f1` |
+| Q10 | open: outside this session's Q1-Q9 brief | — |
+
+Gates ran on Linux with BSD shims for `stat`, `date`, `base64` and `sed`: `shellcheck`,
+`scripts/telemetry-gate.sh`, and the bats files covering each change, compared with the full suite
+at `1192ff9`. Each new case failed before its fix; no existing case newly failed. The 101 baseline failures are PTY and macOS-only cases, so
+the macOS CI run on the landed sha is the gate of record.
+
 ## Phase 0 — Agent Team Orchestration
 
 - **Execution locus per wave:** **S** (a dispatched session) for both waves. No T or L.
