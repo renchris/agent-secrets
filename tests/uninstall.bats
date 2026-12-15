@@ -29,6 +29,50 @@ _load_manifest() {
   [ "$output" = "[]" ]
 }
 
+@test "rollback keeps a recorded file whose bytes changed since install, and says why (Q1)" {
+  _load_manifest
+  local f="$AGENT_SECRETS_HOME/fake-artifact"; echo ours >"$f"
+  manifest_record_file "$f"
+  echo theirs >"$f"
+  run manifest_rollback --dry-run
+  [[ "$output" == *"keep: $f (changed since install)"* ]] || return 1
+  run manifest_rollback
+  [ "$status" -eq 0 ]
+  [ -f "$f" ]
+  [ "$(cat "$f")" = theirs ]
+  [[ "$output" == *"kept: $f (changed since install"* ]] || return 1
+  run cat "$(agsec_install_manifest)"
+  [ "$output" = "[]" ]
+}
+
+@test "re-recording a file replaces its record, so an upgrade leaves one record per path (Q1)" {
+  _load_manifest
+  local f="$AGENT_SECRETS_HOME/wrapper"; echo v1 >"$f"
+  manifest_record_file "$f"
+  echo v2 >"$f"
+  manifest_record_file "$f"
+  run jq --arg p "$f" '[.[] | select(.type=="file" and .path==$p)] | length' "$(agsec_install_manifest)"
+  [ "$output" = 1 ]
+  manifest_rollback >/dev/null 2>&1
+  [ ! -e "$f" ]
+}
+
+@test "rollback keeps a user's file restored where our link was, and removes our link otherwise (Q1)" {
+  _load_manifest
+  local tgt="$AGENT_SECRETS_HOME/tool-v1" l="$AGENT_SECRETS_HOME/link"
+  echo tool >"$tgt"; ln -s "$tgt" "$l"
+  manifest_record_file "$l"
+  run jq -r '.[-1].link' "$(agsec_install_manifest)"
+  [ "$output" = "$tgt" ]
+  rm -f "$l"; echo mine >"$l"
+  manifest_rollback >/dev/null 2>&1
+  [ "$(cat "$l")" = mine ]
+  # Our own link whose target's bytes changed (an in-place upgrade) is still ours, so it goes.
+  rm -f "$l"; ln -s "$tgt" "$l"; manifest_record_file "$l"; echo tool-v2 >"$tgt"
+  manifest_rollback >/dev/null 2>&1
+  [ ! -L "$l" ]
+}
+
 @test "pathblock install then rollback strips only the block, preserving surrounding lines" {
   export AGENT_SECRETS_LIB="$REPO_ROOT/lib"
   # shellcheck source=/dev/null
