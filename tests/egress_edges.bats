@@ -78,3 +78,73 @@ _probe() {
   _probe 'example.invalid' connect $'ex\xd0\xb0mple.invalid:443'
   [[ "$output" == *" 403 "* ]] || return 1
 }
+
+# ---- IPv4 / IPv6 literals ----------------------------------------------------------------------
+
+@test "IPv4: a literal rule admits only that exact literal, not a name that resolves to it" {
+  _probe '127.0.0.1' connect '127.0.0.1:UPPORT'
+  [[ "$output" == *" 200 "* ]] || return 1
+  _probe '127.0.0.1' connect 'localhost:UPPORT'
+  [[ "$output" == *" 403 "* ]] || return 1
+  _probe 'localhost' connect '127.0.0.1:UPPORT'               # nor the reverse
+  [[ "$output" == *" 403 "* ]] || return 1
+}
+
+@test "IPv4: alternate encodings of an allowlisted address are refused (string match, no inet_aton)" {
+  local a
+  for a in 2130706433 127.1 0x7f.0.0.1 0177.0.0.1 127.000.000.001; do
+    _probe '127.0.0.1' connect "$a:UPPORT"
+    [[ "$output" == *" 403 "* ]] || { echo "$a: $output"; return 1; }
+  done
+}
+
+@test "IPv6: a bracketed literal never parses, so it is refused whatever the rule says" {
+  # Fail-closed, but IPv6 literals cannot be allowlisted at all: the CONNECT pattern takes the host as
+  # [^:]+, so `[::1]:port` is not a proxy request (405), and the plain-HTTP form reads the host as `[`.
+  local r
+  for r in '[::1]' '::1' '[::1]:UPPORT'; do
+    _probe "$r" connect '[::1]:UPPORT'
+    [[ "$output" == *" 405 "* ]] || { echo "rule $r: $output"; return 1; }
+  done
+  _probe '[::1]' line 'GET http://[::1]:UPPORT/ HTTP/1.1'
+  [[ "$output" == *" 403 "* ]] || return 1
+  _probe '::ffff:127.0.0.1' connect '[::ffff:127.0.0.1]:UPPORT'
+  [[ "$output" == *" 405 "* ]] || return 1
+}
+
+# ---- ports -------------------------------------------------------------------------------------
+
+@test "ports: a rule without a port admits any port; a malformed authority is not a proxy request" {
+  _probe 'localhost' connect 'localhost:UPPORT'
+  [[ "$output" == *" 200 "* ]] || return 1
+  _probe 'localhost' connect 'localhost:99999'                # admitted; the connect itself fails
+  [[ "$output" == *" 502 "* ]] || return 1
+  _probe 'localhost' connect 'localhost'                      # no port
+  [[ "$output" == *" 405 "* ]] || return 1
+  _probe 'localhost' connect 'localhost:UPPORT:9'             # two ports
+  [[ "$output" == *" 405 "* ]] || return 1
+  _probe 'localhost' connect 'localhost:https'                # a service name, not a number
+  [[ "$output" == *" 405 "* ]] || return 1
+}
+
+@test "ports: a host:port rule compares numerically (leading zeros) and pins the plain-HTTP default 80" {
+  _probe 'localhost:UPPORT' connect 'localhost:0UPPORT'
+  [[ "$output" == *" 200 "* ]] || return 1
+  _probe 'localhost:443' line 'GET http://localhost/ HTTP/1.1'   # implicit :80 is not :443
+  [[ "$output" == *" 403 "* ]] || return 1
+  _probe $'localhost:1\nlocalhost:UPPORT' connect 'localhost:UPPORT'   # any matching rule wins
+  [[ "$output" == *" 200 "* ]] || return 1
+}
+
+@test "authority confusion: the host the proxy checks is the host it connects to" {
+  # userinfo before the host is part of the host string, so it never matches a rule…
+  _probe 'localhost' connect 'evil.invalid@localhost:UPPORT'
+  [[ "$output" == *" 403 "* ]] || return 1
+  _probe 'localhost' line 'GET http://evil.invalid@localhost:UPPORT/ HTTP/1.1'
+  [[ "$output" == *" 403 "* ]] || return 1
+  # …and `host:port@other` is read as host + port + path "@other/": RFC 3986 would call `other` the
+  # host, but the proxy connects to the host it checked (the allowlisted upstream answers), so the
+  # mismatch never reaches an unlisted host.
+  _probe 'localhost' line 'GET http://localhost:UPPORT@evil.invalid/ HTTP/1.1'
+  [[ "$output" == *" 200 "* ]] || return 1
+}
