@@ -107,3 +107,61 @@ PS_SCAN='
   hits="$(grep -rl 'AGE-SECRET-KEY' "$AGENT_SECRETS_HOME" | grep -vxF "$(agsec_age_key_file)" || true)"
   [ -z "$hits" ] || { echo "age key material in: $hits"; return 1; }
 }
+
+@test "proxy env: the egress proxy (a sibling of the child) holds no injected value and no age key" {
+  [ -x /usr/bin/perl ] || skip "no /usr/bin/perl"
+  _seed
+  printf '127.0.0.1\n' >"$(agsec_config_dir)/egress.allow"
+  # The proxy starts BEFORE sops decrypts, so its environment predates the values. The child finds it
+  # by the synthetic HOME in its argv and reads its environment (/proc on Linux, ps -E on macOS).
+  # shellcheck disable=SC2016  # expanded by the child shell
+  run "${NOPROXY[@]}" bash "$REPO_ROOT/bin/agent-secrets" run -- bash -c '
+    all="$(ps -axo pid=,command=)"; pid=""
+    while read -r p c; do
+      case "$c" in *egress-proxy.pl*"$AGENT_SECRETS_HOME"*) pid="$p"; break ;; esac
+    done <<<"$all"
+    [ -n "$pid" ] || { echo "proxy=missing"; exit 0; }
+    if [ -r "/proc/$pid/environ" ]; then e="$(tr "\0" "\n" <"/proc/$pid/environ")"
+    else e="$(ps -wwE -p "$pid" -o command=)"; fi
+    c=0; v=0; k=0; n=0
+    case "$e" in *AGENT_SECRETS_PLAIN=1*) c=1 ;; esac
+    case "$e" in *"$DEMO_TOKEN"*) v=1 ;; esac
+    case "$e" in *AGE-SECRET-KEY*) k=1 ;; esac
+    case "$e" in *DEMO_TOKEN=*) n=1 ;; esac
+    echo "proxy=found control=$c name=$n value=$v key=$k"'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"proxy=found control=1 name=0 value=0 key=0"* ]] || return 1
+}
+
+@test "scope: a grandchild inherits the value only through the run child; the caller and later runs never see it" {
+  _seed
+  # Inherited by a grandchild (POSIX inheritance; the bound is the run, not the tree) — length only.
+  run "${NOPROXY[@]}" bash "$REPO_ROOT/bin/agent-secrets" run -- sh -c 'sh -c "printenv DEMO_TOKEN" | wc -c'
+  [ "$status" -eq 0 ]
+  [ "$(tr -d ' ' <<<"$output")" -eq $(( ${#FAKE_VALUE} + 1 )) ]
+  # Nothing flows back to the caller's environment…
+  [ -z "${DEMO_TOKEN:-}" ]
+  # …and a process started after the run, outside it, has no trace of it.
+  run "${NOPROXY[@]}" sh -c 'printenv DEMO_TOKEN'
+  [ "$status" -ne 0 ]
+  # A run that clears the variable for its own grandchild (env -u) really clears it there.
+  run "${NOPROXY[@]}" bash "$REPO_ROOT/bin/agent-secrets" run -- env -u DEMO_TOKEN sh -c 'printenv DEMO_TOKEN'
+  [ "$status" -ne 0 ]
+}
+
+@test "scope: the child gets the age key's LOCATION (SOPS_AGE_KEY_FILE / _CMD), never key material" {
+  _seed
+  # FINDING (pinned, not fixed): sops exec-env passes the decrypting process's SOPS_AGE_KEY_FILE and
+  # SOPS_AGE_KEY_CMD through, so the child and every grandchild learn where the private key lives and
+  # can decrypt the store with plain `sops -d`. No key material is in the environment. If the child
+  # env is ever scrubbed of these, flip the first assertion.
+  # shellcheck disable=SC2016  # expanded by the child shell
+  run "${NOPROXY[@]}" bash "$REPO_ROOT/bin/agent-secrets" run -- sh -c '
+    f=0; c=0; k=0; e="$(env)"
+    [ -n "${SOPS_AGE_KEY_FILE:-}" ] && f=1
+    [ -n "${SOPS_AGE_KEY_CMD:-}" ] && c=1
+    case "$e" in *AGE-SECRET-KEY*) k=1 ;; esac
+    echo "keyfile_path=$f keycmd_path=$c key_material=$k"'
+  [ "$status" -eq 0 ]
+  [ "$output" = "keyfile_path=1 keycmd_path=1 key_material=0" ]
+}
