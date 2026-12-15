@@ -12,6 +12,12 @@ load test_helper
 
 HARNESS() { bash "$BATS_TEST_DIRNAME/egress-harness.sh" "$@"; }
 
+# The real curl (tests/mocks/curl shadows it on the suite's PATH); empty when there is none.
+_real_curl() {
+  local c
+  for c in $(type -ap curl); do case "$c" in */tests/mocks/*) ;; *) printf '%s\n' "$c"; return 0 ;; esac; done
+}
+
 # _probe RULES MODE ARG… — write RULES (one per line) to an allowfile, run one harness probe.
 _probe() {
   [ -x /usr/bin/perl ] || skip "no /usr/bin/perl"
@@ -147,4 +153,48 @@ _probe() {
   # mismatch never reaches an unlisted host.
   _probe 'localhost' line 'GET http://localhost:UPPORT@evil.invalid/ HTTP/1.1'
   [[ "$output" == *" 200 "* ]] || return 1
+}
+
+# ---- redirects to non-listed hosts -------------------------------------------------------------
+# The upstream answers /r?<url> with a 302 to <url>. Each redirect points back at the SAME upstream
+# under a name or port the allowlist does not carry, so a 200 would mean the second hop got through.
+
+@test "redirect: a plain-HTTP hop to an unlisted host is refused by the proxy (403)" {
+  _probe '127.0.0.1:UPPORT' curl -sS -o /dev/null -w '%{http_code}' -L 'http://127.0.0.1:UPPORT/r?http://localhost:UPPORT/final'
+  [ "$status" -eq 0 ]
+  [ "$output" = 403 ]
+}
+
+@test "redirect: a hop to the allowlisted host on an unlisted port is refused (403)" {
+  _probe '127.0.0.1:UPPORT' curl -sS -o /dev/null -w '%{http_code}' -L 'http://127.0.0.1:UPPORT/r?http://127.0.0.1:1/final'
+  [ "$status" -eq 0 ]
+  [ "$output" = 403 ]
+}
+
+@test "redirect: an HTTPS hop to an unlisted host fails at CONNECT (403), before any TLS" {
+  _probe '127.0.0.1:UPPORT' curl -sS -o /dev/null -w '%{http_code}' -L 'http://127.0.0.1:UPPORT/r?https://evil.invalid/x'
+  [ "$status" -eq 56 ]                                       # curl: CONNECT tunnel failed
+  [[ "$output" == *"403"* ]] || return 1
+}
+
+@test "redirect: a hop that stays on the allowlisted host:port is followed (control)" {
+  _probe '127.0.0.1:UPPORT' curl -sS -w ' %{http_code}' -L 'http://127.0.0.1:UPPORT/r?http://127.0.0.1:UPPORT/final'
+  [ "$status" -eq 0 ]
+  [ "$output" = "upstream-ok /final 200" ]
+}
+
+@test "redirect: end to end, a run child following a redirect off the allowlist is refused" {
+  [ -x /usr/bin/perl ] || skip "no /usr/bin/perl"
+  local curl; curl="$(_real_curl)"; [ -n "$curl" ] || skip "no curl"
+  setup_store
+  printf '127.0.0.1:UPPORT\n' >"$AGENT_SECRETS_HOME/allow.src"
+  # run's own proxy is under test: no ambient proxy to defer to, and --noproxy '' because run keeps
+  # loopback off the proxy by design (NO_PROXY=127.0.0.1,localhost).
+  run env -u HTTPS_PROXY -u https_proxy -u AGENT_SECRETS_NO_EGRESS bash "$BATS_TEST_DIRNAME/egress-harness.sh" \
+    "$AGENT_SECRETS_HOME/allow.src" exec "$(agsec_config_dir)/egress.allow" \
+    bash "$REPO_ROOT/bin/agent-secrets" run -- "$curl" --noproxy '' -sS -o /dev/null -w 'code=%{http_code}' \
+    -L 'http://127.0.0.1:UPPORT/r?http://localhost:UPPORT/final'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"egress allowlist active"* ]] || return 1   # run's proxy, not the exec fallback
+  [[ "$output" == *"code=403"* ]] || return 1
 }
