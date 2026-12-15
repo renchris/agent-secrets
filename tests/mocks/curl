@@ -7,7 +7,8 @@
 #     Honors -f: a non-2xx would exit 22; we emulate "not found" only when AGSEC_MOCK_KEYS_FAIL=1.
 # (2) When `-o <file>` is present AND AGSEC_MOCK_DL_DIR is set, serve $AGSEC_MOCK_DL_DIR/<url-basename>
 #     into <file> (exit 22 if that mirror file is absent, matching `-f` on a 404). This lets the
-#     install suite drive a real dev-mirror install without network.
+#     install suite drive a real dev-mirror install without network. With no AGSEC_MOCK_DL_DIR, an -o
+#     download serves the AGSEC_MOCK_KEYS_FILE body instead (install.sh's POSIX re-fetch of itself).
 # Knobs, applied in this order, before either use:
 #   AGSEC_MOCK_CURL_LOG=<file>    append one line per call with every argument
 #   AGSEC_MOCK_CURL_SLEEP=<s>     sleep first (signal tests)
@@ -40,6 +41,7 @@ if [ -n "$_out" ]; then
     cp "$_src" "$_out"
     exit 0
   fi
+  if [ -n "${AGSEC_MOCK_KEYS_FILE:-}" ] && [ -f "$AGSEC_MOCK_KEYS_FILE" ]; then cp "$AGSEC_MOCK_KEYS_FILE" "$_out"; exit 0; fi
   exit 22   # -o requested but no mock mirror configured → treat as a failed download
 fi
 
