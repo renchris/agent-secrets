@@ -272,7 +272,7 @@ _check_key_class() {
   elif [ "$(store_rekey_state)" = midswap ]; then
     _row store attn "rekey" "a rekey was interrupted mid-swap (live keys partly changed); resume it in a terminal" core "$(_doc_rkfix "agent-secrets rekey")"
   elif [ "$(store_rekey_state)" = staged ] && [ -d "$(agsec_config_dir)/.rekey.lock" ] \
-       && kill -0 "$(cat "$(agsec_config_dir)/.rekey.lock/pid" 2>/dev/null || echo x)" 2>/dev/null; then
+       && agsec_lock_owner_alive "$(agsec_config_dir)/.rekey.lock"; then
     # A live rekey holds the lock while it waits at the recovery handoff: it is running, not abandoned (R10-K2).
     _row store attn "rekey" "a rekey is running in another terminal; let it finish there" core
   elif [ "$(store_rekey_state)" = staged ] && [ -e "$stage/recovery.saved" ]; then
@@ -286,13 +286,14 @@ _check_key_class() {
   fi
   # An add that died uncatchably leaves a whole-store PLAINTEXT temp (R8-R1); the next add sweeps it. Not
   # while a LIVE process holds the store lock: that temp belongs to an add still running (R9-R1). A lock
-  # whose pid is dead is what such a death leaves beside the temp (R10-R1), so it does not hide the row.
+  # whose owner is gone (pid dead, or reused by a process started later) is what such a death leaves beside
+  # the temp (R10-R1), so it does not hide the row.
   local lo lpid; lpid="$(cat "$(agsec_config_dir)/.store.lock/pid" 2>/dev/null || true)"
   for lo in "$(agsec_config_dir)"/.agsec-add.*; do
     [ -e "$lo" ] || continue
     if [ -d "$(agsec_config_dir)/.store.lock" ]; then
       [ -z "$lpid" ] && continue                       # a lock just taken, pid not written yet
-      kill -0 "$lpid" 2>/dev/null && continue
+      agsec_lock_owner_alive "$(agsec_config_dir)/.store.lock" && continue
     fi
     _row store bad "plaintext leftover" "an interrupted add left a plaintext copy of the store; delete it: rm -f \"$lo\"" core
   done

@@ -141,3 +141,36 @@ load test_helper
   run find "$(agsec_config_dir)" -name '.secrets.env.*' -o -name '.agsec.*' -o -name '.agsec-*' -o -name '*.new' -o -name '.age.key.*'
   [ -z "$output" ]
 }
+
+# A lock records its owner's start time. A pid that is alive but started at another time belongs to an
+# unrelated process the OS gave the dead owner's pid to: that lock is stale and is taken at once.
+@test "a lock whose pid now belongs to a process started at another time is taken at once" {
+  setup_store
+  local d="$BATS_TEST_TMPDIR/x.lock" rc=0 t0
+  sleep 30 >/dev/null 2>&1 3>&- & local other=$!
+  mkdir "$d"; printf '%s\n' "$other" >"$d/pid"; printf 'Thu Jan  1 00:00:00 1970\n' >"$d/started"
+  t0=$SECONDS
+  agsec_lock "$d" 8 || rc=$?
+  kill "$other" 2>/dev/null || true
+  [ "$rc" -eq 0 ] || { echo "the lock was not taken"; return 1; }
+  [ $((SECONDS - t0)) -lt 5 ] || { echo "taken only after $((SECONDS - t0)) s"; return 1; }
+  [ "$(cat "$d/pid")" != "$other" ] || return 1
+  [ -s "$d/started" ] || { echo "no start time recorded"; return 1; }
+  agsec_unlock "$d"
+  [ ! -e "$d" ] || { echo "unlock left $(ls -A "$d")"; return 1; }
+}
+
+@test "a lock whose live owner's start time matches, or that has no start time, is not taken" {
+  setup_store
+  local d="$BATS_TEST_TMPDIR/x.lock" rc1=0 rc2=0
+  sleep 30 >/dev/null 2>&1 3>&- & local owner=$!
+  mkdir "$d"; printf '%s\n' "$owner" >"$d/pid"
+  LC_ALL=C /bin/ps -o lstart= -p "$owner" | sed 's/^ *//; s/ *$//' >"$d/started"
+  agsec_lock "$d" 1 || rc1=$?
+  rm -f "$d/started"                                   # a lock taken by an older version
+  agsec_lock "$d" 1 || rc2=$?
+  kill "$owner" 2>/dev/null || true
+  [ "$rc1" -eq 1 ] || { echo "a live owner's lock was taken"; return 1; }
+  [ "$rc2" -eq 1 ] || { echo "a live owner's lock with no start time was taken"; return 1; }
+  [ "$(cat "$d/pid")" = "$owner" ] || return 1
+}
