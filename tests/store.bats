@@ -698,3 +698,105 @@ _add_refused() {  # MESSAGE-FRAGMENT — add must fail naming it, store unchange
   run agsec list
   [[ "$output" != *BIG_ONE* ]] || return 1
 }
+
+@test "add with no NAME exits 2 with its usage line, stdout empty" {
+  setup_store
+  run --separate-stderr bash -c "printf x | bash '$REPO_ROOT/bin/agent-secrets' add"
+  [ "$status" -eq 2 ]
+  [ -z "$output" ]
+  [[ "$stderr" == *"usage: agent-secrets add <NAME>"* ]] || return 1
+}
+
+@test "add before setup exits 1 naming setup, creates no store, and never echoes the piped value" {
+  # No setup_store.
+  run --separate-stderr bash -c "printf '%s' '$FAKE_VALUE' | bash '$REPO_ROOT/bin/agent-secrets' add $FAKE_NAME"
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+  [[ "$stderr" == *"no store yet"*"agent-secrets setup"* ]] || return 1
+  [[ "$stderr" != *"$FAKE_VALUE"* ]] || return 1
+  [ ! -e "$(agsec_store_file)" ]
+  [ ! -e "$(agsec_manifest_toml)" ]
+}
+
+@test "add inside an agent session reminds on stderr to pipe from a variable, still stores, NAME alone on stdout" {
+  setup_store
+  run --separate-stderr env CLAUDECODE=1 bash -c "printf '%s' '$FAKE_VALUE' | bash '$REPO_ROOT/bin/agent-secrets' add $FAKE_NAME"
+  [ "$status" -eq 0 ]
+  [ "$output" = "$FAKE_NAME" ]
+  [[ "$stderr" == *"inside an agent session"*"pipe the value from a variable"* ]] || return 1
+  [[ "$stderr$output" != *"$FAKE_VALUE"* ]] || return 1
+  store_has "$FAKE_NAME"
+}
+
+@test "add ANTHROPIC_API_KEY with no apiKeyHelper wrapper stores the key, explains, and writes no settings.json" {
+  # setup never ran its wire screen: the wiring step must not turn a successful store into a failure.
+  setup_store
+  run --separate-stderr bash -c "printf '%s' '$FAKE_VALUE' | bash '$REPO_ROOT/bin/agent-secrets' add ANTHROPIC_API_KEY"
+  [ "$status" -eq 0 ]
+  [ "$output" = ANTHROPIC_API_KEY ]
+  [[ "$stderr" == *"apiKeyHelper wrapper missing"*"agent-secrets setup"* ]] || return 1
+  [[ "$stderr" != *"$FAKE_VALUE"* ]] || return 1
+  [ ! -e "$AGENT_SECRETS_HOME/.claude/settings.json" ]
+  store_has ANTHROPIC_API_KEY
+}
+
+@test "list before setup: a note and exit 0 in text; [] and empty stderr with --json" {
+  run --separate-stderr agsec list
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [[ "$stderr" == *"no secrets yet"*"agent-secrets add"* ]] || return 1
+  run --separate-stderr agsec list --json
+  [ "$status" -eq 0 ]
+  [ "$output" = "[]" ]
+  [ -z "$stderr" ]
+}
+
+@test "list: a positional, before or after --, is a usage error that prints no token; a bare -- is fine" {
+  setup_store
+  local tok=sk-live-NOT_A_NAME_42
+  run --separate-stderr agsec list "$tok"
+  [ "$status" -eq 2 ]
+  [ -z "$output" ]
+  [[ "$stderr" == *"Unexpected argument for list."* ]] || return 1
+  [[ "$stderr" != *"$tok"* ]] || return 1
+  run --separate-stderr agsec list -- "$tok"
+  [ "$status" -eq 2 ]
+  [ -z "$output" ]
+  [[ "$stderr" != *"$tok"* ]] || return 1
+  run --separate-stderr agsec list --
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"$AGENT_SECRETS_CANARY_NAME"* ]] || return 1
+}
+
+@test "list --json with a stray positional is a JSON usage error on stderr, stdout empty" {
+  setup_store
+  run --separate-stderr agsec list --json extra
+  [ "$status" -eq 2 ]
+  [ -z "$output" ]
+  printf '%s' "$stderr" | jq -e '.status == "error" and .reason == "usage" and (.next[0].argv == ["agent-secrets","list","--help"])' >/dev/null
+}
+
+@test "run before setup exits 1 naming setup and never launches the command" {
+  local marker="$AGENT_SECRETS_HOME/launched"
+  run --separate-stderr agsec run -- touch "$marker"
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+  [[ "$stderr" == *"no store found"*"agent-secrets setup"* ]] || return 1
+  [ ! -e "$marker" ]
+}
+
+@test "run with a bare word before -- (or no -- at all) exits 2 with the usage that shows where -- goes" {
+  setup_store
+  local marker="$AGENT_SECRETS_HOME/launched"
+  run --separate-stderr agsec run touch "$marker"
+  [ "$status" -eq 2 ]
+  [ -z "$output" ]
+  [[ "$stderr" == *"usage: agent-secrets run [--no-egress] -- <cmd>"* ]] || return 1
+  run --separate-stderr agsec run --no-egress touch -- "$marker"
+  [ "$status" -eq 2 ]
+  [[ "$stderr" == *"usage: agent-secrets run"* ]] || return 1
+  run --separate-stderr agsec run
+  [ "$status" -eq 2 ]
+  [[ "$stderr" == *"usage: agent-secrets run"* ]] || return 1
+  [ ! -e "$marker" ]
+}
