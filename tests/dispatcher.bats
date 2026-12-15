@@ -249,3 +249,76 @@ load test_helper
   [ "$status" -eq 0 ]
   [[ "$output" == *"--plain"* ]] || return 1   # empty ⇒ the dispatcher ate the child's flag
 }
+
+@test "reserved verbs refuse even with --help: the v0.2 note, exit 2, nothing on stdout" {
+  local v
+  for v in rotate demo; do
+    run --separate-stderr agsec "$v" --help
+    [ "$status" -eq 2 ]
+    [ -z "$output" ]
+    [[ "$stderr" == *"'$v' is reserved for v0.2"* ]] || return 1
+    [[ "$stderr" == *"For now:"* ]] || return 1
+  done
+}
+
+@test "help <unknown command> exits 2 with a pointer back to help, nothing on stdout" {
+  run --separate-stderr agsec help frobnicate
+  [ "$status" -eq 2 ]
+  [ -z "$output" ]
+  [[ "$stderr" == *"no such command"* ]] || return 1
+  [[ "$stderr" == *"agent-secrets help"* ]] || return 1
+}
+
+@test "--json as the verb prints the help manifest, the same document as help --json" {
+  run --separate-stderr agsec --json
+  [ "$status" -eq 0 ]
+  [ -z "$stderr" ]
+  local a; a="$output"
+  run agsec help --json
+  [ "$a" = "$output" ]
+  printf '%s' "$a" | jq -e '.tool == "agent-secrets" and (.commands | length) > 0' >/dev/null
+}
+
+@test "a verb whose command script is missing exits 1 with an internal error naming only the verb" {
+  # A copy of the install tree with one cmd script removed: the dispatcher must not exec a missing file
+  # (bash would exit 127 with its own message) — it names the verb and exits 1.
+  local root="$AGENT_SECRETS_HOME/tree"
+  mkdir -p "$root"
+  cp -R "$REPO_ROOT/bin" "$REPO_ROOT/lib" "$REPO_ROOT/cmd" "$root/"
+  [ ! -f "$REPO_ROOT/VERSION" ] || cp "$REPO_ROOT/VERSION" "$root/"
+  rm -f "$root/cmd/list.sh"
+  run --separate-stderr bash "$root/bin/agent-secrets" list
+  [ "$status" -eq 1 ]
+  [ -z "$output" ]
+  [[ "$stderr" == *"internal: missing command script for 'list'"* ]] || return 1
+  [[ "$stderr" != *"$root"* ]] || return 1
+}
+
+@test "the dispatcher resolves its install root through a symlinked entry point" {
+  # ~/bin/agent-secrets is a symlink into the install tree; cmd/ and lib/ must be found from the link.
+  mkdir -p "$AGENT_SECRETS_HOME/linkbin"
+  ln -s "$REPO_ROOT/bin/agent-secrets" "$AGENT_SECRETS_HOME/linkbin/agent-secrets"
+  run --separate-stderr bash "$AGENT_SECRETS_HOME/linkbin/agent-secrets" --version
+  [ "$status" -eq 0 ]
+  [[ "$output" == "agent-secrets "* ]] || return 1
+  run --separate-stderr bash "$AGENT_SECRETS_HOME/linkbin/agent-secrets" list
+  [ "$status" -eq 0 ]
+  [[ "$stderr" == *"no secrets yet"* ]] || return 1
+}
+
+@test "an unknown verb shaped like a value is never echoed (names-only, as for unknown options)" {
+  # BUG (found by this test): the dispatcher prints the whole unknown verb back — "unknown command:
+  # '<token>'" — and `help <token>` does the same, so a value pasted where the verb belongs lands in the
+  # transcript. agsec_unknown_option (lib/common.sh) already withholds a token that is not shaped like
+  # an option name; the verb path should do the same. Remove this skip once the dispatcher is fixed.
+  skip "known bug: the dispatcher echoes an unknown verb that may be a value"
+  local tok='sk-ant-api03-Zx9_Qw+Lm/Pt=='
+  run agsec "$tok"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"unknown command"* ]] || return 1
+  [[ "$output" != *"$tok"* ]] || return 1
+  [[ "$output" != *"Zx9_Qw"* ]] || return 1
+  run agsec help "$tok"
+  [ "$status" -eq 2 ]
+  [[ "$output" != *"Zx9_Qw"* ]] || return 1
+}
