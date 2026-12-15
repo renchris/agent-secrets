@@ -195,3 +195,22 @@ _load_disc() {
   plan="$(AGENT_SECRETS_MANAGED_DIR="$mgd" agsec_discovery_plan)"
   [[ "$plan" != *"CLAUDE.md"* ]]                              # managed claude → deferred, not planned
 }
+
+@test "status and doctor report the literal ~/.claude/CLAUDE.md copy when CLAUDE_CONFIG_DIR is elsewhere" {
+  _load_disc
+  export CLAUDE_CONFIG_DIR="$AGENT_SECRETS_HOME/cfg2"
+  mkdir -p "$CLAUDE_CONFIG_DIR" "$AGENT_SECRETS_HOME/.claude"
+  agsec_discovery_write_key claude >/dev/null
+  local lit="$AGENT_SECRETS_HOME/.claude/CLAUDE.md"
+  LC_ALL=C grep -q 'NEVER write' "$CLAUDE_CONFIG_DIR/CLAUDE.md"        # the writer wrote both copies
+  LC_ALL=C grep -q 'NEVER write' "$lit"
+  [ "$(agsec_discovery_status_key claude | LC_ALL=C grep -c in-sync)" -eq 2 ] || { agsec_discovery_status_key claude; return 1; }
+  LC_ALL=C sed -i '' 's/NEVER write/ALWAYS write/' "$lit"
+  run agsec_discovery_status_key claude
+  LC_ALL=C grep -qF "$(printf 'claude\ttampered\t%s\t' "$lit")" <<<"$output" || { echo "$output"; return 1; }
+  LC_ALL=C grep -qF "$(printf 'claude\tin-sync\t%s\t' "$CLAUDE_CONFIG_DIR/CLAUDE.md")" <<<"$output" || return 1
+  run bash -c "bash '$REPO_ROOT/bin/agent-secrets' doctor --format=json"
+  [ "$status" -ne 0 ] || return 1
+  jq -e --arg p "$lit" '[.checks[] | select(.category=="discovery" and .status=="bad" and (.detail | contains($p)))] | length == 1' <<<"$output" \
+    || { echo "$output"; return 1; }
+}

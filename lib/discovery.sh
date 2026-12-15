@@ -22,8 +22,15 @@
 # has CLAUDE_CONFIG_DIR=~/.claude-secondary set).
 
 # Claude Code's config dir (honors CLAUDE_CONFIG_DIR in production; sandbox-pinned under tests).
+# Under the sandbox a relocation is honored only when it stays inside AGENT_SECRETS_HOME, so a
+# relocated config can be exercised there while an inherited one still cannot escape.
 _disc_claude_dir() {
-  if [ -n "${AGENT_SECRETS_HOME:-}" ]; then printf '%s\n' "$AGENT_SECRETS_HOME/.claude"
+  if [ -n "${AGENT_SECRETS_HOME:-}" ]; then
+    case "${CLAUDE_CONFIG_DIR:-}" in
+      */..|*/../*) ;;
+      "$AGENT_SECRETS_HOME"/?*) printf '%s\n' "$CLAUDE_CONFIG_DIR"; return 0 ;;
+    esac
+    printf '%s\n' "$AGENT_SECRETS_HOME/.claude"
   else printf '%s\n' "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; fi
 }
 # The LITERAL ~/.claude that VS Code Copilot reads — it hardcodes the home path, ignoring CLAUDE_CONFIG_DIR.
@@ -205,12 +212,28 @@ EOF
 # is NOT falsely flagged (its self-hash still verifies). tampered = embedded sha mismatch OR a
 # hidden-Unicode payload; stale = integrity ok but an OLDER tool version; unmarked (legacy/hand-authored)
 # falls back to a content-compare.
+# One row per file the writer writes: for claude, when CLAUDE_CONFIG_DIR and the literal ~/.claude
+# differ, a row for each, labeled by its reader (labels carry no home path, so --redact needs none).
 agsec_discovery_status_key() {
-  local key="$1" kind path fmt label block integ ver
+  local key="$1" kind path fmt label lit
   kind="$(_disc_field "$key" 1)"; path="$(_disc_field "$key" 2)"
   fmt="$(_disc_field "$key" 3)"; label="$(_disc_field "$key" 5)"
   if ! _disc_gate "$key"; then printf '%s\tnot-applicable\t%s\t%s\n' "$key" "$path" "$label"; return 0; fi
   if _disc_managed_present "$key"; then printf '%s\tmanaged\t%s\t%s\n' "$key" "$path" "$label"; return 0; fi
+  if [ "$key" = claude ]; then
+    lit="$(_disc_claude_literal_dir)/CLAUDE.md"
+    if [ "$lit" != "$path" ]; then
+      _disc_status_one "$key" "$kind" "$path" "$fmt" "Claude Code (CLAUDE_CONFIG_DIR/CLAUDE.md)"
+      _disc_status_one "$key" "$kind" "$lit" "$fmt" "VS Code Copilot (~/.claude/CLAUDE.md)"
+      return 0
+    fi
+  fi
+  _disc_status_one "$key" "$kind" "$path" "$fmt" "$label"
+}
+
+# The status row for ONE written file (see agsec_discovery_status_key).
+_disc_status_one() {
+  local key="$1" kind="$2" path="$3" fmt="$4" label="$5" block integ ver
   if [ "$kind" = file ]; then
     [ -f "$path" ] && block="$(cat "$path" 2>/dev/null)" || block=""
   else

@@ -439,20 +439,25 @@ check_discovery() {  # machine-wide agent-discovery surfaces (ADVISORY — makes
   # absent; other harnesses are reported only when actually present on this Mac. A TAMPERED block
   # (integrity-marker mismatch or hidden-Unicode payload) is a `bad` row — visible even under --summary
   # AND it flips doctor's exit code, because a hostile standing-order file is a security event, not a nag.
-  local key line status label path
+  local key out k status label path
   for key in $AGSEC_DISCOVERY_KEYS; do
-    line="$(agsec_discovery_status_key "$key" 2>/dev/null)" || continue
-    status="$(printf '%s' "$line" | cut -f2)"; path="$(printf '%s' "$line" | cut -f3)"; label="$(printf '%s' "$line" | cut -f4)"
-    if [ "$status" = not-applicable ]; then
-      if [ "$key" = claude ]; then status=absent; else continue; fi
-    fi
-    case "$status" in
-      in-sync)  _row discovery ok   "agent rules ($label)" "present — advisory, not enforced" optional ;;
-      managed)  _row discovery ok   "agent rules ($label)" "org/MDM-managed — deployment is IT's job; the installer defers (writes nothing here)" optional ;;
-      stale)    _row discovery attn "agent rules ($label)" "STALE (older version) — re-run the installer to refresh the rules" optional ;;
-      tampered) _row discovery bad  "agent rules ($label)" "TAMPERED / hand-edited — content does not match its integrity marker (or carries hidden-Unicode); re-run the installer to restore, or inspect $path" ;;
-      *)        _row discovery attn "agent rules ($label)" "not installed (opt-in — agents won't know agent-secrets exists); add them with: agent-secrets setup --discovery" optional ;;
-    esac
+    out="$(agsec_discovery_status_key "$key" 2>/dev/null)" || continue
+    # One status line per file the writer writes (claude yields two when its two paths differ).
+    while IFS=$'\t' read -r k status path label; do
+      [ -n "$k" ] || continue
+      if [ "$status" = not-applicable ]; then
+        if [ "$key" = claude ]; then status=absent; else continue; fi
+      fi
+      case "$status" in
+        in-sync)  _row discovery ok   "agent rules ($label)" "present — advisory, not enforced" optional ;;
+        managed)  _row discovery ok   "agent rules ($label)" "org/MDM-managed — deployment is IT's job; the installer defers (writes nothing here)" optional ;;
+        stale)    _row discovery attn "agent rules ($label)" "STALE (older version) — re-run the installer to refresh the rules" optional ;;
+        tampered) _row discovery bad  "agent rules ($label)" "TAMPERED / hand-edited — content does not match its integrity marker (or carries hidden-Unicode); re-run the installer to restore, or inspect $path" ;;
+        *)        _row discovery attn "agent rules ($label)" "not installed (opt-in — agents won't know agent-secrets exists); add them with: agent-secrets setup --discovery" optional ;;
+      esac
+    done <<EOF
+$out
+EOF
   done
   # Cursor has NO global rules FILE (User Rules live in an opaque, cloud-synced settings DB), so the tool
   # can NEVER verify or auto-write it — clipboard-paste is the honest ceiling. Surface a PERMANENT
