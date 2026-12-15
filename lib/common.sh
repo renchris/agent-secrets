@@ -530,8 +530,13 @@ agsec_lock() {  # DIR [TIMEOUT_S=10]
   while :; do
     if mkdir "$dir" 2>/dev/null; then
       pid="$(exec sh -c 'echo "$PPID"')"
-      if printf '%s\n' "$pid" 2>/dev/null >"$dir/pid" \
-         && _agsec_pid_started "$pid" 2>/dev/null >"$dir/started"; then return 0; fi
+      if printf '%s\n' "$pid" 2>/dev/null >"$dir/pid"; then
+        # The start time is best effort: where ps cannot read it (a locked-down sandbox) the lock is still
+        # taken, and waiters judge it by the pid alone, as for a lock from an older version.
+        local st
+        if st="$(_agsec_pid_started "$pid" 2>/dev/null)"; then printf '%s\n' "$st" 2>/dev/null >"$dir/started" || rm -f "$dir/started"; fi
+        return 0
+      fi
       rm -f "$dir/pid" "$dir/started"; rmdir "$dir" 2>/dev/null || true
       return 1
     fi

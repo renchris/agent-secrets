@@ -174,3 +174,16 @@ load test_helper
   [ "$rc2" -eq 1 ] || { echo "a live owner's lock with no start time was taken"; return 1; }
   [ "$(cat "$d/pid")" = "$owner" ] || return 1
 }
+
+# The start time is best effort: where it cannot be read, a free lock is still taken, with no start time.
+@test "a free lock is taken when the owner's start time cannot be read" {
+  setup_store
+  local d="$BATS_TEST_TMPDIR/x.lock" rc=0
+  _agsec_pid_started() { return 1; }
+  agsec_lock "$d" 2 || rc=$?
+  [ "$rc" -eq 0 ] || { echo "the free lock was not taken"; return 1; }
+  [ -s "$d/pid" ] || return 1
+  [ ! -e "$d/started" ] || { echo "an unreadable start time left a started file"; return 1; }
+  agsec_unlock "$d"
+  [ ! -e "$d" ] || return 1
+}
