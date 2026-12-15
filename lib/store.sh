@@ -383,12 +383,18 @@ store_add_multiline() {
   agsec_die "multi-line secrets are not supported in ${AGENT_SECRETS_VERSION:-v0.1} — they cannot round-trip through run/share. Store a SINGLE-LINE value${name:+ for $name}, or keep a multi-line/file secret outside agent-secrets for now." 2
 }
 
-# Append a values-free manifest.toml row if NAME is not already present.
+# Append a values-free manifest.toml row if NAME is not already present. Re-adding a NAME is a rotation, so
+# an existing row gets a fresh rotate_by and keeps every other field. The caller holds the store lock.
 _store_manifest_upsert() {
   local name="$1" man rotate
   man="$(agsec_manifest_toml)"; [ -f "$man" ] || return 0
-  grep -q "name = \"$name\"" "$man" 2>/dev/null && return 0
   rotate="$(date -v+"${AGENT_SECRETS_ROTATE_DAYS_DEFAULT}"d +%F 2>/dev/null || echo unknown)"
+  if grep -q "name = \"$name\"" "$man" 2>/dev/null; then
+    [ "$rotate" != unknown ] || return 0
+    _store_manifest_set_fields "$name" "rotate_by=$rotate" \
+      || agsec_warn "could not refresh rotate_by for $name in $(basename "$man")"
+    return 0
+  fi
   { printf '\n[[credential]]\nname = "%s"\nplatform = ""\nsource = "sops:secrets.env"\n' "$name"
     printf 'scope = ""\nrotate_by = "%s"\nused_by = []\nsurface = ""\n' "$rotate"; } >>"$man"
 }
@@ -396,17 +402,30 @@ _store_manifest_upsert() {
 # In-place updater for the [[credential]] block whose `name = "NAME"`. For each FIELD=VALUE arg
 # (shared_with|shared_at|direction|source), replace the existing `FIELD = "…"` line within that block
 # if present, else append it at the end of the block's fields. Values-free (fingerprint + metadata,
-# never a secret). Unlike _store_manifest_upsert (skip-if-exists) this MUTATES an existing row.
+# never a secret). Takes the store lock; _store_manifest_set_fields is the same rewrite without it.
 store_manifest_set_sharing() {
   local name="${1:?store_manifest_set_sharing: NAME required}"; shift
   [ "$#" -ge 1 ] || agsec_die "store_manifest_set_sharing: at least one FIELD=VALUE required"
   local man; man="$(agsec_manifest_toml)"; [ -f "$man" ] || return 0
+  local lock rc=0; lock="$(_store_lock_dir)"; _store_lock ""
+  _store_manifest_set_fields "$name" "$@" || rc=$?
+  agsec_unlock "$lock"
+  case "$rc" in
+    0) ;;
+    1) agsec_die "store_manifest_set_sharing: cannot create a temp file" ;;
+    *) agsec_die "store_manifest_set_sharing: manifest rewrite failed" ;;
+  esac
+}
+
+# The rewrite behind store_manifest_set_sharing, for a caller that already holds the store lock.
+# rc 0 = rewritten (or no manifest) · 1 = no temp file · 2 = the rewrite failed (manifest unchanged).
+_store_manifest_set_fields() {  # NAME FIELD=VALUE...
+  local name="$1"; shift
+  local man; man="$(agsec_manifest_toml)"; [ -f "$man" ] || return 0
   # Join FIELD=VALUE pairs with a US (0x1f) separator — awk -v rejects an embedded newline.
   local fields="" pair
   for pair in "$@"; do fields="${fields}${pair}"$'\037'; done
-  local lock; lock="$(_store_lock_dir)"; _store_lock ""
-  local tmp; tmp="$(mktemp "$(agsec_config_dir)/.agsec.XXXXXX")" \
-    || { agsec_unlock "$lock"; agsec_die "store_manifest_set_sharing: cannot create a temp file"; }
+  local tmp; tmp="$(mktemp "$(agsec_config_dir)/.agsec.XXXXXX")" || return 1
   if awk -v target="$name" -v fields="$fields" '
     BEGIN{
       n=split(fields, arr, "\037")
@@ -433,12 +452,11 @@ store_manifest_set_sharing() {
       if($0 ~ /^name = "/){ nm=$0; sub(/^name = "/,"",nm); sub(/".*/,"",nm); if(nm==target) istarget=1 }
     }
     END{ flush() }
-  ' "$man" >"$tmp"; then
-    mv -f "$tmp" "$man"
-  else
-    rm -f "$tmp"; agsec_unlock "$lock"; agsec_die "store_manifest_set_sharing: manifest rewrite failed"
+  ' "$man" >"$tmp" && mv -f "$tmp" "$man"; then
+    return 0
   fi
-  agsec_unlock "$lock"
+  rm -f "$tmp"
+  return 2
 }
 
 # Strip every sharing line from manifest.toml: shared_with / shared_at / direction, and any
