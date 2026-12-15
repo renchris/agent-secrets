@@ -517,7 +517,13 @@ check_gates() {  # execution gates (c)/(d)/(e) — (c) degradation is a note, ne
   # (e) egress: OUR process-scoped allowlist (the bound `run` applies) is primary; a system-wide
   # firewall app is reported as defense-in-depth. perl + the proxy script present ⇒ the bound can start.
   local ef; ef="$(egress_allow_file)"
-  if egress_enabled && [ -x /usr/bin/perl ] && [ -f "$(egress_proxy_script)" ]; then
+  # The rules alone do not mean `run` applies them: egress_run skips the proxy when this environment opts
+  # out (AGENT_SECRETS_NO_EGRESS) or already has an HTTPS_PROXY it defers to. Same two checks, same order.
+  if egress_enabled && [ -n "${AGENT_SECRETS_NO_EGRESS:-}" ]; then
+    _row gate attn "(e) egress allowlist" "$(egress_rule_count) rule(s), but AGENT_SECRETS_NO_EGRESS is set — run will not bound child HTTP(S)" optional
+  elif egress_enabled && [ -n "${HTTPS_PROXY:-}${https_proxy:-}" ]; then
+    _row gate attn "(e) egress allowlist" "$(egress_rule_count) rule(s), but HTTPS_PROXY is set — run defers to that proxy, not the allowlist" optional
+  elif egress_enabled && [ -x /usr/bin/perl ] && [ -f "$(egress_proxy_script)" ]; then
     _row gate ok "(e) egress allowlist" "active — $(egress_rule_count) rule(s); run bounds child HTTP(S) to them" optional
   elif [ -f "$ef" ]; then
     _row gate attn "(e) egress allowlist" "present but no rules — add hosts to $ef to bound run" optional

@@ -174,6 +174,18 @@ load mode_matrix
   [[ "$output" == *"gate"* ]] || [[ "$output" == *"Keychain"* ]] || [[ "$output" == *"exec-env"* ]] || return 1
 }
 
+@test "doctor --gates row (e) is not ok when run will skip the allowlist (Q6)" {
+  setup_store
+  printf 'api.example.com\n' >"$(agsec_config_dir)/egress.allow"
+  _gate_e() { jq -r '.checks[] | select(.check | startswith("(e)")) | .status + " " + .detail' <<<"$output"; }
+  run env -u AGENT_SECRETS_NO_EGRESS -u HTTPS_PROXY -u https_proxy bash "$REPO_ROOT/bin/agent-secrets" doctor --gates --json
+  [[ "$(_gate_e)" == "ok active"* ]] || return 1
+  run env -u HTTPS_PROXY -u https_proxy AGENT_SECRETS_NO_EGRESS=1 bash "$REPO_ROOT/bin/agent-secrets" doctor --gates --json
+  [[ "$(_gate_e)" == "attn "*"AGENT_SECRETS_NO_EGRESS is set"* ]] || return 1
+  run env -u AGENT_SECRETS_NO_EGRESS HTTPS_PROXY=http://proxy.invalid:3128 bash "$REPO_ROOT/bin/agent-secrets" doctor --gates --json
+  [[ "$(_gate_e)" == "attn "*"HTTPS_PROXY is set"* ]] || return 1
+}
+
 @test "doctor does NOT crash on a broken sops (D1: unguarded version capture under set -e)" {
   setup_store
   # A present-but-nonfunctional sops (EDR-blocked / wrong-arch / shim) exits nonzero on --version.
