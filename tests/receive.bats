@@ -487,3 +487,29 @@ EOF
   run bash -c ". '$REPO_ROOT/lib/common.sh'; . '$REPO_ROOT/lib/store.sh'; store_extract KEEP_ME"
   [ "$output" = "v-original" ]
 }
+
+# A mktemp that refuses only the manifest updater's temp file, so store_manifest_set_sharing exits its
+# shell after the secret is stored, exactly as it does when another process holds the store lock.
+_fail_manifest_mktemp() {
+  mkdir -p "$BATS_TEST_TMPDIR/shim"
+  cat >"$BATS_TEST_TMPDIR/shim/mktemp" <<'SH'
+#!/bin/bash
+for a in "$@"; do case "$a" in */.agsec.XXXXXX) exit 1 ;; esac; done
+exec /usr/bin/mktemp "$@"
+SH
+  chmod +x "$BATS_TEST_TMPDIR/shim/mktemp"
+  export PATH="$BATS_TEST_TMPDIR/shim:$PATH"
+}
+
+@test "a sharing-row update that fails after the secret is stored warns and still exits 0 (Q4)" {
+  setup_store
+  make_blob MY_TOKEN 'sk-secret-abc123' > "$BATS_TEST_TMPDIR/blob"
+  printf 'y\n' > "$BATS_TEST_TMPDIR/confirm"
+  _fail_manifest_mktemp
+  run env AGSEC_CONFIRM_SRC="$BATS_TEST_TMPDIR/confirm" bash "$(receive_bin)" receive < "$BATS_TEST_TMPDIR/blob"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"could not record it as received"* ]] || return 1
+  [[ "$output" == *"received MY_TOKEN"* ]] || return 1
+  run store_extract MY_TOKEN
+  [ "$output" = "sk-secret-abc123" ]
+}

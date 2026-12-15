@@ -222,9 +222,12 @@ if [ -n "$sign" ]; then
 fi
 
 # --- 11. manifest sharing row (real recipient only; self writes no row) ---------
+# Best-effort: the envelope is already printed. The updater exits its shell on lock contention, so it runs
+# in a subshell and contention is a warning, never a failed share.
 if [ "$recipient_kind" != self ]; then
-  store_manifest_set_sharing "$name" \
-    shared_with="$fingerprint" shared_at="$(date +%F)" direction="sent" 2>/dev/null || true
+  ( store_manifest_set_sharing "$name" \
+      shared_with="$fingerprint" shared_at="$(date +%F)" direction="sent" ) 2>/dev/null \
+    || agsec_warn "shared $name, but could not record the share in the manifest (another agent-secrets run held the store)"
 fi
 
 agsec_receipt "encrypted $name → \"$label\" ($fingerprint) — envelope printed above (no auto-rotate)"

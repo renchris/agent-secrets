@@ -213,6 +213,23 @@ EOF
   grep -q 'direction = "sent"' "$man"
 }
 
+@test "a sharing-row update that fails after the envelope is printed warns and still exits 0 (Q4)" {
+  _share_fixture; _confirm y
+  # A mktemp that refuses only the manifest updater's temp file: store_manifest_set_sharing then exits
+  # its shell, exactly as it does when another process holds the store lock.
+  mkdir -p "$BATS_TEST_TMPDIR/shim"
+  printf '%s\n' '#!/bin/bash' \
+    'for a in "$@"; do case "$a" in */.agsec.XXXXXX) exit 1 ;; esac; done' \
+    'exec /usr/bin/mktemp "$@"' >"$BATS_TEST_TMPDIR/shim/mktemp"
+  chmod +x "$BATS_TEST_TMPDIR/shim/mktemp"
+  PATH="$BATS_TEST_TMPDIR/shim:$PATH" _sh ANTHROPIC_API_KEY --to "$RECIP" --singleton
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"BEGIN AGE ENCRYPTED FILE"* ]] || return 1
+  [[ "$output" == *"could not record the share"* ]] || return 1
+  run grep -c 'shared_with = ' "$AGENT_SECRETS_HOME/.config/secrets/manifest.toml"
+  [ "$output" = 0 ]
+}
+
 # --- agent-session + no-tty refusals ------------------------------------------
 @test "share refuses inside a simulated agent session (CLAUDECODE=1)" {
   _share_fixture; _confirm y

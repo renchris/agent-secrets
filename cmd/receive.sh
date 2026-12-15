@@ -198,8 +198,10 @@ rm -f "$pt"; pt=""
 
 # --- manifest (design §3.8; values-free) ----------------------------------------
 # Provenance is best-effort: the secret is already stored above, so a manifest-rewrite hiccup must not
-# make receive exit non-zero (a caller would retry and hit the NAME-collision refusal). Match share's guard.
-store_manifest_set_sharing "$name" direction="received" source="received:peer" 2>/dev/null || true
+# make receive exit non-zero (a caller would retry and hit the NAME-collision refusal). The updater exits
+# its shell on lock contention, so it runs in a subshell and contention is a warning. Match share's guard.
+( store_manifest_set_sharing "$name" direction="received" source="received:peer" ) 2>/dev/null \
+  || agsec_warn "stored $name, but could not record it as received in the manifest (another agent-secrets run held the store)"
 
 agsec_receipt "received $name (value never shown)"
 printf '%s\n' "$name"
