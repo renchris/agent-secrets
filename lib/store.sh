@@ -341,7 +341,9 @@ store_add() {
       _store_shred "$plain" "$plain.f"; agsec_unlock "$lock"; agsec_die "store_add: the decrypted copy could not be read back — live store unchanged"
     fi
   fi
-  printf '%s=%s\n' "$name" "$value" >>"$plain"
+  if ! printf '%s=%s\n' "$name" "$value" 2>/dev/null >>"$plain"; then
+    unset value; _store_shred "$plain"; agsec_unlock "$lock"; agsec_die "store_add: could not write the decrypted copy — live store unchanged"
+  fi
   unset value
   # Exactly the store's entries, less the one being replaced, plus the new one (R10-R2).
   [ "$(_store_count_entries "$plain")" -eq "$((n0 - had + 1))" ] \
