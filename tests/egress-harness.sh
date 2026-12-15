@@ -9,6 +9,9 @@
 #                                                                print the proxy's status line
 #          egress-harness.sh <allowfile> curl <curl-args…>       run curl through the proxy (proxy env
 #                                                                set, NO_PROXY cleared) and print its output
+#          egress-harness.sh <allowfile> exec <dest> <cmd…>      start NO proxy: write the allowfile to
+#                                                                <dest> and run <cmd> (e.g. `agent-secrets
+#                                                                run`, which starts its own proxy from it)
 #
 # Every literal UPPORT — in the allowfile, the authority, the request line or a curl argument — is
 # replaced with the upstream's real port. The upstream answers a request for `/r?<url>` with
@@ -56,10 +59,22 @@ up_port="$(_wait_port "$tmp/upport")"
 [ -n "$up_port" ] || { echo "UPSTREAM-START-FAILED"; exit 1; }
 
 sed "s/UPPORT/$up_port/g" "$allow" >"$tmp/allow"
+if [ "$mode" = exec ]; then
+  dest="$1"; shift
+  cp "$tmp/allow" "$dest"
+  args=()
+  for a in "$@"; do args+=("${a//UPPORT/$up_port}"); done
+  "${args[@]}"
+  exit
+fi
 /usr/bin/perl "$REPO_ROOT/lib/egress-proxy.pl" "$tmp/pport" "$tmp/allow" >/dev/null 2>&1 &
 proxy_pid=$!
 port="$(_wait_port "$tmp/pport")"
 [ -n "$port" ] || { echo "PROXY-START-FAILED"; exit 1; }
+
+# The suite's PATH puts tests/mocks/curl first; the curl probes need the real one.
+real_curl=""
+for c in $(type -ap curl); do case "$c" in */tests/mocks/*) ;; *) real_curl="$c"; break ;; esac; done
 
 # One raw request head to the proxy; print the status line it answers with.
 _raw() {
@@ -77,11 +92,12 @@ case "$mode" in
   line)
     _raw "${1//UPPORT/$up_port}"$'\r\n'"Host: x"$'\r\n\r\n' ;;
   curl)
+    [ -n "$real_curl" ] || { echo "NO-REAL-CURL"; exit 1; }
     args=()
     for a in "$@"; do args+=("${a//UPPORT/$up_port}"); done
     env -u NO_PROXY -u no_proxy -u ALL_PROXY -u all_proxy \
       HTTP_PROXY="http://127.0.0.1:$port" http_proxy="http://127.0.0.1:$port" \
       HTTPS_PROXY="http://127.0.0.1:$port" https_proxy="http://127.0.0.1:$port" \
-      curl --noproxy '' --max-time 60 "${args[@]}" ;;
+      "$real_curl" --noproxy '' --max-time 60 "${args[@]}" ;;
   *) echo "egress-harness: unknown mode $mode" >&2; exit 2 ;;
 esac
