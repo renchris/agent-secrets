@@ -403,19 +403,35 @@ _expect_parse_ok() {
   [ "$status" -eq 0 ]
   [ ! -e "$d/PLANTED-RAN" ]
   [[ "$output" == *"agent-secrets installer"* ]] || return 1
-  [ "$(cat "$log")" = "-fsSL $url" ]
+  # To a fresh temp file with -o and a time budget (Q9), never a bare `$(curl …)` capture.
+  [[ "$(cat "$log")" == "-fsSL --connect-timeout 15 --max-time 120 $url -o ${TMPDIR:-/tmp}/agent-secrets-install."?????? ]] || return 1
   : >"$log"
   # $0 is /bin/sh here: it used to be re-exec'd as a script (bash /bin/sh, rc 126).
   run bash -c 'cd "$1" && AGSEC_MOCK_KEYS_FILE="$2" AGSEC_MOCK_CURL_LOG="$3" /bin/sh -s -- --dry-run <"$2"' \
       _ "$d" "$REPO_ROOT/install.sh" "$log"
   [ "$status" -eq 0 ]
   [[ "$output" == *"agent-secrets installer"* ]] || return 1
-  [ "$(cat "$log")" = "-fsSL $url" ]
+  [[ "$(cat "$log")" == "-fsSL --connect-timeout 15 --max-time 120 $url -o "*"/agent-secrets-install."* ]] || return 1
   : >"$log"
   # A real script path stays the file case: re-exec in place, no fetch.
   run env AGSEC_MOCK_CURL_LOG="$log" /bin/sh "$REPO_ROOT/install.sh" --dry-run </dev/null
   [ "$status" -eq 0 ]
   [ ! -s "$log" ]
+}
+
+@test "a POSIX re-fetch that returns an empty body fails loud instead of running nothing (Q9)" {
+  local log="$BATS_TEST_TMPDIR/curl.log" empty="$BATS_TEST_TMPDIR/empty" t="$BATS_TEST_TMPDIR/t"
+  : >"$log"; : >"$empty"; mkdir -p "$t"
+  run env -u AGSEC_REEXECED TMPDIR="$t" AGSEC_MOCK_KEYS_FILE="$empty" AGSEC_MOCK_CURL_LOG="$log" \
+      AGENT_SECRETS_INSTALL_URL='https://raw.example/install.sh' sh -s -- --dry-run <"$REPO_ROOT/install.sh"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"could not re-fetch install.sh"* ]] || return 1
+  [[ "$(cat "$log")" == *"--connect-timeout 15 --max-time 120 https://raw.example/install.sh -o "* ]] || return 1
+  [ -z "$(ls -A "$t")" ]                                         # the temp file went with the failure
+  run env -u AGSEC_REEXECED TMPDIR="$t" AGSEC_MOCK_KEYS_FILE="$REPO_ROOT/install.sh" \
+      AGENT_SECRETS_INSTALL_URL='https://raw.example/install.sh' sh -s -- --dry-run <"$REPO_ROOT/install.sh"
+  [ "$status" -eq 0 ]
+  [ -z "$(find "$t" -name 'agent-secrets-install.*')" ]         # and with the success, before the exec
 }
 
 @test "setup gets neither the AGSEC_REEXECED sentinel nor --discovery; --no-color reaches it (argv/env shim)" {

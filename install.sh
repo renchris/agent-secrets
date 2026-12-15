@@ -122,9 +122,16 @@ if [ -z "${AGSEC_REEXECED:-}" ] && { [ -z "${BASH_VERSION:-}" ] || shopt -qo pos
   # Capture first so a failed re-fetch fails LOUD — `bash -c "$(curl…)"` inline would silently run an
   # empty program (exit 0) on a network error, a no-op masquerading as success.
   _agsec_self_url="${AGENT_SECRETS_INSTALL_URL:-https://raw.githubusercontent.com/${_agsec_repo}/${AGSEC_PINNED_TAG}/install.sh}"
-  # No --retry on this `$(curl …)` capture: a retried stall after a partial body can exit 0 with the
-  # partial text captured, and that text would reach `exec bash -c`.
-  _agsec_src="$(curl -fsSL "$_agsec_self_url")" || _agsec_src=""
+  # To a fresh temp file with -o and a time budget, read only on success and only when non-empty, so a
+  # stalled server cannot hang the install and a failed transfer never reaches `exec bash -c`. No --retry:
+  # a retried stall after a partial body can exit 0 with the partial text in the file.
+  _agsec_src=""
+  if _agsec_tmp="$(mktemp "${TMPDIR:-/tmp}/agent-secrets-install.XXXXXX")"; then
+    if curl -fsSL --connect-timeout 15 --max-time 120 "$_agsec_self_url" -o "$_agsec_tmp" && [ -s "$_agsec_tmp" ]; then
+      _agsec_src="$(cat "$_agsec_tmp")" || _agsec_src=""
+    fi
+    rm -f "$_agsec_tmp"
+  fi
   # ASCII only: this runs before any helper, so it cannot pick glyphs.
   if [ -z "$_agsec_src" ]; then
     _agsec_u="$(_agsec_show_url "$_agsec_self_url")"
