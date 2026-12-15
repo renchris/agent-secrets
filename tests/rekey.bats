@@ -865,3 +865,37 @@ _rolled_back_mid_swap() {  # a rekey, then a rollback SIGKILLed after its key an
   run bash "$REPO_ROOT/bin/agent-secrets" rekey --check
   [[ "$output" == *"A restore has not finished"* ]] || { echo "$output"; return 1; }
 }
+
+@test "rekey: two modes at once, a positional or an unknown option is exit 2 and changes nothing" {
+  _classical
+  local before; before="$(_snap)"
+  run --separate-stderr rk --check --finish
+  [ "$status" -eq 2 ]
+  [ -z "$output" ]
+  [[ "$stderr" == *"can't use --check with --finish (one at a time)"* ]] || return 1
+  run --separate-stderr rk --rollback --rollback
+  [ "$status" -eq 2 ]
+  [[ "$stderr" == *"one at a time"* ]] || return 1
+  run --separate-stderr rk now
+  [ "$status" -eq 2 ]
+  [[ "$stderr" == *"Unexpected argument for rekey."* ]] || return 1
+  run --separate-stderr rk --json
+  [ "$status" -eq 2 ]
+  [[ "$stderr" == *"Unknown option '--json' for rekey."* ]] || return 1
+  [ "$(_snap)" = "$before" ]
+  [ ! -e "$CFG/.rekey" ]
+  [ ! -e "$CFG/.rekey.lock" ]
+}
+
+@test "rekey --help --json prints its one command object; AGSEC_PARSE_ONLY stops before any key is read" {
+  run --separate-stderr rk --help --json
+  [ "$status" -eq 0 ]
+  printf '%s' "$output" | jq -e '.name == "rekey" and (.flags | length) > 0' >/dev/null
+  # No store at all: a real run would fail, a parse-only run exits 0 with nothing written.
+  run --separate-stderr env AGSEC_PARSE_ONLY=1 bash "$REPO_ROOT/bin/agent-secrets" rekey --check
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+  [ ! -e "$AGENT_SECRETS_HOME/.config/secrets/.rekey" ]
+  run env AGSEC_PARSE_ONLY=1 bash "$REPO_ROOT/bin/agent-secrets" rekey --check --finish
+  [ "$status" -eq 2 ]
+}
