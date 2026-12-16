@@ -41,33 +41,74 @@ _restore_pick_key() {  # KEYFILE
   return "$rc"
 }
 
+# 0 iff a human at a real terminal, shown PUBKEY, says it is the recovery key they saved. Never in an agent
+# session or a non-interactive run, and never from STDIN (it may hold the pasted key): the answer comes from
+# ${AGSEC_CONFIRM_SRC:-/dev/tty}, which must be a terminal (agsec_src_is_tty; the bats seam as elsewhere).
+_restore_confirm_recipient() {  # PUBKEY [former-primary]
+  local src="${AGSEC_CONFIRM_SRC:-/dev/tty}" ans=""
+  agsec_in_agent_session && return 1
+  agsec_noninteractive_requested && return 1
+  agsec_src_is_tty "$src" || return 1
+  ui_say "The restored store is also encrypted to this public key:"
+  ui_say "  $1"
+  if [ "${2:-}" = former-primary ]; then
+    ui_say "The store lists it first, so it should be the primary key of the Mac the store came from. Keep it only if you recognise it (that Mac's age.pub shows the same text). Every later add and backup encrypts to it."
+    printf 'Keep encrypting to it? [y/N] ' >&2
+  else
+    ui_say "Keep it only if it is the recovery key you saved: its key file's '# public key:' line shows the same text. Every later add and backup encrypts to it."
+    printf 'Keep it as your recovery key? [y/N] ' >&2
+  fi
+  IFS= read -r ans <"$src" 2>/dev/null || ans=""
+  case "$ans" in [Yy] | [Yy][Ee][Ss]) return 0 ;; esac
+  return 1
+}
+
 # After a VERIFIED restore, make the public keys match the store (R§4.8). The installer runs setup, which
 # mints a fresh pair; a store copied in afterwards still decrypts with the restored key, but the next
 # `add` re-encrypted it to that fresh pair — stranding it from the restored key AND the saved recovery
 # key. age.pub is re-derived from the restored identity; recovery.pub becomes the store's one other
 # recorded recipient (or is dropped); store_init then rewrites .sops.yaml to match.
+# That recipient is never adopted on the store's word alone (SH-04): anyone who can write the copy being
+# restored (the backup repo) needs only public keys to wrap it to [you, them], and every later add would
+# then encrypt to them too. It is kept when it is this Mac's own recovery key, or when a human at a terminal
+# confirms it after seeing it; otherwise it is dropped with a warning that names it.
 _restore_repair_pubkeys() {
-  local cfg pub rec mine others n cur lock
+  local cfg pub rec mine others n cur lock c
   cfg="$(agsec_config_dir)"; pub="$(agsec_age_pub_file)"; rec="$cfg/recovery.pub"
   mine="$(age-keygen -y "$(agsec_age_key_file)" 2>/dev/null)" && [ -n "$mine" ] \
     || { agsec_warn "restore: cannot derive the public key from the restored key"; return 1; }
   others="$(store_recorded_recipients | grep -vxF -- "$mine" || true)"
   n="$(printf '%s' "$others" | grep -c . || true)"
+  # A recovery key this Mac already has (recovery.pub, else recovery.key) that is one of the others.
+  cur=""
+  for c in "$( [ -s "$rec" ] && tr -d '[:space:]' <"$rec")" \
+           "$(age-keygen -y "$cfg/recovery.key" 2>/dev/null | tr -d '[:space:]')"; do
+    if [ -n "$c" ] && grep -qxF -- "$c" <<<"$others"; then cur="$c"; break; fi
+  done
+  # One other recipient that is not already this Mac's: asked BEFORE the lock, so a prompt never holds it.
+  local adopt=""
+  if [ "$n" = 1 ]; then
+    local kind=""
+    [ "$others" != "$(tr -d '[:space:]' <"$cfg/former-primary.pub" 2>/dev/null)" ] || kind=former-primary
+    if [ -n "$cur" ] || _restore_confirm_recipient "$others" $kind; then
+      adopt="$others"
+    else
+      agsec_warn "the store is also encrypted to $others, which is not this Mac's recovery key and was not confirmed — not kept, so the next add encrypts to your key only. If you recognise it, re-run agent-secrets setup --restore in a terminal and confirm it before any add."
+    fi
+  fi
   # Under the store lock, recovery.pub first and age.pub last: interrupted in between, age.pub still does
   # not derive from age.key, which every add refuses (rc 3). The other order left the restored age.pub
   # beside this Mac's unrelated recovery.pub, and the next add dropped the backup's recovery recipient.
   lock="$(_store_lock_dir)"; _store_lock "agent-secrets setup --restore"
   case "$n" in
     0) rm -f "$rec" ;;
-    1) printf '%s\n' "$others" | agsec_atomic_write "$rec" \
-         || { agsec_unlock "$lock"; agsec_warn "restore: cannot write $rec"; return 1; } ;;
+    1) if [ -n "$adopt" ]; then
+         printf '%s\n' "$adopt" | agsec_atomic_write "$rec" \
+           || { agsec_unlock "$lock"; agsec_warn "restore: cannot write $rec"; return 1; }
+       else
+         rm -f "$rec"
+       fi ;;
     *) # Keep a recovery key this Mac already has when it is one of them (recovery.pub, else recovery.key).
-       local c
-       cur=""
-       for c in "$( [ -s "$rec" ] && tr -d '[:space:]' <"$rec")" \
-                "$(age-keygen -y "$cfg/recovery.key" 2>/dev/null | tr -d '[:space:]')"; do
-         if [ -n "$c" ] && grep -qxF -- "$c" <<<"$others"; then cur="$c"; break; fi
-       done
        if [ -n "$cur" ]; then
          printf '%s\n' "$cur" | agsec_atomic_write "$rec" \
            || { agsec_unlock "$lock"; agsec_warn "restore: cannot write $rec"; return 1; }

@@ -365,10 +365,15 @@ _wire_env() {
   [ ! -e "$AGENT_SECRETS_HOME/.config/secrets/age.key" ]
 }
 
+# A restore adopts the store's other recipient only when a human at a terminal confirms it (SH-04). Tests that
+# model that human answer y through the confirm seam (honored only on the suite's synthetic store).
+_keep_other_recipient() { printf 'y\n' >"$BATS_TEST_TMPDIR/keep-recipient"; export AGSEC_CONFIRM_SRC="$BATS_TEST_TMPDIR/keep-recipient"; }
+
 # Task 1.5 (R§4.8): the installer runs setup, which mints a fresh pair; restoring the old store and key
 # over that must leave age.pub/recovery.pub matching the STORE, so the next add keeps both saved keys.
 @test "restore over freshly minted stray keys, then add: the restored key and the saved recovery key both open the store" {
   local old="$BATS_TEST_TMPDIR/old" cfg="$AGENT_SECRETS_HOME/.config/secrets" k1 r1 k
+  _keep_other_recipient                                          # the human confirms it (SH-04)
   mkdir -p "$old"
   age-keygen -pq -o "$old/age.key" 2>/dev/null; age-keygen -pq -o "$old/recovery.key" 2>/dev/null
   k1="$(age-keygen -y "$old/age.key")"; r1="$(age-keygen -y "$old/recovery.key")"
@@ -496,6 +501,7 @@ _old_mac_store() {  # → $old (dir with age.key, recovery.key, secrets.env), $k
 
 @test "a restore interrupted while repairing the public keys never lets the next add drop the backup's recovery key" {
   local old k1 r1 cfg="$AGENT_SECRETS_HOME/.config/secrets" real
+  _keep_other_recipient                                          # the human confirms it (SH-04)
   _old_mac_store
   run bash -c "printf '%s' fakeseed | AGENT_SECRETS_UNATTENDED=1 bash '$REPO_ROOT/bin/agent-secrets' setup"
   [ "$status" -eq 0 ]
@@ -522,9 +528,59 @@ _old_mac_store() {  # → $old (dir with age.key, recovery.key, secrets.env), $k
   [ "$(tr -d '[:space:]' <"$cfg/recovery.pub")" = "$r1" ]
 }
 
+# SH-04 (security hunt 2026-12-16): whoever can write the copy being restored needs only PUBLIC keys to wrap it
+# to [victim, attacker]; restore then wrote the attacker into recovery.pub, and every later add encrypted to
+# them. The other recipient is adopted only when it is this Mac's recovery key or a human confirms it.
+_forged_store() {  # → $old/age.key (victim), $atk/attacker.key, store at $cfg/secrets.env wrapped to [victim, attacker]
+  old="$BATS_TEST_TMPDIR/victim"; atk="$BATS_TEST_TMPDIR/attacker"; mkdir -p "$old" "$atk" "$cfg"
+  age-keygen -pq -o "$old/age.key" 2>/dev/null; age-keygen -pq -o "$atk/attacker.key" 2>/dev/null
+  apub="$(age-keygen -y "$atk/attacker.key")"
+  printf 'AWS_BACKUP_ACCESS_KEY_ID=canary-old\nOLD_SECRET=fake-old-value\n' >"$old/plain"
+  sops --config /dev/null -e --input-type dotenv --output-type dotenv \
+    --age "$(age-keygen -y "$old/age.key"),$apub" "$old/plain" >"$cfg/secrets.env"
+}
+
+@test "restore of a store forged to [you, attacker] does not adopt the attacker; a later add stays closed to them (SH-04)" {
+  local old atk apub cfg="$AGENT_SECRETS_HOME/.config/secrets"
+  _forged_store
+  run env AGSEC_CONFIRM_SRC="$BATS_TEST_TMPDIR/no-terminal" bash -c "$(declare -f _restore_cli); _restore_cli <'$old/age.key'"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"not kept"* ]] || { echo "$output"; return 1; }
+  [[ "$output" == *"$apub"* ]] || return 1                          # the warning names the dropped key
+  [ ! -e "$cfg/recovery.pub" ] || [ "$(tr -d '[:space:]' <"$cfg/recovery.pub")" != "$apub" ]
+  run bash -c "printf '%s' fake-new | bash '$REPO_ROOT/bin/agent-secrets' add NEW_AFTER_RESTORE"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  run env -u SOPS_AGE_KEY_CMD SOPS_AGE_KEY_FILE="$atk/attacker.key" sops -d --input-type dotenv --output-type dotenv "$cfg/secrets.env"
+  [ "$status" -ne 0 ]                                                # the attacker's key opens nothing new
+  run env -u SOPS_AGE_KEY_CMD SOPS_AGE_KEY_FILE="$old/age.key" sops -d --input-type dotenv --output-type dotenv "$cfg/secrets.env"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"NEW_AFTER_RESTORE="* ]] || return 1
+}
+
+@test "restore asks about the store's other recipient at a terminal: n drops it, y keeps it; an agent session never adopts it (SH-04)" {
+  local old atk apub cfg="$AGENT_SECRETS_HOME/.config/secrets"
+  _forged_store
+  cp "$cfg/secrets.env" "$BATS_TEST_TMPDIR/forged.env"
+  printf 'n\n' >"$BATS_TEST_TMPDIR/ans"
+  run env AGSEC_CONFIRM_SRC="$BATS_TEST_TMPDIR/ans" bash -c "$(declare -f _restore_cli); _restore_cli <'$old/age.key'"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"Keep it as your recovery key?"* ]] || { echo "$output"; return 1; }
+  [ ! -e "$cfg/recovery.pub" ]
+  # An agent session is never asked, even with a "y" waiting on the confirm source.
+  cp "$BATS_TEST_TMPDIR/forged.env" "$cfg/secrets.env"; printf 'y\n' >"$BATS_TEST_TMPDIR/ans"
+  run env CLAUDECODE=1 AGSEC_CONFIRM_SRC="$BATS_TEST_TMPDIR/ans" bash "$REPO_ROOT/bin/agent-secrets" setup --restore <"$old/age.key"
+  [[ "$output" != *"Keep it as your recovery key?"* ]] || return 1
+  [ ! -e "$cfg/recovery.pub" ]
+  cp "$BATS_TEST_TMPDIR/forged.env" "$cfg/secrets.env"
+  run env AGSEC_CONFIRM_SRC="$BATS_TEST_TMPDIR/ans" bash -c "$(declare -f _restore_cli); _restore_cli <'$old/age.key'"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$(tr -d '[:space:]' <"$cfg/recovery.pub")" = "$apub" ]         # a human who says y keeps it
+}
+
 # ---- re-audit round 1 (restore) -------------------------------------------------------------------------
 @test "restoring with the RECOVERY key warns that the old Mac's primary still opens the store" {
   local old k1 r1 cfg="$AGENT_SECRETS_HOME/.config/secrets"
+  _keep_other_recipient                                          # the human confirms it (SH-04)
   _old_mac_store
   mkdir -p "$cfg"; cp "$old/secrets.env" "$cfg/secrets.env"
   run bash -c "$(declare -f _restore_cli); _restore_cli <'$old/recovery.key'"
@@ -616,6 +672,7 @@ _old_mac_store() {  # → $old (dir with age.key, recovery.key, secrets.env), $k
 
 @test "the recovery-key warning outlives an add: a second restore and doctor still say the old primary opens it (R2-3)" {
   local old k1 r1 cfg="$AGENT_SECRETS_HOME/.config/secrets"
+  _keep_other_recipient                                          # the human confirms it (SH-04)
   _old_mac_store
   mkdir -p "$cfg"; cp "$old/secrets.env" "$cfg/secrets.env"
   run bash -c "$(declare -f _restore_cli); _restore_cli <'$old/recovery.key'"
@@ -670,6 +727,7 @@ _old_mac_store() {  # → $old (dir with age.key, recovery.key, secrets.env), $k
 # restored key listed first. The old Mac's primary must be read before that, or the warning is lost.
 @test "restoring a store without the canary with the RECOVERY key still warns and records the old primary (R11-R2)" {
   local old cfg="$AGENT_SECRETS_HOME/.config/secrets"
+  _keep_other_recipient                                          # the human confirms it (SH-04)
   old="$BATS_TEST_TMPDIR/old2"; mkdir -p "$old" "$cfg"
   age-keygen -pq -o "$old/age.key" 2>/dev/null; age-keygen -pq -o "$old/recovery.key" 2>/dev/null
   printf 'OLD_SECRET=fake-old-value\n' >"$old/plain"
@@ -686,6 +744,7 @@ _old_mac_store() {  # → $old (dir with age.key, recovery.key, secrets.env), $k
 # which dropped the saved recovery key for good. Both refuse; the restore re-run finishes the repair.
 @test "an interrupted restore never lets add or setup drop the saved recovery key (R13-R1)" {
   local old k1 r1 cfg="$AGENT_SECRETS_HOME/.config/secrets" before
+  _keep_other_recipient                                          # the human confirms it (SH-04)
   _old_mac_store
   mkdir -p "$cfg"; cp "$old/secrets.env" "$cfg/secrets.env"
   grep '^AGE-SECRET-KEY-' "$old/age.key" >"$cfg/age.key"; chmod 600 "$cfg/age.key"
