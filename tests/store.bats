@@ -594,7 +594,9 @@ _add_refused() {  # MESSAGE-FRAGMENT — add must fail naming it, store unchange
   setup_store
   printf 'v-one' | agsec add KEEP_ONE >/dev/null 2>&1; printf 'v-two' | agsec add KEEP_TWO >/dev/null 2>&1
   local cfg sb real; cfg="$(agsec_config_dir)"; sb="$BATS_TEST_TMPDIR/slow"; mkdir -p "$sb"; real="$(command -v sops)"
-  printf '#!/bin/sh\ncase " $* " in *" -d "*) : >"%s/decrypting"; sleep 4 ;; esac\nexec "%s" "$@"\n' "$sb" "$real" >"$sb/sops"
+  # The decrypt holds until the test says go (bounded at 60 s), so doctor and the delete below land while
+  # the add still holds its temp, whatever the machine's load.
+  printf '#!/bin/sh\ncase " $* " in *" -d "*) : >"%s/decrypting"; i=0; while [ ! -e "%s/go" ] && [ "$i" -lt 600 ]; do sleep 0.1; i=$((i+1)); done ;; esac\nexec "%s" "$@"\n' "$sb" "$sb" "$real" >"$sb/sops"
   chmod +x "$sb/sops"
   printf 'v-new' >"$BATS_TEST_TMPDIR/val"
   PATH="$sb:$PATH" bash "$REPO_ROOT/bin/agent-secrets" add NEW_ONE <"$BATS_TEST_TMPDIR/val" >"$BATS_TEST_TMPDIR/add.out" 2>&1 &
@@ -604,6 +606,7 @@ _add_refused() {  # MESSAGE-FRAGMENT — add must fail naming it, store unchange
   run bash "$REPO_ROOT/bin/agent-secrets" doctor --summary
   [[ "$output" != *"plaintext leftover"* ]] || { echo "flagged a live temp: $output"; return 1; }
   rm -f "$cfg"/.agsec-add.*                                       # what following that advice would do
+  : >"$sb/go"
   local rc=0; wait "$pid" || rc=$?
   [ "$rc" -ne 0 ] || { echo "add reported success: $(cat "$BATS_TEST_TMPDIR/add.out")"; return 1; }
   run agsec list
