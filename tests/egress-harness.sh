@@ -80,6 +80,7 @@ for c in $(type -ap curl); do case "$c" in */tests/mocks/*) ;; *) real_curl="$c"
 _raw() {
   /usr/bin/perl -MIO::Socket::INET -e '
     my ($pp, $req) = @ARGV;
+    alarm 60;   # Timeout below bounds only the connect; this bounds the read of the answer too
     my $s = IO::Socket::INET->new(PeerAddr=>"127.0.0.1", PeerPort=>$pp, Proto=>"tcp", Timeout=>60) or exit 3;
     print $s $req;
     my $l = <$s>; $l //= ""; $l =~ s/\r?\n$//; print $l;' "$port" "$1"
