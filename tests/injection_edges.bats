@@ -11,10 +11,18 @@ load test_helper
 FAKE_VALUE='fake-sentinel-v4lue-not-a-secret-0042'
 NOPROXY=(env -u HTTPS_PROXY -u https_proxy -u AGENT_SECRETS_NO_EGRESS)
 
+# Every add/list/doctor/run below is bounded (agsec_bounded, tests/test_helper.bash): a wedged call
+# fails in seconds with exit 124 instead of stalling a TTY-less gate. _agin keeps the caller's stdin
+# (the piped value); _ag and _agrun read none, so </dev/null makes them independent of the gate's stdin.
+AGSEC_BOUND="${AGSEC_BOUND:-60}"
+_agin()  { agsec_bounded "$AGSEC_BOUND" bash "$REPO_ROOT/bin/agent-secrets" "$@"; }
+_ag()    { agsec_bounded "$AGSEC_BOUND" bash "$REPO_ROOT/bin/agent-secrets" "$@" </dev/null; }
+_agrun() { agsec_bounded "$AGSEC_BOUND" "${NOPROXY[@]}" bash "$REPO_ROOT/bin/agent-secrets" run "$@" </dev/null; }
+
 # Seed a store holding DEMO_TOKEN=$FAKE_VALUE, piped from a variable as AGENTS.md prescribes.
 _seed() {
   setup_store
-  printf '%s' "$FAKE_VALUE" | agsec add DEMO_TOKEN >/dev/null 2>&1
+  printf '%s' "$FAKE_VALUE" | _agin add DEMO_TOKEN >/dev/null 2>&1
   printf '%s' "$FAKE_VALUE" >"$AGENT_SECRETS_HOME/fake.value"   # grep -f source: keeps it off argv
 }
 
@@ -34,14 +42,14 @@ PS_SCAN='
 @test "argv: while run's child lives, no process on the machine carries the value or the age key on argv" {
   _seed
   # exec path (no allowlist): sops exec-env replaces the dispatcher
-  run "${NOPROXY[@]}" bash "$REPO_ROOT/bin/agent-secrets" run -- bash -c "$PS_SCAN"
+  run _agrun -- bash -c "$PS_SCAN"
   [ "$status" -eq 0 ]
   [[ "$output" == *"argv_value=0 argv_key=0"* ]] || return 1
   [[ "$output" != *"procs=0 "* ]] || return 1                  # control: ps really listed processes
   # managed path (allowlist set): the dispatcher stays alive beside a perl launcher and the proxy
   [ -x /usr/bin/perl ] || skip "no /usr/bin/perl"
   printf '127.0.0.1\n' >"$(agsec_config_dir)/egress.allow"
-  run "${NOPROXY[@]}" bash "$REPO_ROOT/bin/agent-secrets" run -- bash -c "$PS_SCAN"
+  run _agrun -- bash -c "$PS_SCAN"
   [ "$status" -eq 0 ]
   [[ "$output" == *"egress allowlist active"* ]] || return 1
   [[ "$output" == *"argv_value=0 argv_key=0"* ]] || return 1
@@ -65,14 +73,14 @@ PS_SCAN='
     chmod +x "$shims/$t"
   done
   export PATH="$shims:$PATH"
-  printf '%s' "$FAKE_VALUE" | agsec add DEMO_TOKEN_TWO >/dev/null 2>&1
-  agsec list >/dev/null 2>&1
-  "${NOPROXY[@]}" bash "$REPO_ROOT/bin/agent-secrets" run -- true
+  printf '%s' "$FAKE_VALUE" | _agin add DEMO_TOKEN_TWO >/dev/null 2>&1
+  _ag list >/dev/null 2>&1
+  _agrun -- true
   [ -x /usr/bin/perl ] && {
     printf '127.0.0.1\n' >"$(agsec_config_dir)/egress.allow"
-    "${NOPROXY[@]}" bash "$REPO_ROOT/bin/agent-secrets" run -- true 2>/dev/null
+    _agrun -- true 2>/dev/null
   }
-  agsec doctor >/dev/null 2>&1 || true
+  _ag doctor >/dev/null 2>&1 || true
   grep -q '^sops .*exec-env' "$AGSEC_TEST_ARGV_LOG"            # control: the shims really saw the calls
   grep -q '^sops .*encrypt' "$AGSEC_TEST_ARGV_LOG"
   if grep -qF -f "$AGENT_SECRETS_HOME/fake.value" "$AGSEC_TEST_ARGV_LOG"; then echo "value on an argv"; return 1; fi
@@ -82,10 +90,10 @@ PS_SCAN='
 @test "logs: add, list, run, doctor and doctor --json output carry neither the value nor the age key" {
   _seed
   local out="$AGENT_SECRETS_HOME/all.out"
-  { printf '%s' "$FAKE_VALUE" | agsec add DEMO_TOKEN
-    agsec list; agsec list --json
-    "${NOPROXY[@]}" bash "$REPO_ROOT/bin/agent-secrets" run -- true
-    agsec doctor; agsec doctor --json
+  { printf '%s' "$FAKE_VALUE" | _agin add DEMO_TOKEN
+    _ag list; _ag list --json
+    _agrun -- true
+    _ag doctor; _ag doctor --json
   } >"$out" 2>&1 || true
   grep -q 'DEMO_TOKEN' "$out"                                   # control: the names are there
   if grep -qF -f "$AGENT_SECRETS_HOME/fake.value" "$out"; then echo "value in output"; return 1; fi
@@ -95,11 +103,11 @@ PS_SCAN='
 @test "temp files: add and run leave no plaintext behind in TMPDIR or the state dir" {
   _seed
   export TMPDIR="$AGENT_SECRETS_HOME/tmp"; mkdir -p "$TMPDIR"
-  printf '%s' "$FAKE_VALUE" | agsec add DEMO_TOKEN_TWO >/dev/null 2>&1
-  "${NOPROXY[@]}" bash "$REPO_ROOT/bin/agent-secrets" run -- true
+  printf '%s' "$FAKE_VALUE" | _agin add DEMO_TOKEN_TWO >/dev/null 2>&1
+  _agrun -- true
   [ -x /usr/bin/perl ] && {
     printf '127.0.0.1\n' >"$(agsec_config_dir)/egress.allow"
-    "${NOPROXY[@]}" bash "$REPO_ROOT/bin/agent-secrets" run -- true 2>/dev/null
+    _agrun -- true 2>/dev/null
   }
   local hits
   hits="$(grep -rlF -f "$AGENT_SECRETS_HOME/fake.value" "$AGENT_SECRETS_HOME" | grep -vxF "$AGENT_SECRETS_HOME/fake.value" || true)"
@@ -115,7 +123,7 @@ PS_SCAN='
   # The proxy starts BEFORE sops decrypts, so its environment predates the values. The child finds it
   # by the synthetic HOME in its argv and reads its environment (/proc on Linux, ps -E on macOS).
   # shellcheck disable=SC2016  # expanded by the child shell
-  run "${NOPROXY[@]}" bash "$REPO_ROOT/bin/agent-secrets" run -- bash -c '
+  run _agrun -- bash -c '
     all="$(ps -axo pid=,command=)"; pid=""
     while read -r p c; do
       case "$c" in *egress-proxy.pl*"$AGENT_SECRETS_HOME"*) pid="$p"; break ;; esac
@@ -136,7 +144,7 @@ PS_SCAN='
 @test "scope: a grandchild inherits the value only through the run child; the caller and later runs never see it" {
   _seed
   # Inherited by a grandchild (POSIX inheritance; the bound is the run, not the tree) — length only.
-  run "${NOPROXY[@]}" bash "$REPO_ROOT/bin/agent-secrets" run -- sh -c 'sh -c "printenv DEMO_TOKEN" | wc -c'
+  run _agrun -- sh -c 'sh -c "printenv DEMO_TOKEN" | wc -c'
   [ "$status" -eq 0 ]
   [ "$(tr -d ' ' <<<"$output")" -eq $(( ${#FAKE_VALUE} + 1 )) ]
   # Nothing flows back to the caller's environment…
@@ -145,7 +153,7 @@ PS_SCAN='
   run "${NOPROXY[@]}" sh -c 'printenv DEMO_TOKEN'
   [ "$status" -ne 0 ]
   # A run that clears the variable for its own grandchild (env -u) really clears it there.
-  run "${NOPROXY[@]}" bash "$REPO_ROOT/bin/agent-secrets" run -- env -u DEMO_TOKEN sh -c 'printenv DEMO_TOKEN'
+  run _agrun -- env -u DEMO_TOKEN sh -c 'printenv DEMO_TOKEN'
   [ "$status" -ne 0 ]
 }
 
@@ -156,7 +164,7 @@ PS_SCAN='
   # can decrypt the store with plain `sops -d`. No key material is in the environment. If the child
   # env is ever scrubbed of these, flip the first assertion.
   # shellcheck disable=SC2016  # expanded by the child shell
-  run "${NOPROXY[@]}" bash "$REPO_ROOT/bin/agent-secrets" run -- sh -c '
+  run _agrun -- sh -c '
     f=0; c=0; k=0; e="$(env)"
     [ -n "${SOPS_AGE_KEY_FILE:-}" ] && f=1
     [ -n "${SOPS_AGE_KEY_CMD:-}" ] && c=1

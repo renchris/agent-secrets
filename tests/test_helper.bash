@@ -30,6 +30,23 @@ teardown() {
 # Invoke the installed dispatcher (it self-resolves lib/ and cmd/).
 agsec() { bash "$REPO_ROOT/bin/agent-secrets" "$@"; }
 
+# agsec_bounded SECS CMD… — run CMD (a program, not a shell function) in its own process group and
+# SIGKILL the whole group after SECS, so a wedged call (a subshell blocked on a pipe or a lock) fails in
+# seconds with exit 124 and a named line on stderr instead of stalling a TTY-less gate for hours. The
+# group kill matters: killing only the top process leaves its subshells holding bats' capture pipe.
+# Stdin is passed through unchanged. Without /usr/bin/perl it runs CMD unbounded.
+agsec_bounded() {
+  local secs="$1"; shift
+  [ -x /usr/bin/perl ] || { "$@"; return; }
+  # shellcheck disable=SC2016  # perl's variables
+  /usr/bin/perl -e '
+    my $s = shift; my $p = fork; defined $p or exit 125;
+    if (!$p) { setpgrp(0, 0); exec { $ARGV[0] } @ARGV; exit 127 }
+    $SIG{ALRM} = sub { kill "KILL", -$p; print STDERR "agsec_bounded: killed after ${s}s: @ARGV\n"; exit 124 };
+    alarm $s; waitpid $p, 0; alarm 0;
+    exit(($? & 127) ? 128 + ($? & 127) : $? >> 8)' "$secs" "$@"
+}
+
 # Stand up a REAL sops+age store under the synthetic HOME (throwaway keys, file custody, fake canary).
 # Used by suites that need an initialized store. Never touches the real Keychain (mock is on PATH).
 # Every test mint names its key class, because age 1.4.0 mints post-quantum keys by default and 1.3.x
