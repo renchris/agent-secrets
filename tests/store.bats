@@ -683,6 +683,24 @@ _add_refused() {  # MESSAGE-FRAGMENT — add must fail naming it, store unchange
   run grep -c '2020-01-01' "$man"; [ "$output" = 0 ]
 }
 
+# A manifest.toml symlinked into a dotfiles repo stays a link through a rotation: the rewrite lands in
+# the file it points to, which keeps its own mode, so the tracked copy carries the new rotate_by.
+@test "re-adding a NAME keeps a symlinked manifest.toml a link and writes through to its target" {
+  setup_store
+  printf '%s' "$FAKE_VALUE" | agsec add "$FAKE_NAME"
+  local man real; man="$(agsec_manifest_toml)"; real="$AGENT_SECRETS_HOME/dotfiles/manifest.toml"
+  mkdir -p "$(dirname "$real")"; mv "$man" "$real"; chmod 644 "$real"; ln -s "$real" "$man"
+  awk -v n="$FAKE_NAME" '/^name = "/{ t = ($0 == "name = \"" n "\"") }
+    t && /^rotate_by = /{ $0 = "rotate_by = \"2020-01-01\"" } { print }' "$real" >"$real.tmp"
+  cat "$real.tmp" >"$real"; rm -f "$real.tmp"
+  printf '%s' "${FAKE_VALUE}_rotated" | agsec add "$FAKE_NAME"
+  [ -L "$man" ] || { echo "manifest.toml is no longer a symlink: $(ls -l "$man")"; return 1; }
+  [ "$(stat -f %Lp "$real")" = 644 ] || { echo "target mode changed: $(stat -f %Lp "$real")"; return 1; }
+  local want; want="$(date -v+"${AGENT_SECRETS_ROTATE_DAYS_DEFAULT}"d +%F)"
+  grep -q "rotate_by = \"$want\"" "$real" || { echo "target not updated:"; cat "$real"; return 1; }
+  run grep -c '2020-01-01' "$real"; [ "$output" = 0 ]
+}
+
 # An add that cannot write its decrypted copy (here: the append hits a file-size limit) cleans up its
 # plaintext temp and releases the store lock before it fails.
 @test "an add whose decrypted-copy write fails leaves no plaintext temp and no store lock" {
