@@ -52,12 +52,15 @@ command -v shasum >/dev/null 2>&1 || _die "shasum not found"
 # 1) Build the runtime tarball from HEAD with the pinned prefix (install.sh is export-ignored → absent).
 _say "==> archiving ${TAG} → ${PKG}"
 git archive --prefix="agent-secrets-${TAG}/" HEAD -o "$WORK/$PKG"
-tar -tzf "$WORK/$PKG" | grep -q "^agent-secrets-${TAG}/lib/common.sh$" \
+# The listing is read once and matched from a here-string: piped into grep -q under pipefail, an early exit
+# could kill tar with SIGPIPE, so the layout check would fail at random and a leak would read as absent.
+_listing="$(tar -tzf "$WORK/$PKG")" || _die "could not list $WORK/$PKG"
+grep -q "^agent-secrets-${TAG}/lib/common.sh$" <<<"$_listing" \
   || _die "archive layout check failed — expected agent-secrets-${TAG}/lib/common.sh"
 # Nothing export-ignored may leak into the runtime tarball: install.sh (baking would be circular) and
 # the maintainer-only scripts (telemetry-gate/record-demo/release). Assert each is absent.
 for _leak in install.sh scripts/telemetry-gate.sh scripts/record-demo.sh scripts/release.sh; do
-  if tar -tzf "$WORK/$PKG" | grep -q "^agent-secrets-${TAG}/${_leak}$"; then
+  if grep -q "^agent-secrets-${TAG}/${_leak}$" <<<"$_listing"; then
     _die "$_leak leaked into the tarball — check .gitattributes export-ignore"
   fi
 done

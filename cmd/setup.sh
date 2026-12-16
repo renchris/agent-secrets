@@ -39,7 +39,8 @@ _confirm() {
 _human() { [ -z "$UNATTENDED" ] && [ -z "$HEADLESS" ]; }
 
 _preflight() {
-  if agsec_have fdesetup && fdesetup status 2>/dev/null | grep -q On; then ui_ok "FileVault on"
+  # A here-string, not a pipe: under pipefail an early-exit grep -q races its writer (SC2337).
+  if agsec_have fdesetup && grep -q On <<<"$(fdesetup status 2>/dev/null)"; then ui_ok "FileVault on"
   else ui_warn "FileVault off — enable it for at-rest protection (guided, not silent)"; fi
   if agsec_have age && agsec_have sops; then ui_ok "age + sops present"; else ui_warn "age/sops missing — the installer bootstraps them"; fi
   if agsec_have gh; then ui_ok "gh present (enables: agent-secrets backup)"; else ui_say "  gh not present (optional — install it to use: agent-secrets backup)"; fi
