@@ -10,7 +10,9 @@
 # Loopback only. The proxy + upstream lifecycle lives in tests/egress-harness.sh (foreground, self-cleaning).
 load test_helper
 
-HARNESS() { bash "$BATS_TEST_DIRNAME/egress-harness.sh" "$@"; }
+# Bounded (agsec_bounded, tests/test_helper.bash) and fed no stdin: a wedged probe fails with exit 124
+# in seconds rather than stalling a TTY-less gate. The harness's own waits are each 60s at most.
+HARNESS() { agsec_bounded 150 bash "$BATS_TEST_DIRNAME/egress-harness.sh" "$@" </dev/null; }
 
 # The real curl (tests/mocks/curl shadows it on the suite's PATH); empty when there is none.
 _real_curl() {
@@ -190,10 +192,10 @@ _probe() {
   printf '127.0.0.1:UPPORT\n' >"$AGENT_SECRETS_HOME/allow.src"
   # run's own proxy is under test: no ambient proxy to defer to, and --noproxy '' because run keeps
   # loopback off the proxy by design (NO_PROXY=127.0.0.1,localhost).
-  run env -u HTTPS_PROXY -u https_proxy -u AGENT_SECRETS_NO_EGRESS bash "$BATS_TEST_DIRNAME/egress-harness.sh" \
+  run agsec_bounded 150 env -u HTTPS_PROXY -u https_proxy -u AGENT_SECRETS_NO_EGRESS bash "$BATS_TEST_DIRNAME/egress-harness.sh" \
     "$AGENT_SECRETS_HOME/allow.src" exec "$(agsec_config_dir)/egress.allow" \
-    bash "$REPO_ROOT/bin/agent-secrets" run -- "$curl" --noproxy '' -sS -o /dev/null -w 'code=%{http_code}' \
-    -L 'http://127.0.0.1:UPPORT/r?http://localhost:UPPORT/final'
+    bash "$REPO_ROOT/bin/agent-secrets" run -- "$curl" --noproxy '' --max-time 60 -sS -o /dev/null -w 'code=%{http_code}' \
+    -L 'http://127.0.0.1:UPPORT/r?http://localhost:UPPORT/final' </dev/null
   [ "$status" -eq 0 ]
   [[ "$output" == *"egress allowlist active"* ]] || return 1   # run's proxy, not the exec fallback
   [[ "$output" == *"code=403"* ]] || return 1
