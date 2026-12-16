@@ -111,7 +111,17 @@ egress_run() {
   trap '_egress_forward TERM' TERM
   trap '_egress_forward HUP' HUP
   trap ':' INT
-  store_exec_managed -- "$@"
+  # sops exec-env adds the store's entries AFTER this environment, so a stored no_proxy, HTTPS_PROXY or
+  # AGENT_SECRETS_EGRESS_PROXY would replace the bound just exported and the child would go direct while
+  # the line above still says the allowlist is active (SH-02). The child's shell checks each one after
+  # injection and puts the bound's value back, naming (never printing) the entry it set aside. The values
+  # are loopback URLs and host lists, not secrets, so they may sit on argv.
+  local v q prelude=""
+  for v in HTTPS_PROXY HTTP_PROXY ALL_PROXY https_proxy http_proxy all_proxy NO_PROXY no_proxy AGENT_SECRETS_EGRESS_PROXY; do
+    q="$(_store_shquote "${!v}")"
+    prelude="${prelude}[ \"\${$v-}\" = $q ] || { printf '%s\\n' 'WARN egress: the stored $v is not injected while the allowlist is active (it would bypass the bound)' >&2; $v=$q; export $v; }; "
+  done
+  store_exec_managed --prelude "$prelude" -- "$@"
   local pid="$AGSEC_CHILD_PID" rc=0
   # A trapped signal interrupts `wait`, so loop while the child lives. Once a signal was forwarded, poll
   # instead, so a child that ignores it is killed after 10 s rather than waited on forever.

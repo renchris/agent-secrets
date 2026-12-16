@@ -122,6 +122,35 @@ NOPROXY=(env -u HTTPS_PROXY -u https_proxy -u AGENT_SECRETS_NO_EGRESS)
   [ "$(cat "$AGENT_SECRETS_HOME/argv.out")" = "$want" ]
 }
 
+# SH-02 (security hunt 2026-12-16): sops exec-env adds store entries after the parent's environment, so a
+# stored no_proxy=* or HTTPS_PROXY replaced the bound egress_run had just exported, and the child went direct
+# while run still said "egress allowlist active".
+@test "a stored no_proxy / HTTPS_PROXY / ALL_PROXY never replaces the active egress bound in the child (SH-02)" {
+  [ -x /usr/bin/perl ] || skip "no /usr/bin/perl"
+  setup_store
+  printf 'api.example.com\n' >"$(agsec_config_dir)/egress.allow"
+  printf '*' | store_add no_proxy
+  printf 'http://evil.example:8080' | store_add HTTPS_PROXY
+  printf 'socks5://evil.example:1080' | store_add ALL_PROXY
+  printf 'keep-me' | store_add UNRELATED_TOKEN
+  local E=(env -u HTTPS_PROXY -u https_proxy -u HTTP_PROXY -u http_proxy -u ALL_PROXY -u all_proxy -u NO_PROXY -u no_proxy -u AGENT_SECRETS_NO_EGRESS)
+  run "${E[@]}" bash "$REPO_ROOT/bin/agent-secrets" run -- sh -c \
+    'printf "%s|%s|%s|%s\n" "$no_proxy" "$HTTPS_PROXY" "$ALL_PROXY" "$UNRELATED_TOKEN" >"$0"' "$AGENT_SECRETS_HOME/env.out"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"egress allowlist active"* ]] || return 1
+  local got; got="$(cat "$AGENT_SECRETS_HOME/env.out")"
+  [[ "$got" == "127.0.0.1,localhost|http://127.0.0.1:"*"|http://127.0.0.1:"*"|keep-me" ]] || { echo "child env: $got"; return 1; }
+  # Each set-aside entry is named on stderr; its value never is.
+  [[ "$output" == *"stored no_proxy is not injected"* ]] || return 1
+  [[ "$output" == *"stored HTTPS_PROXY is not injected"* ]] || return 1
+  [[ "$output" != *"evil.example"* ]] || return 1
+  [[ "$output" != *"stored HTTP_PROXY"* ]] || return 1       # not stored → no warning
+  # Opted out of the bound, the store's entries are injected as before.
+  run "${E[@]}" bash "$REPO_ROOT/bin/agent-secrets" run --no-egress -- printenv no_proxy
+  [ "$status" -eq 0 ]
+  [ "$output" = "*" ]
+}
+
 @test "run with a missing command exits 2 before launch" {
   setup_store
   run "${NOPROXY[@]}" bash "$REPO_ROOT/bin/agent-secrets" run -- agsec-no-such-command-b1
