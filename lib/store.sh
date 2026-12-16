@@ -495,13 +495,14 @@ store_names() {
   ( set -o pipefail
     _store_decrypt 2>"$err" | LC_ALL=C sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' ) || return 2
 }
-# rc as store_names; -F so a '.' in NAME is not a wildcard. A here-string, not a pipe: under a pipefail
-# caller an early-exit grep (-q, or ugrep at any first match) killed printf with SIGPIPE on a long list and
-# read a stored NAME as absent.
+# rc as store_names. A whole-line match in memory, not grep: under a pipefail caller an early-exit grep (-q,
+# or ugrep at any first match) killed its printf writer with SIGPIPE on a long list, and a bash 3.2
+# here-string needs a temp file; either way a stored NAME read as absent. The quoted NAME is literal.
 store_has() {
   local want="${1:?store_has: NAME required}" hit
   hit="$(store_names)" || return $?
-  grep -qxF -- "$want" <<<"$hit"
+  case $'\n'"$hit"$'\n' in *$'\n'"$want"$'\n'*) return 0 ;; esac
+  return 1
 }
 
 # Decrypt ONE entry to STDOUT — the JIT value-out (callers pipe into a helper, never a terminal).
