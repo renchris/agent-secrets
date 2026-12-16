@@ -494,3 +494,20 @@ _smoke_fixture() {
   [[ "$output" == *"✓ apiKeyHelper"* ]] || return 1
   [[ "$output" != *"sk-ant-fake-smoke-value"* ]] || return 1
 }
+
+# A lock whose pid is alive but started at another time than the lock records was left by a dead owner:
+# it neither hides a plaintext leftover nor reads as a running rekey.
+@test "doctor treats a lock whose pid now belongs to a process started at another time as stale" {
+  setup_store
+  local cfg; cfg="$(agsec_config_dir)"
+  printf 'KEEP_ONE=v-one\n' >"$cfg/.agsec-add.Pp3Ll4"
+  mkdir -p "$cfg/.rekey" "$cfg/.rekey.lock" "$cfg/.store.lock"; age-keygen -pq -o "$cfg/.rekey/age.key" 2>/dev/null
+  sleep 30 >/dev/null 2>&1 3>&- & local other=$!
+  local l; for l in .store.lock .rekey.lock; do
+    printf '%s\n' "$other" >"$cfg/$l/pid"; printf 'Thu Jan  1 00:00:00 1970\n' >"$cfg/$l/started"
+  done
+  run bash "$REPO_ROOT/bin/agent-secrets" doctor --summary
+  kill "$other" 2>/dev/null || true
+  [[ "$output" == *"plaintext leftover"* ]] || { echo "$output"; return 1; }
+  [[ "$output" != *"running in another terminal"* ]] || { echo "a stale rekey lock read as running: $output"; return 1; }
+}

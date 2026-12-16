@@ -35,35 +35,40 @@ Report for this pass: [`EXHAUST_IMPROVEMENTS_2026-12-10.md`](EXHAUST_IMPROVEMENT
 | 2026-12-10 | `aed7937` | L2-L8: FAQ mirror tag, the removed canary offer, the custody wording, `add` and `run` help, the `store_add_multiline` and discovery comments | A, F |
 | 2026-12-10 | `561dccd` | L9: six plan status headers match the work they log | A |
 | 2026-12-10 | `33a0724` | the `/exhaust-improvements` adapter is tracked and export-ignored from the install tarball (tarball listing unchanged) | pass 5 |
+| 2026-12-15 | `e986c81` | Q1: `uninstall` keeps a recorded file whose bytes or link target changed since install (counted skipped); a re-recorded path keeps one `file` record | F |
+| 2026-12-15 | `7ba6ce4` | Q2: the install-manifest append holds a lock beside the manifest | F |
+| 2026-12-15 | `cc9393d` | Q3: re-adding a secret refreshes only that row's `rotate_by` | F |
+| 2026-12-15 | `4c87012` | Q4: a failed sharing-row update warns; a stored `receive` or a printed `share` still exits 0 | F |
+| 2026-12-15 | `ad5a801` | Q5: the weekly smoke skips the `apiKeyHelper` check while no `ANTHROPIC_API_KEY` is stored | F |
+| 2026-12-15 | `1280bd3` | Q6: `doctor --gates` row (e) is `attn` when `run` will skip the allowlist (opt-out set, or an existing `HTTPS_PROXY`) | F |
+| 2026-12-15 | `c951504` | Q7: a CRLF save of a rules block reads in sync; an edit or a hidden character still reads tampered | F |
+| 2026-12-15 | `2558eb3` | Q9: the POSIX re-fetch downloads to a private temp file with `-o`, `--connect-timeout 15 --max-time 120` and a non-empty check (the re-fetch part of `cli-conventions.md` B12.1) | A |
+| 2026-12-15 | `c68ebe3`, `e3b0675` | Q10: no name, envelope or recipient check pipes into `grep` any more (envelope checks take a here-string; `store_has` and restore's recovery-key check match whole lines in memory). The claim itself measured false for GNU grep 3.12, which reads to EOF with stdout on `/dev/null`; the `grep` on `PATH` can be another tool | pass-4 security review |
+| 2026-12-15 | `6822a7d` | `backup` refuses, before writing anything, when a path it would write in the cloned backup repository is a symlink or not a regular file | F (held privately until fixed) |
+| 2026-12-15 | `575d5b7` | discovery status and `doctor` report each Claude rules file the writer writes (the `CLAUDE_CONFIG_DIR` copy and the literal `~/.claude` copy), not only the first | F (held privately until fixed) |
+| 2026-12-15 | `a9b9dde`, `a95188d` | `add` shreds its plaintext temp, drops its signal traps and releases the store lock when it cannot write its decrypted copy | F (held privately until fixed) |
+| 2026-12-15 | `d696f95`, `8f9bc0f`, `df9fac3`, `746a960` | a lock records its owner's start time (read in UTC, best effort); a pid now held by a process started at another time reads as stale; a waiter judges the owner record it read and steals only that lock | F (held privately until fixed); review fixes from a GPT Sol pass |
+| 2026-12-15 | `662ecb9` | test: R9-R1 holds the decrypt on a signal file instead of a fixed 4 s sleep (it failed on trunk at high load) | this pass |
 
 ## Open
 
-**9 open findings are held privately** (security or privacy in character; 5 of them wait on 3
-maintainer decisions because they touch how secrets are encrypted, injected or allowed out). 3 more
-were fixed in pass 4 and are named in the landed table.
+**5 open findings are held privately** (security or privacy in character; all 5 wait on 3 maintainer
+decisions because they touch how secrets are encrypted, injected or allowed out). 7 more were fixed (3 in
+pass 4, 4 in the 2026-12-15 follow-ups) and are named in the landed table.
 
-Open and public (verified real, not security findings; L1-L9 landed, see above). Fix plan:
-[`exhaust-followups-2026-12-10-plan.md`](exhaust-followups-2026-12-10-plan.md).
+Open and public. Fix plan: [`exhaust-followups-2026-12-10-plan.md`](exhaust-followups-2026-12-10-plan.md)
+(Q1-Q7, Q9 and Q10 landed, see above).
 
 | # | Where | What | Class | Found by |
 |---|---|---|---|---|
-| Q1 | `lib/manifest.sh:45`, `:57-64`, `:329-341` | stale `file` records after an upgrade can remove a restored user file on `uninstall`; `sha256` and `mode` are never read | behavioral | F |
-| Q2 | `lib/manifest.sh:33-46` | install-manifest append has no lock; a concurrent `add ANTHROPIC_API_KEY` can lose a record | behavioral, low | F |
-| Q3 | `lib/store.sh:386-393` | `rotate_by` is never refreshed on re-add | behavioral | F |
-| Q4 | `cmd/receive.sh:199-202`, `cmd/share.sh:225-228` | inert `\|\| true` around the manifest sharing update; `receive` can exit 1 after storing | behavioral | F |
-| Q5 | `cmd/smoke.sh:44-47` | weekly smoke alerts when no `ANTHROPIC_API_KEY` is stored, a designed state | behavioral | F |
-| Q6 | `cmd/doctor.sh:510-512` | gate (e) says "active" when `run` will skip the proxy | behavioral, low | F |
-| Q7 | `lib/discovery.sh:250-255` | a CRLF save reads as "TAMPERED" | behavioral, low | F |
-| Q8 | `cmd/backup.sh:109-112` | `manifest.toml` is pushed and never restored | decide | F |
-| Q9 | `install.sh:127` | `cli-conventions.md` B12.1: POSIX re-fetch has no `-o` and no time budget | plan-open | A |
-| Q10 | `cmd/receive.sh:84`, `:92`, `:94`; `lib/recovery.sh:155`; `lib/store.sh` `store_has` | the `0877e96` reader idiom `grep … >/dev/null` may still SIGPIPE its writer under GNU grep (unverified here: no GNU grep on this machine) | verify, then mechanical | pass-4 security review |
+| Q8 | `cmd/backup.sh:109-112` | `manifest.toml` is pushed and never restored; held behind the open restore-trust decision (what restore may adopt from a backup copy), filed as decision `52482b78d42f` | decide | F |
 
 ## Plan status (reconciled by content on 2026-12-10)
 
 | Plan | Status | Note |
 |---|---|---|
 | `AGENT_ENTRYPOINT_HEADLESS.md` | landed | header still says the `v0.1.3` release is pending |
-| `cli-conventions.md` | partly open | waves A and B landed; wave C landed its decision-free part; the rest waits on its decisions D1 to D26; B12.1 is open and not decision-gated |
+| `cli-conventions.md` | partly open | waves A and B landed; wave C landed its decision-free part; the rest waits on its decisions D1 to D26; B12.1's POSIX re-fetch part landed (`2558eb3`), the rest of B12.1 is open and not decision-gated |
 | `colleague-sharing-v0.2-plan.md` | landed | — |
 | `FINAL_ONBOARDING.md` | landed | — |
 | `harness-agnostic-discovery-plan.md` | landed | Phase 0 table stale; the MCP wave was dropped by design |

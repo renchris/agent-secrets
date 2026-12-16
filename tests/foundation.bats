@@ -141,3 +141,124 @@ load test_helper
   run find "$(agsec_config_dir)" -name '.secrets.env.*' -o -name '.agsec.*' -o -name '.agsec-*' -o -name '*.new' -o -name '.age.key.*'
   [ -z "$output" ]
 }
+
+# A lock records its owner's start time. A pid that is alive but started at another time belongs to an
+# unrelated process the OS gave the dead owner's pid to: that lock is stale and is taken at once.
+@test "a lock whose pid now belongs to a process started at another time is taken at once" {
+  setup_store
+  local d="$BATS_TEST_TMPDIR/x.lock" rc=0
+  sleep 30 >/dev/null 2>&1 3>&- & local other=$!
+  mkdir "$d"; printf '%s\n' "$other" >"$d/pid"; printf 'Thu Jan  1 00:00:00 1970\n' >"$d/started"
+  agsec_lock "$d" 8 || rc=$?
+  kill "$other" 2>/dev/null || true
+  [ "$rc" -eq 0 ] || { echo "the lock was not taken"; return 1; }
+  [ "$(cat "$d/pid")" != "$other" ] || return 1
+  [ -s "$d/started" ] || { echo "no start time recorded"; return 1; }
+  agsec_unlock "$d"
+  [ ! -e "$d" ] || { echo "unlock left $(ls -A "$d")"; return 1; }
+}
+
+@test "a lock whose live owner's start time matches, or that has no start time, is not taken" {
+  setup_store
+  local d="$BATS_TEST_TMPDIR/x.lock" rc1=0 rc2=0
+  sleep 30 >/dev/null 2>&1 3>&- & local owner=$!
+  mkdir "$d"; printf '%s\n' "$owner" >"$d/pid"
+  _agsec_pid_started "$owner" >"$d/started"
+  agsec_lock "$d" 1 || rc1=$?
+  rm -f "$d/started"                                   # a lock taken by an older version
+  agsec_lock "$d" 1 || rc2=$?
+  kill "$owner" 2>/dev/null || true
+  [ "$rc1" -eq 1 ] || { echo "a live owner's lock was taken"; return 1; }
+  [ "$rc2" -eq 1 ] || { echo "a live owner's lock with no start time was taken"; return 1; }
+  [ "$(cat "$d/pid")" = "$owner" ] || return 1
+}
+
+# The start time is best effort: where it cannot be read, a free lock is still taken, with no start time.
+@test "a free lock is taken when the owner's start time cannot be read" {
+  setup_store
+  local d="$BATS_TEST_TMPDIR/x.lock" rc=0
+  _agsec_pid_started() { return 1; }
+  agsec_lock "$d" 2 || rc=$?
+  [ "$rc" -eq 0 ] || { echo "the free lock was not taken"; return 1; }
+  [ -s "$d/pid" ] || return 1
+  [ ! -e "$d/started" ] || { echo "an unreadable start time left a started file"; return 1; }
+  agsec_unlock "$d"
+  [ ! -e "$d" ] || return 1
+}
+
+# The start time is read in UTC, so a waiter in another time zone still matches a live owner's lock.
+@test "a live owner's lock is not taken by a waiter in another time zone" {
+  setup_store
+  local d="$BATS_TEST_TMPDIR/x.lock" rc=0
+  sleep 30 >/dev/null 2>&1 3>&- & local owner=$!
+  mkdir "$d"; printf '%s\n' "$owner" >"$d/pid"
+  TZ=Asia/Tokyo _agsec_pid_started "$owner" >"$d/started"
+  TZ=America/Denver agsec_lock "$d" 1 || rc=$?
+  kill "$owner" 2>/dev/null || true
+  [ "$rc" -eq 1 ] || { echo "a live owner's lock was taken across time zones"; return 1; }
+  [ "$(cat "$d/pid")" = "$owner" ] || return 1
+}
+
+# Only a start time read and found different marks a live pid as someone else's; a failed read does not.
+@test "a live owner's lock is not taken when its start time cannot be read now" {
+  setup_store
+  local d="$BATS_TEST_TMPDIR/x.lock" rc=0
+  sleep 30 >/dev/null 2>&1 3>&- & local owner=$!
+  mkdir "$d"; printf '%s\n' "$owner" >"$d/pid"; _agsec_pid_started "$owner" >"$d/started"
+  _agsec_pid_started() { return 1; }
+  agsec_lock "$d" 1 || rc=$?
+  kill "$owner" 2>/dev/null || true
+  [ "$rc" -eq 1 ] || { echo "a live owner's lock was taken on a failed start-time read"; return 1; }
+  [ "$(cat "$d/pid")" = "$owner" ] || return 1
+}
+
+# A steal removes the lock only when it still holds the pid AND start time the waiter judged dead: a fresh
+# owner that was handed the same pid keeps its lock.
+@test "a steal leaves a lock whose start time changed since it was judged dead" {
+  setup_store
+  local d="$BATS_TEST_TMPDIR/x.lock"
+  mkdir "$d"; printf '4242\n' >"$d/pid"; printf 'Fri Jan  2 00:00:00 1970\n' >"$d/started"
+  _agsec_lock_steal "$d" 4242 'Thu Jan  1 00:00:00 1970'
+  [ -d "$d" ] || { echo "a fresh owner's lock was removed"; return 1; }
+  [ "$(cat "$d/pid")" = 4242 ] || return 1
+  _agsec_lock_steal "$d" 4242 'Fri Jan  2 00:00:00 1970'
+  [ ! -e "$d" ] || { echo "the stale lock was not removed"; return 1; }
+}
+
+# Q10: a `grep` that stops at the first match (ugrep does; GNU grep with >/dev/null does not) must not
+# turn a stored NAME into "absent" under pipefail. The list is far past a pipe buffer (~360 KB).
+@test "store_has finds a NAME in a long list under pipefail with an early-exit grep" {
+  setup_store
+  mkdir -p "$BATS_TEST_TMPDIR/shim"
+  printf '#!/bin/bash\nexec /usr/bin/grep -q "$@"\n' >"$BATS_TEST_TMPDIR/shim/grep"
+  chmod +x "$BATS_TEST_TMPDIR/shim/grep"
+  run bash -c "set -o pipefail; . '$REPO_ROOT/lib/common.sh'; . '$REPO_ROOT/lib/store.sh'
+    store_names() { local i=0; printf 'WANTED_NAME\n'
+      while [ \$i -lt 20000 ]; do printf 'FILLER_NAME_%05d\n' \$i; i=\$((i + 1)); done; }
+    PATH='$BATS_TEST_TMPDIR/shim':\$PATH
+    store_has WANTED_NAME"
+  [ "$status" -eq 0 ] || { echo "store_has rc $status"; return 1; }
+}
+
+# A waiter judges the owner record it read. Here the second read of the pid fails, as it does when the owner
+# releases and re-takes the lock between two reads; a re-read would call the owner dead and the steal would
+# then match (and remove) the lock the same live owner just re-took.
+@test "a waiter does not steal a live owner's lock when a later read of it fails" {
+  setup_store
+  local d="$BATS_TEST_TMPDIR/x.lock" rc=0 n="$BATS_TEST_TMPDIR/reads"
+  sleep 30 >/dev/null 2>&1 3>&- & local owner=$!
+  mkdir "$d"; printf '%s\n' "$owner" >"$d/pid"; _agsec_pid_started "$owner" >"$d/started"
+  printf 0 >"$n"
+  cat() {
+    if [ "${1:-}" = "$d/pid" ]; then
+      local c; c=$(($(command cat "$n") + 1)); printf '%s' "$c" >"$n"
+      [ "$c" -ne 2 ] || return 1
+    fi
+    command cat "$@"
+  }
+  agsec_lock "$d" 1 || rc=$?
+  unset -f cat
+  kill "$owner" 2>/dev/null || true
+  [ "$rc" -eq 1 ] || { echo "a live owner's lock was taken"; return 1; }
+  [ "$(cat "$d/pid")" = "$owner" ] || { echo "the owner's lock was removed"; return 1; }
+}

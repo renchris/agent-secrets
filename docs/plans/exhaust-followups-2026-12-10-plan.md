@@ -17,16 +17,19 @@ not in this plan).
 
 | Item | State | Commit |
 |---|---|---|
-| Q1 | landed: a `file` record is keyed by path; rollback keeps a path whose link target or bytes changed | `06b5f5c` |
-| Q2 | landed: the append holds a lock dir beside the manifest | `79d1357` |
-| Q3 | landed: a re-add rewrites only that row's `rotate_by` | `79075d1` |
-| Q4 | landed: the sharing update runs in a subshell; a failure warns, exit stays 0 | `b2b7d33` |
-| Q5 | landed: smoke prints a skipped ✓ with no `ANTHROPIC_API_KEY` stored | `b17c467` |
-| Q6 | landed: row (e) is `attn` with `AGENT_SECRETS_NO_EGRESS` or an `HTTPS_PROXY` set | `7e4022c` |
-| Q7 | landed: a line-ending CR is dropped on both sides of the integrity hash | `ce95b53` |
+| Q1 | landed: a `file` record is keyed by path; rollback keeps a path whose link target or bytes changed | `e986c81` |
+| Q2 | landed: the append holds a lock dir beside the manifest | `7ba6ce4` |
+| Q3 | landed: a re-add rewrites only that row's `rotate_by` | `cc9393d` |
+| Q4 | landed: the sharing update runs in a subshell; a failure warns, exit stays 0 | `4c87012` |
+| Q5 | landed: smoke prints a skipped ✓ with no `ANTHROPIC_API_KEY` stored | `ad5a801` |
+| Q6 | landed: row (e) is `attn` with `AGENT_SECRETS_NO_EGRESS` or an `HTTPS_PROXY` set | `1280bd3` |
+| Q7 | landed: a line-ending CR is dropped on both sides of the integrity hash | `c951504` |
 | Q8 | open: waits on the maintainer's restore-or-stop-pushing decision | — |
-| Q9 | landed: temp file, `-o`, `--connect-timeout 15 --max-time 120`, non-empty check | `3a4b6f1` |
+| Q9 | landed: temp file, `-o`, `--connect-timeout 15 --max-time 120`, non-empty check | `2558eb3` |
 | Q10 | open: outside this session's Q1-Q9 brief | — |
+
+CORRECTED (2026-12-15): the commit column named the cloud session's pre-land shas, which are not on
+trunk; it now names the trunk shas they landed as.
 
 Gates ran on Linux with BSD shims for `stat`, `date`, `base64` and `sed`: `shellcheck`,
 `scripts/telemetry-gate.sh`, and the bats files covering each change, compared with the full suite
@@ -152,4 +155,20 @@ the macOS CI run on the landed sha is the gate of record.
   here-string (`grep -q … <<<"$var"`), as `18e9c53` did for the blank and hidden-character checks.
 - **Test:** the `store_has` case in `tests/foundation.bats`, re-run with a GNU grep shim first on
   `PATH`.
+
+## Status (2026-12-15, local wave)
+
+- **Q10 landed** (`c68ebe3`, `e3b0675`). Verified first, as the plan asked: GNU grep 3.12 read to EOF with
+  stdout on `/dev/null` (`seq 1 1000000 | ggrep 1 >/dev/null` under `pipefail`: exit `0 0`, five runs), so
+  the claim does not hold for GNU grep. The sites changed anyway, because the `grep` on `PATH` can be another
+  tool (this Mac has ugrep first): the envelope checks take a here-string, and `store_has` and restore's
+  recovery-key check match whole lines in memory (a bash 3.2 here-string needs a temp file). The test is
+  the `store_has` case under an early-exit `grep` shim.
+- **Q8 open**, filed as decision `52482b78d42f`: restoring `manifest.toml` means `setup --restore` adopts a
+  file from the backup copy, the same trust question as the open restore decision on the recovery key. The
+  recommended course: hold until that decision is answered, then restore only `rotate_by` rows for names
+  the restored store holds.
+- This wave built Q1-Q7 and Q9 in parallel with the cloud session; its copies were dropped as duplicates
+  of the landed commits above. Four privately held findings landed alongside and are in the ledger's
+  landed table.
 

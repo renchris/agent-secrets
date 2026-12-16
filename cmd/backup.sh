@@ -102,6 +102,14 @@ gh repo clone "$REPO" "$stage" >/dev/null 2>&1 || agsec_die "could not clone $RE
 # `main` onto a repo whose default is `master` made every subsequent backup a non-fast-forward reject.
 branch="$(git -C "$stage" symbolic-ref --short HEAD 2>/dev/null || echo main)"
 
+# Every name written below must be absent or a regular file in the clone. All are checked in one pass
+# before the first write, so every write stays inside the clone and nothing is half-written.
+for f in secrets.env .sops.yaml manifest.toml manifest.toml.tmp age.pub recovery.pub former-primary.pub README.md; do
+  if [ -L "$stage/$f" ] || { [ -e "$stage/$f" ] && [ ! -f "$stage/$f" ]; }; then
+    agsec_die "refusing to back up — $f in $REPO is not a regular file; replace it with a regular file (or remove it) in the repo, then re-run"
+  fi
+done
+
 # The encrypted store + PUBLIC metadata needed to use it. NEVER age.key / recovery.key (private keys).
 copied=0
 # former-primary.pub (public) records that the store was restored with its recovery key, so the primary of

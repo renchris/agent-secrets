@@ -146,13 +146,17 @@ _recovery_restore_traps() {  # SAVED
 # the human to save a key that protects nothing. Move it aside, never delete it (a private key), and say
 # where. rc 0 always; a key that IS a store recipient, or one we cannot read, stays where it is.
 recovery_set_aside_stray() {
-  local rec pub dest
+  local rec pub dest recips
   rec="$(agsec_config_dir)/recovery.key"
   [ -s "$rec" ] || return 0
   pub="$(age-keygen -y "$rec" 2>/dev/null | tr -d '[:space:]')" || pub=""
   [ -n "$pub" ] || return 0
-  # >/dev/null, not -q: under pipefail an early-exit grep can SIGPIPE the writer and move a live key aside.
-  store_recorded_recipients | grep -xF -- "$pub" >/dev/null && return 0
+  # A whole-line match in memory, not a pipe into grep (an early-exit grep could SIGPIPE the writer under
+  # pipefail) nor a here-string (a temp file in bash 3.2): either could move a live key aside. A failed read
+  # is still a miss, as the pipeline under pipefail made it.
+  if recips="$(store_recorded_recipients)"; then
+    case $'\n'"$recips"$'\n' in *$'\n'"$pub"$'\n'*) return 0 ;; esac
+  fi
   dest="$rec.unused"; [ -e "$dest" ] && dest="$rec.unused.$(date +%Y%m%d%H%M%S)"
   mv -f "$rec" "$dest" || { agsec_warn "could not move the unused $rec aside"; return 0; }
   agsec_warn "the recovery.key on disk belonged to the keys this restore replaced and opens nothing in your store; moved it to $dest — delete it once you are sure"

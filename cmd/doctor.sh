@@ -272,7 +272,7 @@ _check_key_class() {
   elif [ "$(store_rekey_state)" = midswap ]; then
     _row store attn "rekey" "a rekey was interrupted mid-swap (live keys partly changed); resume it in a terminal" core "$(_doc_rkfix "agent-secrets rekey")"
   elif [ "$(store_rekey_state)" = staged ] && [ -d "$(agsec_config_dir)/.rekey.lock" ] \
-       && kill -0 "$(cat "$(agsec_config_dir)/.rekey.lock/pid" 2>/dev/null || echo x)" 2>/dev/null; then
+       && agsec_lock_owner_alive "$(agsec_config_dir)/.rekey.lock"; then
     # A live rekey holds the lock while it waits at the recovery handoff: it is running, not abandoned (R10-K2).
     _row store attn "rekey" "a rekey is running in another terminal; let it finish there" core
   elif [ "$(store_rekey_state)" = staged ] && [ -e "$stage/recovery.saved" ]; then
@@ -286,13 +286,14 @@ _check_key_class() {
   fi
   # An add that died uncatchably leaves a whole-store PLAINTEXT temp (R8-R1); the next add sweeps it. Not
   # while a LIVE process holds the store lock: that temp belongs to an add still running (R9-R1). A lock
-  # whose pid is dead is what such a death leaves beside the temp (R10-R1), so it does not hide the row.
+  # whose owner is gone (pid dead, or reused by a process started later) is what such a death leaves beside
+  # the temp (R10-R1), so it does not hide the row.
   local lo lpid; lpid="$(cat "$(agsec_config_dir)/.store.lock/pid" 2>/dev/null || true)"
   for lo in "$(agsec_config_dir)"/.agsec-add.*; do
     [ -e "$lo" ] || continue
     if [ -d "$(agsec_config_dir)/.store.lock" ]; then
       [ -z "$lpid" ] && continue                       # a lock just taken, pid not written yet
-      kill -0 "$lpid" 2>/dev/null && continue
+      agsec_lock_owner_alive "$(agsec_config_dir)/.store.lock" && continue
     fi
     _row store bad "plaintext leftover" "an interrupted add left a plaintext copy of the store; delete it: rm -f \"$lo\"" core
   done
@@ -438,20 +439,25 @@ check_discovery() {  # machine-wide agent-discovery surfaces (ADVISORY — makes
   # absent; other harnesses are reported only when actually present on this Mac. A TAMPERED block
   # (integrity-marker mismatch or hidden-Unicode payload) is a `bad` row — visible even under --summary
   # AND it flips doctor's exit code, because a hostile standing-order file is a security event, not a nag.
-  local key line status label path
+  local key out k status label path
   for key in $AGSEC_DISCOVERY_KEYS; do
-    line="$(agsec_discovery_status_key "$key" 2>/dev/null)" || continue
-    status="$(printf '%s' "$line" | cut -f2)"; path="$(printf '%s' "$line" | cut -f3)"; label="$(printf '%s' "$line" | cut -f4)"
-    if [ "$status" = not-applicable ]; then
-      if [ "$key" = claude ]; then status=absent; else continue; fi
-    fi
-    case "$status" in
-      in-sync)  _row discovery ok   "agent rules ($label)" "present — advisory, not enforced" optional ;;
-      managed)  _row discovery ok   "agent rules ($label)" "org/MDM-managed — deployment is IT's job; the installer defers (writes nothing here)" optional ;;
-      stale)    _row discovery attn "agent rules ($label)" "STALE (older version) — re-run the installer to refresh the rules" optional ;;
-      tampered) _row discovery bad  "agent rules ($label)" "TAMPERED / hand-edited — content does not match its integrity marker (or carries hidden-Unicode); re-run the installer to restore, or inspect $path" ;;
-      *)        _row discovery attn "agent rules ($label)" "not installed (opt-in — agents won't know agent-secrets exists); add them with: agent-secrets setup --discovery" optional ;;
-    esac
+    out="$(agsec_discovery_status_key "$key" 2>/dev/null)" || continue
+    # One status line per file the writer writes (claude yields two when its two paths differ).
+    while IFS=$'\t' read -r k status path label; do
+      [ -n "$k" ] || continue
+      if [ "$status" = not-applicable ]; then
+        if [ "$key" = claude ]; then status=absent; else continue; fi
+      fi
+      case "$status" in
+        in-sync)  _row discovery ok   "agent rules ($label)" "present — advisory, not enforced" optional ;;
+        managed)  _row discovery ok   "agent rules ($label)" "org/MDM-managed — deployment is IT's job; the installer defers (writes nothing here)" optional ;;
+        stale)    _row discovery attn "agent rules ($label)" "STALE (older version) — re-run the installer to refresh the rules" optional ;;
+        tampered) _row discovery bad  "agent rules ($label)" "TAMPERED / hand-edited — content does not match its integrity marker (or carries hidden-Unicode); re-run the installer to restore, or inspect $path" ;;
+        *)        _row discovery attn "agent rules ($label)" "not installed (opt-in — agents won't know agent-secrets exists); add them with: agent-secrets setup --discovery" optional ;;
+      esac
+    done <<EOF
+$out
+EOF
   done
   # Cursor has NO global rules FILE (User Rules live in an opaque, cloud-synced settings DB), so the tool
   # can NEVER verify or auto-write it — clipboard-paste is the honest ceiling. Surface a PERMANENT

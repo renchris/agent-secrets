@@ -75,13 +75,14 @@ raw_bytes="$(printf '%s' "$blob" | wc -c | tr -d ' ')"
   || agsec_die "envelope too large ($raw_bytes bytes > $AGSEC_RECEIVE_MAX_ENVELOPE) — refusing before decode"
 
 # --- parse + version-check (design §3.2 EXACT format) ---------------------------
-# Every reader below consumes its whole input (grep >/dev/null, sed -n 1p; never grep -q or head): under
-# pipefail an early exit kills the writer with SIGPIPE, which failed a valid ~56 KB envelope at random on
-# CI (2026-12-06), and inside $(…) under set -e aborts with no message.
+# Every pipe reader below consumes its whole input (sed -n 1p; never head): under pipefail an early exit
+# kills the writer with SIGPIPE, which failed a valid ~56 KB envelope at random on CI (2026-12-06), and
+# inside $(…) under set -e aborts with no message. The grep checks take a here-string, not a pipe: the
+# grep on PATH may stop at the first match (ugrep does) even with stdout on /dev/null.
 ver="$(printf '%s\n' "$blob" | sed -n 's/^-----BEGIN AGENT-SECRETS SHARE \(.*\)-----$/\1/p' | sed -n 1p)"
 [ -n "$ver" ] || agsec_die "unknown or unsupported share envelope"
 [ "$ver" = "$AGSEC_SHARE_ENVELOPE_VERSION" ] || agsec_die "unknown or unsupported share envelope"
-printf '%s\n' "$blob" | grep '^-----END AGENT-SECRETS SHARE '"$AGSEC_SHARE_ENVELOPE_VERSION"'-----$' >/dev/null \
+grep -q '^-----END AGENT-SECRETS SHARE '"$AGSEC_SHARE_ENVELOPE_VERSION"'-----$' <<<"$blob" \
   || agsec_die "unknown or unsupported share envelope"
 
 env_name="$(printf '%s\n' "$blob" | sed -n 's/^name: //p' | sed -n 1p)"
@@ -89,9 +90,9 @@ embedded_digest="$(printf '%s\n' "$blob" | sed -n 's/^digest: //p' | sed -n 1p)"
 
 # Age armor WITH its BEGIN/END markers (age -d needs them) + the base64 body alone (for the digest).
 armor="$(printf '%s\n' "$blob" | sed -n '/^-----BEGIN AGE ENCRYPTED FILE-----$/,/^-----END AGE ENCRYPTED FILE-----$/p')"
-printf '%s\n' "$armor" | grep '^-----BEGIN AGE ENCRYPTED FILE-----$' >/dev/null \
+grep -q '^-----BEGIN AGE ENCRYPTED FILE-----$' <<<"$armor" \
   || agsec_die "unknown or unsupported share envelope"
-printf '%s\n' "$armor" | grep '^-----END AGE ENCRYPTED FILE-----$' >/dev/null \
+grep -q '^-----END AGE ENCRYPTED FILE-----$' <<<"$armor" \
   || agsec_die "unknown or unsupported share envelope"
 # base64 body alone = the armor with its BEGIN/END markers stripped (first + last line).
 body="$(printf '%s\n' "$armor" | sed '1d;$d')"

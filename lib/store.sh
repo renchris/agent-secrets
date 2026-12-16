@@ -341,7 +341,11 @@ store_add() {
       _store_shred "$plain" "$plain.f"; agsec_unlock "$lock"; agsec_die "store_add: the decrypted copy could not be read back — live store unchanged"
     fi
   fi
-  printf '%s=%s\n' "$name" "$value" >>"$plain"
+  if ! printf '%s=%s\n' "$name" "$value" 2>/dev/null >>"$plain"; then
+    # Traps off before the unlock: a signal after it must not remove a lock another process has taken.
+    unset value; _store_shred "$plain"; trap - INT TERM HUP QUIT; agsec_unlock "$lock"
+    agsec_die "store_add: could not write the decrypted copy — live store unchanged"
+  fi
   unset value
   # Exactly the store's entries, less the one being replaced, plus the new one (R10-R2).
   [ "$(_store_count_entries "$plain")" -eq "$((n0 - had + 1))" ] \
@@ -491,12 +495,14 @@ store_names() {
   ( set -o pipefail
     _store_decrypt 2>"$err" | LC_ALL=C sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' ) || return 2
 }
-# rc as store_names; -F so a '.' in NAME is not a wildcard. grep reads to EOF (>/dev/null, not -q): under a
-# pipefail caller, -q's early exit can kill printf with SIGPIPE on a long list and read a stored NAME as absent.
+# rc as store_names. A whole-line match in memory, not grep: under a pipefail caller an early-exit grep (-q,
+# or ugrep at any first match) killed its printf writer with SIGPIPE on a long list, and a bash 3.2
+# here-string needs a temp file; either way a stored NAME read as absent. The quoted NAME is literal.
 store_has() {
   local want="${1:?store_has: NAME required}" hit
   hit="$(store_names)" || return $?
-  printf '%s\n' "$hit" | grep -xF -- "$want" >/dev/null
+  case $'\n'"$hit"$'\n' in *$'\n'"$want"$'\n'*) return 0 ;; esac
+  return 1
 }
 
 # Decrypt ONE entry to STDOUT — the JIT value-out (callers pipe into a helper, never a terminal).

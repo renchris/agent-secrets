@@ -594,7 +594,9 @@ _add_refused() {  # MESSAGE-FRAGMENT — add must fail naming it, store unchange
   setup_store
   printf 'v-one' | agsec add KEEP_ONE >/dev/null 2>&1; printf 'v-two' | agsec add KEEP_TWO >/dev/null 2>&1
   local cfg sb real; cfg="$(agsec_config_dir)"; sb="$BATS_TEST_TMPDIR/slow"; mkdir -p "$sb"; real="$(command -v sops)"
-  printf '#!/bin/sh\ncase " $* " in *" -d "*) : >"%s/decrypting"; sleep 4 ;; esac\nexec "%s" "$@"\n' "$sb" "$real" >"$sb/sops"
+  # The decrypt holds until the test says go (bounded at 60 s), so doctor and the delete below land while
+  # the add still holds its temp, whatever the machine's load.
+  printf '#!/bin/sh\ncase " $* " in *" -d "*) : >"%s/decrypting"; i=0; while [ ! -e "%s/go" ] && [ "$i" -lt 600 ]; do sleep 0.1; i=$((i+1)); done ;; esac\nexec "%s" "$@"\n' "$sb" "$sb" "$real" >"$sb/sops"
   chmod +x "$sb/sops"
   printf 'v-new' >"$BATS_TEST_TMPDIR/val"
   PATH="$sb:$PATH" bash "$REPO_ROOT/bin/agent-secrets" add NEW_ONE <"$BATS_TEST_TMPDIR/val" >"$BATS_TEST_TMPDIR/add.out" 2>&1 &
@@ -604,6 +606,7 @@ _add_refused() {  # MESSAGE-FRAGMENT — add must fail naming it, store unchange
   run bash "$REPO_ROOT/bin/agent-secrets" doctor --summary
   [[ "$output" != *"plaintext leftover"* ]] || { echo "flagged a live temp: $output"; return 1; }
   rm -f "$cfg"/.agsec-add.*                                       # what following that advice would do
+  : >"$sb/go"
   local rc=0; wait "$pid" || rc=$?
   [ "$rc" -ne 0 ] || { echo "add reported success: $(cat "$BATS_TEST_TMPDIR/add.out")"; return 1; }
   run agsec list
@@ -678,4 +681,20 @@ _add_refused() {  # MESSAGE-FRAGMENT — add must fail naming it, store unchange
   [[ "$output" == *'direction = "sent"'* ]] || return 1
   run grep -c "name = \"$FAKE_NAME\"" "$man"; [ "$output" = 1 ]
   run grep -c '2020-01-01' "$man"; [ "$output" = 0 ]
+}
+
+# An add that cannot write its decrypted copy (here: the append hits a file-size limit) cleans up its
+# plaintext temp and releases the store lock before it fails.
+@test "an add whose decrypted-copy write fails leaves no plaintext temp and no store lock" {
+  setup_store
+  local cfg; cfg="$(agsec_config_dir)"
+  head -c 8000 /dev/zero | LC_ALL=C tr '\0' a >"$BATS_TEST_TMPDIR/val"   # longer than the limit below
+  # 2 KiB: the decrypted store fits, the store plus this value does not. XFSZ ignored, so the write
+  # gets EFBIG instead of the signal.
+  run bash -c "ulimit -f 2; trap '' XFSZ; bash '$REPO_ROOT/bin/agent-secrets' add BIG_ONE <'$BATS_TEST_TMPDIR/val'"
+  [ "$status" -ne 0 ] || { echo "add reported success: $output"; return 1; }
+  [ -z "$(ls -A "$cfg" | grep -E '^\.agsec-add\.')" ] || { echo "plaintext temp left: $(ls -A "$cfg")"; return 1; }
+  [ ! -e "$cfg/.store.lock" ] || { echo "store lock left: $output"; return 1; }
+  run agsec list
+  [[ "$output" != *BIG_ONE* ]] || return 1
 }
