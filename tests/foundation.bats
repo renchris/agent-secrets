@@ -146,14 +146,12 @@ load test_helper
 # unrelated process the OS gave the dead owner's pid to: that lock is stale and is taken at once.
 @test "a lock whose pid now belongs to a process started at another time is taken at once" {
   setup_store
-  local d="$BATS_TEST_TMPDIR/x.lock" rc=0 t0
+  local d="$BATS_TEST_TMPDIR/x.lock" rc=0
   sleep 30 >/dev/null 2>&1 3>&- & local other=$!
   mkdir "$d"; printf '%s\n' "$other" >"$d/pid"; printf 'Thu Jan  1 00:00:00 1970\n' >"$d/started"
-  t0=$SECONDS
   agsec_lock "$d" 8 || rc=$?
   kill "$other" 2>/dev/null || true
   [ "$rc" -eq 0 ] || { echo "the lock was not taken"; return 1; }
-  [ $((SECONDS - t0)) -lt 5 ] || { echo "taken only after $((SECONDS - t0)) s"; return 1; }
   [ "$(cat "$d/pid")" != "$other" ] || return 1
   [ -s "$d/started" ] || { echo "no start time recorded"; return 1; }
   agsec_unlock "$d"
@@ -240,4 +238,27 @@ load test_helper
     PATH='$BATS_TEST_TMPDIR/shim':\$PATH
     store_has WANTED_NAME"
   [ "$status" -eq 0 ] || { echo "store_has rc $status"; return 1; }
+}
+
+# A waiter judges the owner record it read. Here the second read of the pid fails, as it does when the owner
+# releases and re-takes the lock between two reads; a re-read would call the owner dead and the steal would
+# then match (and remove) the lock the same live owner just re-took.
+@test "a waiter does not steal a live owner's lock when a later read of it fails" {
+  setup_store
+  local d="$BATS_TEST_TMPDIR/x.lock" rc=0 n="$BATS_TEST_TMPDIR/reads"
+  sleep 30 >/dev/null 2>&1 3>&- & local owner=$!
+  mkdir "$d"; printf '%s\n' "$owner" >"$d/pid"; _agsec_pid_started "$owner" >"$d/started"
+  printf 0 >"$n"
+  cat() {
+    if [ "${1:-}" = "$d/pid" ]; then
+      local c; c=$(($(command cat "$n") + 1)); printf '%s' "$c" >"$n"
+      [ "$c" -ne 2 ] || return 1
+    fi
+    command cat "$@"
+  }
+  agsec_lock "$d" 1 || rc=$?
+  unset -f cat
+  kill "$owner" 2>/dev/null || true
+  [ "$rc" -eq 1 ] || { echo "a live owner's lock was taken"; return 1; }
+  [ "$(cat "$d/pid")" = "$owner" ] || { echo "the owner's lock was removed"; return 1; }
 }

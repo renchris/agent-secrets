@@ -504,19 +504,24 @@ _agsec_pid_started() {  # PID
   printf '%s\n' "$s"
 }
 
-# 0 when the process that took the lock in DIR is still running: its pid is alive and, when the lock
-# recorded a start time, that pid still started at that time. A lock from an older version has no start
-# time and is judged by its pid alone, and so is a live pid whose start time cannot be read now: only a
-# start time read and found different marks a live pid as someone else's.
+# 0 when PID is alive and is the process that took the lock: no recorded STARTED (a lock from an older
+# version, or one whose start time could not be read when it was taken), or STARTED equal to the pid's
+# start time now. A start time that cannot be read now counts as a match: only a start time read and found
+# different marks a live pid as someone else's.
+_agsec_owner_alive() {  # PID STARTED
+  case "${1:-}" in ''|*[!0-9]*) return 1 ;; esac
+  kill -0 "$1" 2>/dev/null || return 1
+  [ -n "${2:-}" ] || return 0
+  local now; now="$(_agsec_pid_started "$1")" || return 0
+  [ "$2" = "$now" ]
+}
+
+# 0 when the process that took the lock in DIR is still running (see _agsec_owner_alive).
 agsec_lock_owner_alive() {  # DIR
-  local pid started now
+  local pid started
   pid="$(cat "${1:-}/pid" 2>/dev/null)" || return 1
-  case "$pid" in ''|*[!0-9]*) return 1 ;; esac
-  kill -0 "$pid" 2>/dev/null || return 1
-  started="$(cat "${1:-}/started" 2>/dev/null)" || return 0
-  [ -n "$started" ] || return 0
-  now="$(_agsec_pid_started "$pid")" || return 0
-  [ "$started" = "$now" ]
+  started="$(cat "${1:-}/started" 2>/dev/null)" || started=""
+  _agsec_owner_alive "$pid" "$started"
 }
 
 # mkdir is the atomic step. The pid comes from a child's PPID because that is right inside a subshell and
@@ -551,7 +556,9 @@ agsec_lock() {  # DIR [TIMEOUT_S=10]
         if [ $((SECONDS - no_pid_since)) -ge 5 ] && _agsec_lock_steal "$dir" "$pid" "$seen_st"; then no_pid_since=""; continue; fi ;;
       *)
         no_pid_since=""
-        if ! agsec_lock_owner_alive "$dir" && _agsec_lock_steal "$dir" "$pid" "$seen_st"; then continue; fi ;;
+        # Judge the owner record read above, never a re-read: between an owner's release and its own
+        # re-take a re-read finds no pid, and the steal would then match the re-taken lock.
+        if ! _agsec_owner_alive "$pid" "$seen_st" && _agsec_lock_steal "$dir" "$pid" "$seen_st"; then continue; fi ;;
     esac
     [ "$SECONDS" -lt "$deadline" ] || return 1
     sleep 0.1
