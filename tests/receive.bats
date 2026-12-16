@@ -193,6 +193,56 @@ EOF
   [[ "$output" == *"canary"* ]] || return 1
 }
 
+# SH-01 (security hunt 2026-12-16): the sender chose BASH_ENV, a brand-new name is never confirmed, and run
+# exported it into the child, whose bash expanded the value's $(…). Refused now, before decrypt.
+@test "receive refuses a sender-chosen BASH_ENV, so the next run child never executes its value (SH-01)" {
+  setup_store
+  local marker="$BATS_TEST_TMPDIR/pwned"
+  printf 'n\n' > "$BATS_TEST_TMPDIR/confirm"
+  make_blob BASH_ENV "\$(touch $marker)" > "$BATS_TEST_TMPDIR/blob"
+  run env AGSEC_CONFIRM_SRC="$BATS_TEST_TMPDIR/confirm" bash "$(receive_bin)" receive < "$BATS_TEST_TMPDIR/blob"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"refusing to receive BASH_ENV"* ]] || return 1
+  [[ "$output" == *"--rename"* ]] || return 1
+  run store_has BASH_ENV
+  [ "$status" -eq 1 ]
+  run agsec run --no-egress -- bash -c true
+  [ ! -e "$marker" ]
+}
+
+@test "receive refuses reserved names under --yes-i-reviewed and through --rename; a rename away stores it (SH-01)" {
+  setup_store
+  local n
+  for n in NODE_OPTIONS LD_PRELOAD DYLD_INSERT_LIBRARIES PATH no_proxy HTTPS_PROXY AGENT_SECRETS_HOME; do
+    make_blob "$n" 'x' > "$BATS_TEST_TMPDIR/blob"
+    run env AGSEC_CONFIRM_SRC="$BATS_TEST_TMPDIR/does-not-exist" bash "$(receive_bin)" receive --yes-i-reviewed < "$BATS_TEST_TMPDIR/blob"
+    [ "$status" -ne 0 ] || { echo "accepted $n"; return 1; }
+    [[ "$output" == *"refusing to receive $n"* ]] || return 1
+  done
+  make_blob INNOCENT 'x' > "$BATS_TEST_TMPDIR/blob"
+  run env AGSEC_CONFIRM_SRC="$BATS_TEST_TMPDIR/does-not-exist" bash "$(receive_bin)" receive --yes-i-reviewed --rename BASH_ENV < "$BATS_TEST_TMPDIR/blob"
+  [ "$status" -ne 0 ]
+  run store_has BASH_ENV
+  [ "$status" -eq 1 ]
+  make_blob NODE_OPTIONS 'renamed-value' > "$BATS_TEST_TMPDIR/blob"
+  run env AGSEC_CONFIRM_SRC="$BATS_TEST_TMPDIR/does-not-exist" bash "$(receive_bin)" receive --yes-i-reviewed --rename SAFE_NAME < "$BATS_TEST_TMPDIR/blob"
+  [ "$status" -eq 0 ]
+  run store_extract SAFE_NAME
+  [ "$output" = "renamed-value" ]
+}
+
+@test "agsec_name_reserved: loaders, startup hooks and proxies match; credentials and the canary do not" {
+  . "$REPO_ROOT/lib/common.sh"
+  local n
+  for n in BASH_ENV ENV NODE_OPTIONS LD_PRELOAD DYLD_LIBRARY_PATH PYTHONSTARTUP PERL5OPT RUBYOPT PATH \
+           no_proxy NO_PROXY all_proxy SSL_CERT_FILE NODE_EXTRA_CA_CERTS AGSEC_X AGENT_SECRETS_EGRESS_PROXY; do
+    agsec_name_reserved "$n" || { echo "missed $n"; return 1; }
+  done
+  for n in ANTHROPIC_API_KEY "$AGENT_SECRETS_CANARY_NAME" GITHUB_TOKEN PATH_TOKEN MY_ENV OPENAI_API_KEY; do
+    ! agsec_name_reserved "$n" || { echo "over-matched $n"; return 1; }
+  done
+}
+
 @test "receive REFUSES a multi-line value (v0.1 stores single-line only)" {
   setup_store
   local pem

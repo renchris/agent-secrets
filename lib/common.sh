@@ -62,6 +62,20 @@ AGENT_SECRETS_CANARY_NAME="AWS_BACKUP_ACCESS_KEY_ID"  # in-store canary (plausib
 # ARMS it by replacing the value with a real tripwire token (e.g. a canarytokens.org token bound to
 # their own alert). setup offers to arm it; doctor warns while it is still the placeholder.
 AGENT_SECRETS_CANARY_PLACEHOLDER="canary-INERT-arm-me-with-a-real-tripwire-token"
+
+# 0 iff NAME is an environment variable that changes how programs RUN rather than carrying a credential:
+# a loader, an interpreter's startup hook, a proxy or a trust store, or this tool's own variables. `run`
+# exports every stored name into its child, so such an entry is code execution (BASH_ENV, NODE_OPTIONS,
+# LD_PRELOAD) or an egress bypass (no_proxy). The list is plan C4's (docs/plans/cli-conventions.md); the
+# canary AWS_BACKUP_ACCESS_KEY_ID must not match. Callers decide what a match means.
+agsec_name_reserved() {  # NAME
+  case "$1" in
+    PATH | LD_* | DYLD_* | NODE_OPTIONS | BASH_ENV | ENV | PYTHONPATH | PYTHONSTARTUP | PERL5OPT | RUBYOPT \
+    | HTTP_PROXY | HTTPS_PROXY | ALL_PROXY | NO_PROXY | http_proxy | https_proxy | all_proxy | no_proxy \
+    | SSL_CERT_FILE | NODE_EXTRA_CA_CERTS | AGENT_SECRETS_* | AGSEC_*) return 0 ;;
+  esac
+  return 1
+}
 # The value the UNATTENDED wizard seeds when no real value is piped (tests/CI). A single source of
 # truth so setup writes it and doctor can recognize it — flagging a store still holding this fake so
 # apiKeyHelper never silently feeds a placeholder credential (a non-empty value passes the naive

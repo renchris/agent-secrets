@@ -158,6 +158,15 @@ agsec_warn "sender unverified — you are trusting whoever pasted this"
 [ "$name" != "$AGENT_SECRETS_CANARY_NAME" ] \
   || agsec_die "refusing to receive the in-store canary name ($AGENT_SECRETS_CANARY_NAME) — sharing the tripwire poisons whole-store-sweep detection"
 
+# --- reserved-name refuse (hard, no confirm — runs even under --yes-i-reviewed) -----
+# The sender picks the NAME, and `run` exports every stored name into its child: a received BASH_ENV,
+# NODE_OPTIONS or LD_PRELOAD runs the sender's code as you, and a no_proxy lifts the egress bound (SH-01).
+# A brand-new name is never confirmed, so this must refuse outright. The name passed the shape check above,
+# so echoing it is safe.
+if agsec_name_reserved "$name"; then
+  agsec_die "refusing to receive $name — it is an environment variable that changes how programs run, not a secret, and run would export it into every child. If it really is a secret, re-run with --rename NEW"
+fi
+
 # --- existing-NAME hard-stop (design §3.7) --------------------------------------
 rc=0; store_has "$name" || rc=$?
 [ "$rc" -ne 2 ] || agsec_die_undecryptable
