@@ -360,7 +360,11 @@ store_add() {
     || { _store_shred "$plain" "$new"; agsec_unlock "$lock"; agsec_die "store_add: sops output is not fully encrypted — refusing to replace the store (live store unchanged)"; }
   _store_shred "$plain"
   agsec_commit "$new" "$store" 600 || { agsec_unlock "$lock"; agsec_die "store_add: cannot replace $store"; }
-  _store_manifest_upsert "$name"
+  # The secret is stored once the commit lands. A manifest row that cannot be written is metadata only: it
+  # must not turn a stored secret into exit 1 (a caller would retry and hit the name collision) or skip
+  # the trap reset and the unlock below.
+  _store_manifest_upsert "$name" \
+    || agsec_warn "stored $name, but could not update $(basename "$(agsec_manifest_toml)") (its row is metadata only)"
   # Traps first: a signal after the unlock must not remove a lock another process has since taken.
   trap - INT TERM HUP QUIT
   [ -z "$_prev_traps" ] || eval "$_prev_traps"   # a caller (receive) keeps its own handlers
@@ -400,7 +404,7 @@ _store_manifest_upsert() {
     return 0
   fi
   { printf '\n[[credential]]\nname = "%s"\nplatform = ""\nsource = "sops:secrets.env"\n' "$name"
-    printf 'scope = ""\nrotate_by = "%s"\nused_by = []\nsurface = ""\n' "$rotate"; } >>"$man"
+    printf 'scope = ""\nrotate_by = "%s"\nused_by = []\nsurface = ""\n' "$rotate"; } 2>/dev/null >>"$man"
 }
 
 # In-place updater for the [[credential]] block whose `name = "NAME"`. For each FIELD=VALUE arg
