@@ -342,7 +342,9 @@ store_add() {
     fi
   fi
   if ! printf '%s=%s\n' "$name" "$value" 2>/dev/null >>"$plain"; then
-    unset value; _store_shred "$plain"; agsec_unlock "$lock"; agsec_die "store_add: could not write the decrypted copy — live store unchanged"
+    # Traps off before the unlock: a signal after it must not remove a lock another process has taken.
+    unset value; _store_shred "$plain"; trap - INT TERM HUP QUIT; agsec_unlock "$lock"
+    agsec_die "store_add: could not write the decrypted copy — live store unchanged"
   fi
   unset value
   # Exactly the store's entries, less the one being replaced, plus the new one (R10-R2).
