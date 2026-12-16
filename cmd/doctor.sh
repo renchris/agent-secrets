@@ -284,6 +284,12 @@ _check_key_class() {
   elif [ -e "$(agsec_config_dir)/age.key.legacy" ]; then
     _row store attn "previous key" "age.key.legacy is left over from a finished rekey; delete it once doctor is otherwise clean (rollback is no longer possible)" optional
   fi
+  # One recorded recipient = no recovery key: a setup that died between the two key mints, or a store
+  # restored from a rollback that never had one, encrypts to the primary alone and said so once (core F5).
+  # Mid-rekey or mid-restore the recipients are in flux and the rows above already name the resume.
+  if [ "$n" -eq 1 ] && [ -z "$rkp" ] && [ "$(store_rekey_state)" = none ]; then
+    _row store attn "recovery key" "the store is encrypted to this Mac's key only — no recovery key; if this Mac is lost, nothing can open it (a backup cannot either)" core
+  fi
   # An add that died uncatchably leaves a whole-store PLAINTEXT temp (R8-R1); the next add sweeps it. Not
   # while a LIVE process holds the store lock: that temp belongs to an add still running (R9-R1). A lock
   # whose owner is gone (pid dead, or reused by a process started later) is what such a death leaves beside
