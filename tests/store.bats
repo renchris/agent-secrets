@@ -698,3 +698,24 @@ _add_refused() {  # MESSAGE-FRAGMENT — add must fail naming it, store unchange
   run agsec list
   [[ "$output" != *BIG_ONE* ]] || return 1
 }
+
+# Core review F1: the manifest row is written after the store commit. A manifest that cannot be appended to
+# must not turn a stored secret into exit 1, and must not leave the store lock behind.
+@test "add whose manifest row cannot be written still exits 0, prints NAME and releases the lock (core F1)" {
+  setup_store
+  local cfg man; cfg="$(agsec_config_dir)"; man="$(agsec_manifest_toml)"
+  chmod 444 "$man"
+  # root ignores the mode bits: make the file immutable instead, and skip where neither works.
+  if ( : >>"$man" ) 2>/dev/null; then chattr +i "$man" 2>/dev/null || true; fi
+  if ( : >>"$man" ) 2>/dev/null; then skip "cannot make manifest.toml unwritable here"; fi
+  run --separate-stderr bash -c "printf %s fake-placeholder | bash '$REPO_ROOT/bin/agent-secrets' add MANIFEST_RO"
+  chattr -i "$man" 2>/dev/null || true; chmod 600 "$man"
+  [ "$status" -eq 0 ] || { echo "exit $status: $stderr"; return 1; }
+  [ "$output" = MANIFEST_RO ]
+  [[ "$stderr" == *"could not update manifest.toml"* ]] || { echo "$stderr"; return 1; }
+  [[ "$stderr" == *"stored MANIFEST_RO"* ]] || { echo "$stderr"; return 1; }
+  [[ "$stderr$output" != *fake-placeholder* ]] || return 1
+  [ ! -e "$cfg/.store.lock" ] || { echo "store lock left behind"; return 1; }
+  run agsec list
+  [[ "$output" == *MANIFEST_RO* ]] || return 1
+}
