@@ -11,12 +11,14 @@ case "${1:-}" in -h|--help) . "$AGENT_SECRETS_LIB/help.sh"; agsec_help_render ba
 . "$AGENT_SECRETS_LIB/store.sh"   # store_file_is_ciphertext (the push guard)
 
 REPO=""
+REPLACE=""
 ASSUME_YES="${AGENT_SECRETS_UNATTENDED:+1}"   # automation implies "yes" to the create-repo confirm
 while [ "${1:-}" != "" ]; do
   case "$1" in
     --repo)    shift; REPO="${1:-}"; [ -n "$REPO" ] || agsec_die "--repo needs an owner/name argument" 2 ;;
     --repo=*)  REPO="${1#--repo=}" ;;
     --yes|-y)  ASSUME_YES=1 ;;
+    --replace) REPLACE=1 ;;
     -*)        agsec_unknown_option backup "$1" ;;
     *)         agsec_unexpected_argument backup ;;
   esac
@@ -109,6 +111,32 @@ for f in secrets.env .sops.yaml manifest.toml manifest.toml.tmp age.pub recovery
     agsec_die "refusing to back up — $f in $REPO is not a regular file; replace it with a regular file (or remove it) in the repo, then re-run"
   fi
 done
+
+# Every public key this Mac's store is or was wrapped to: the recorded recipients, the local public keys,
+# and what a restore or a rekey leaves behind (former-primary.pub, the staged pre-rekey copies, the legacy
+# key kept for --rollback). Public halves only; age-keygen -y never prints the private key.
+_backup_local_keys() {
+  local f
+  store_recorded_recipients
+  for f in "$cfg/age.pub" "$cfg/recovery.pub" "$cfg/former-primary.pub" "$cfg/.rekey/pre/age.pub" "$cfg/.rekey/pre/recovery.pub"; do
+    [ -s "$f" ] && tr -d '[:space:]' <"$f" && printf '\n'
+  done
+  [ -s "$cfg/age.key.legacy" ] && age-keygen -y "$cfg/age.key.legacy" 2>/dev/null
+  return 0
+}
+# A clone that already holds a store wrapped to none of those keys is another Mac's backup (each Mac mints
+# its own keys, and every Mac defaults to <login>/agent-secrets-store). Copying over it would leave HEAD
+# unrestorable with that Mac's saved key, with nothing saying the old store is only in history (core F4).
+# A repo this Mac backed up to before (the saved marker) is ours: a finished rekey leaves no record of the
+# old keys, so that case must not refuse. Public recipient lines only; nothing is decrypted.
+if [ -z "$REPLACE" ] && [ -s "$stage/secrets.env" ] && [ "$(cat "$marker" 2>/dev/null || true)" != "$REPO" ]; then
+  theirs="$(LC_ALL=C sed -n 's/^sops_age__list_[0-9]*__map_recipient=//p' "$stage/secrets.env" | sort -u)"
+  mine="$(_backup_local_keys | grep . || true)"
+  if [ -n "$theirs" ] && { [ -z "$mine" ] || ! grep -qxF -f <(printf '%s\n' "$mine") <<<"$theirs"; }; then
+    agsec_fail confirmation_required "$REPO already holds a store encrypted to keys this Mac does not have (another Mac's backup?). Backing up would replace it, and its own saved key could no longer restore the latest copy. Choose another repo, or re-run with --replace to replace it (the old store stays in the repo's history)." \
+      "agent-secrets backup --repo <owner>/<other-name>" "Back up to a repo of its own"
+  fi
+fi
 
 # The encrypted store + PUBLIC metadata needed to use it. NEVER age.key / recovery.key (private keys).
 copied=0

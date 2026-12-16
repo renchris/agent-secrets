@@ -162,11 +162,12 @@ pubkey	exit	0	printed
 pubkey	exit	1	no public key yet (run setup)
 pubkey	exit	2	usage error
 pubkey	namesonly	a PUBLIC key — safe on stdout/argv/clipboard, unlike every value path
-backup	synopsis	agent-secrets backup [--repo <REPO>] [--yes]
+backup	synopsis	agent-secrets backup [--repo <REPO>] [--yes] [--replace]
 backup	summary	Push your ENCRYPTED store (ciphertext only) to a private GitHub repo — an off-machine second copy.
 backup	desc	Backs up the sops-encrypted secrets.env plus PUBLIC metadata (.sops.yaml recipients, manifest.toml, age.pub, recovery.pub) to a private GitHub repo via gh. The age PRIVATE key is NEVER included, so the backup is useless to anyone without the key you saved in your password manager. If the repo leaks: with post-quantum keys (age1pq1…) the copies stay safe even against a future quantum computer; with classical keys they are safe today, and every commit made under them stays classical, so only rotating a secret at its provider retires an old copy. Creates the private repo on first run (with a confirm; non-interactive runs need --yes), then snapshots on each call, and records the target so doctor can report the second copy. Recover on a new machine with `setup --restore`. stdout: the repo as owner/name.
 backup	flag	--repo <REPO>	the private GitHub repo to back up to, as owner/name (default: <your-login>/agent-secrets-store; saved after first use)
 backup	flag	-y, --yes	skip the create-repo confirmation for automation (also implied by AGENT_SECRETS_UNATTENDED)
+backup	flag	--replace	back up even when the repo already holds a store encrypted to keys this Mac does not have (another Mac's backup); without it backup refuses with exit 2. The replaced store stays in the repo's history
 backup	env	AGENT_SECRETS_BACKUP_REPO	default target repo when --repo is not given and none is saved yet
 backup	example	agent-secrets backup	back up to <your-login>/agent-secrets-store (creates it private on first run)
 backup	example	agent-secrets backup --repo me/secrets-backup	back up to a specific private repo
@@ -174,7 +175,7 @@ backup	reads	~/.config/secrets/{secrets.env,.sops.yaml,manifest.toml,age.pub,rec
 backup	writes	a commit to the private GitHub repo; ~/.config/secrets/backup-repo (the saved target)
 backup	exit	0	backed up (or already up to date)
 backup	exit	1	no store, gh missing or not authenticated, a public repo, couldn't confirm the repo is private or look it up, or push failed
-backup	exit	2	usage error, or creating the repo non-interactively without --yes
+backup	exit	2	usage error, creating the repo non-interactively without --yes, or a repo holding another Mac's store without --replace
 backup	exit	130	canceled at the create-repo confirm (nothing was created)
 backup	namesonly	only ciphertext + public keys leave the Mac; the age private key and every secret value stay put
 rekey	synopsis	agent-secrets rekey [--check | --rollback | --finish]

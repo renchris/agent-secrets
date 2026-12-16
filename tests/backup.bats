@@ -549,3 +549,50 @@ _remote_with_link() {   # <name> <target>
   [ ! -e "$out" ]
   _rm_remote
 }
+
+# Core review F4: every Mac defaults to <login>/agent-secrets-store and mints its own keys. A second Mac's
+# first backup copied its store over the first Mac's, so the first Mac's saved key no longer restored HEAD.
+@test "backup refuses a repo holding another Mac's store (exit 2), and --replace or a known key lets it through (core F4)" {
+  _mk_remote
+  # Mac A: its own store, backed up.
+  setup_store
+  agsec backup --repo me/store --yes >/dev/null
+  local work; work="$(mktemp -d)"; git clone -q "$AGSEC_MOCK_GH_REMOTE" "$work"
+  local a_recips; a_recips="$(sed -n 's/^sops_age__list_[0-9]*__map_recipient=//p' "$work/secrets.env" | sort)"
+  rm -rf "$work"
+  # Mac B: a fresh home with unrelated keys and no saved backup target.
+  rm -rf "$AGENT_SECRETS_HOME"; AGENT_SECRETS_HOME="$(mktemp -d "${TMPDIR:-/tmp}/agsec-test.XXXXXX")"; export AGENT_SECRETS_HOME
+  setup_store
+  run --separate-stderr bash "$REPO_ROOT/bin/agent-secrets" backup --repo me/store --yes
+  [ "$status" -eq 2 ] || { echo "exit $status: $stderr"; return 1; }
+  [ -z "$output" ]
+  [[ "$stderr" == *"keys this Mac does not have"* ]] || { echo "$stderr"; return 1; }
+  [[ "$stderr" == *"--replace"* ]] || return 1
+  [[ "$stderr" != *"AGE-SECRET-KEY"* ]] || return 1
+  [ ! -e "$(agsec_config_dir)/backup-repo" ]
+  work="$(mktemp -d)"; git clone -q "$AGSEC_MOCK_GH_REMOTE" "$work"
+  [ "$(sed -n 's/^sops_age__list_[0-9]*__map_recipient=//p' "$work/secrets.env" | sort)" = "$a_recips" ] \
+    || { echo "Mac A's store was replaced"; return 1; }
+  rm -rf "$work"
+  # A key this Mac still records (a restore's former-primary.pub) explains the difference: no refusal.
+  printf '%s\n' "$a_recips" | head -n 1 >"$(agsec_config_dir)/former-primary.pub"
+  run bash "$REPO_ROOT/bin/agent-secrets" backup --repo me/store --yes
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  # An explicit --replace backs up over a foreign store; the old one stays in history.
+  rm -f "$(agsec_config_dir)/former-primary.pub" "$(agsec_config_dir)/backup-repo"
+  _rm_remote; _mk_remote
+  rm -rf "$AGENT_SECRETS_HOME"; AGENT_SECRETS_HOME="$(mktemp -d "${TMPDIR:-/tmp}/agsec-test.XXXXXX")"; export AGENT_SECRETS_HOME
+  setup_store; agsec backup --repo me/store --yes >/dev/null
+  rm -rf "$AGENT_SECRETS_HOME"; AGENT_SECRETS_HOME="$(mktemp -d "${TMPDIR:-/tmp}/agsec-test.XXXXXX")"; export AGENT_SECRETS_HOME
+  setup_store
+  run bash "$REPO_ROOT/bin/agent-secrets" backup --repo me/store --yes
+  [ "$status" -eq 2 ]
+  run bash "$REPO_ROOT/bin/agent-secrets" backup --repo me/store --yes --replace
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"backed up"* ]] || return 1
+  # Once this Mac has backed up there, the saved target is its own: later runs need no flag.
+  printf 'fake-later' | agsec add LATER_ONE >/dev/null 2>&1
+  run bash "$REPO_ROOT/bin/agent-secrets" backup --yes
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  _rm_remote
+}
