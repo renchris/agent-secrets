@@ -534,3 +534,19 @@ _smoke_fixture() {
   [[ "$output" == *"plaintext leftover"* ]] || { echo "$output"; return 1; }
   [[ "$output" != *"running in another terminal"* ]] || { echo "a stale rekey lock read as running: $output"; return 1; }
 }
+
+# Core review F5: a store encrypted to the primary key alone (a setup that died between the two key mints)
+# had no doctor row, so nothing said the two-key model did not apply.
+@test "doctor flags a store with one recipient (no recovery key), and not a two-key store (core F5)" {
+  setup_store
+  run bash "$REPO_ROOT/bin/agent-secrets" doctor
+  [[ "$output" != *"no recovery key"* ]] || { echo "$output"; return 1; }
+  rm -f "$(agsec_config_dir)/recovery.pub"
+  printf 'fake-one' | agsec add ONE_RECIPIENT >/dev/null 2>&1
+  [ "$(store_recorded_recipients | grep -c .)" -eq 1 ]
+  run bash "$REPO_ROOT/bin/agent-secrets" doctor
+  [[ "$output" == *"recovery key"*"no recovery key"* ]] || { echo "$output"; return 1; }
+  run bash "$REPO_ROOT/bin/agent-secrets" doctor --json
+  printf '%s' "$output" | jq -e '[.checks[] | select(.check=="recovery key" and .status=="attn")] | length == 1' >/dev/null \
+    || { echo "$output"; return 1; }
+}
