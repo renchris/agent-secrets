@@ -495,6 +495,27 @@ _smoke_fixture() {
   [[ "$output" != *"sk-ant-fake-smoke-value"* ]] || return 1
 }
 
+# The skip covers only the designed, unwired state. A settings.json still wired to our helper with no key
+# stored is doctor's core ✗ (Claude Code auth fails), so the weekly smoke alerts on it.
+@test "smoke alerts when the helper is wired but no ANTHROPIC_API_KEY is stored" {
+  _smoke_fixture
+  local bd; bd="$(agsec_bin_dir)"; mkdir -p "$AGENT_SECRETS_HOME/.claude"
+  printf '{"apiKeyHelper":"%s"}\n' "$bd/apiKeyHelper" >"$AGENT_SECRETS_HOME/.claude/settings.json"
+  run agsec smoke
+  [ "$status" -eq 1 ] || { echo "smoke exited $status: $output"; return 1; }
+  [[ "$output" != *"apiKeyHelper (skipped"* ]] || { echo "$output"; return 1; }
+  [[ "$output" == *"wired but no ANTHROPIC_API_KEY stored"* ]] || { echo "$output"; return 1; }
+}
+
+@test "smoke still skips the apiKeyHelper check when settings.json points at a different helper" {
+  _smoke_fixture
+  mkdir -p "$AGENT_SECRETS_HOME/.claude"
+  printf '{"apiKeyHelper":"/usr/local/bin/my-own-helper"}\n' >"$AGENT_SECRETS_HOME/.claude/settings.json"
+  run agsec smoke
+  [ "$status" -eq 0 ] || { echo "smoke exited $status: $output"; return 1; }
+  [[ "$output" == *"apiKeyHelper (skipped: no ANTHROPIC_API_KEY stored)"* ]] || { echo "$output"; return 1; }
+}
+
 # A lock whose pid is alive but started at another time than the lock records was left by a dead owner:
 # it neither hides a plaintext leftover nor reads as a running rekey.
 @test "doctor treats a lock whose pid now belongs to a process started at another time as stale" {
