@@ -456,7 +456,8 @@ _store_manifest_set_fields() {  # NAME FIELD=VALUE...
       if($0 ~ /^name = "/){ nm=$0; sub(/^name = "/,"",nm); sub(/".*/,"",nm); if(nm==target) istarget=1 }
     }
     END{ flush() }
-  ' "$man" >"$tmp" && mv -f "$tmp" "$man"; then
+  ' "$man" >"$tmp" && agsec_commit "$tmp" "$man"; then
+    # agsec_commit, not mv: a manifest.toml symlinked into a dotfiles repo keeps its link and its mode.
     return 0
   fi
   rm -f "$tmp"
