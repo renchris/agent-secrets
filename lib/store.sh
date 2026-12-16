@@ -543,11 +543,16 @@ store_exec() {
 # - bash also starts a background job with SIGINT/SIGQUIT ignored, `trap -` cannot undo that, and an
 #   ignored signal stays ignored across exec, so Ctrl-C would no longer reach the child. perl restores the
 #   defaults and execs in place, so after perl → sops → sh every exec keeps the one pid in $!.
+# - `--prelude SH`: shell text run in the child's `sh -c` AFTER sops has added the store entries and before
+#   the exec. egress_run uses it to put its proxy variables back over a stored entry of the same name.
+#   It must carry no secret value: the `sh -c` string is on argv.
 store_exec_managed() {
+  local prelude=""
+  if [ "${1:-}" = "--prelude" ]; then prelude="${2:-}"; shift 2; fi
   [ "${1:-}" = "--" ] && shift
-  [ "$#" -ge 1 ] || agsec_die "store_exec_managed: usage: store_exec_managed -- <cmd> [args...]"
+  [ "$#" -ge 1 ] || agsec_die "store_exec_managed: usage: store_exec_managed [--prelude SH] -- <cmd> [args...]"
   _store_export_key
-  local cmd; cmd="exec $(_store_shquote "$@")"
+  local cmd; cmd="${prelude}exec $(_store_shquote "$@")"
   # shellcheck disable=SC2016  # $SIG and @ARGV belong to perl
   /usr/bin/perl -e '$SIG{INT} = $SIG{QUIT} = "DEFAULT"; exec { $ARGV[0] } @ARGV or exit 127' \
     sops --config /dev/null exec-env --same-process "$(agsec_store_file)" "$cmd" <&0 &
