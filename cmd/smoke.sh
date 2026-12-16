@@ -2,7 +2,7 @@
 # cmd/smoke.sh — weekly maintenance smoke. Run by the launchd job via `agent-secrets smoke`
 # (a HIDDEN dispatcher verb — routed, but deliberately kept out of help and help --json).
 # Six checks: (1) Keychain read, (2) sops decrypt self-test, (3) apiKeyHelper non-empty (skipped
-# while no ANTHROPIC_API_KEY is stored), (4) wrappers executable, (5) manifest.toml rotate_by scan →
+# while no ANTHROPIC_API_KEY is stored and the helper is unwired), (4) wrappers executable, (5) manifest.toml rotate_by scan →
 # local notification, (6) npm ignore-scripts still set. Any failure → notification. Names-only: never prints a value; every
 # lib call is guarded in a subshell so an unset/absent store reports a failure, never crashes.
 # Exit 0 if all pass, else 1.
@@ -44,9 +44,17 @@ v=""
 # (3) apiKeyHelper returns non-empty (never printed). With no ANTHROPIC_API_KEY stored the helper has
 # nothing to print and is left unwired on purpose (cmd/doctor.sh check_injection), so that designed state
 # is skipped, not alerted on every week. store_has rc 2 (undecryptable) still runs the check: (2) failed.
-akh="$(agsec_bin_dir)/apiKeyHelper"; out=""; key_rc=0
+# A settings.json still wired to our helper with no key stored is doctor's core ✗ (Claude Code auth fails):
+# that state alerts, never skips.
+akh="$(agsec_bin_dir)/apiKeyHelper"; out=""; key_rc=0; wired=""
 _guard store_has ANTHROPIC_API_KEY || key_rc=$?
-if [ -x "$akh" ] && [ "$key_rc" = 1 ]; then agsec_ok "apiKeyHelper (skipped: no ANTHROPIC_API_KEY stored)"
+sj="$(agsec_home)/.claude/settings.json"
+if [ "$key_rc" = 1 ] && agsec_have jq && [ -f "$sj" ] \
+   && [ "$(jq -r '.apiKeyHelper // empty' "$sj" 2>/dev/null || true)" = "$akh" ]; then wired=1; fi
+if [ -n "$wired" ]; then
+  agsec_bad "apiKeyHelper (wired but no ANTHROPIC_API_KEY stored)"
+  notify "agent-secrets smoke" "apiKeyHelper wired but no ANTHROPIC_API_KEY stored — Claude Code auth will fail"; fail=1
+elif [ -x "$akh" ] && [ "$key_rc" = 1 ]; then agsec_ok "apiKeyHelper (skipped: no ANTHROPIC_API_KEY stored)"
 elif [ -x "$akh" ] && _try out "$akh" && [ -n "$out" ]; then agsec_ok "apiKeyHelper"
 else agsec_bad "apiKeyHelper"; notify "agent-secrets smoke" "apiKeyHelper empty/missing"; fail=1; fi
 out=""
