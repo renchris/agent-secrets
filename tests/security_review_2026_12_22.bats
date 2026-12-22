@@ -7,7 +7,7 @@ bats_require_minimum_version 1.5.0
 load test_helper
 
 _repro_gate() {  # FINDING-ID
-  case "$1" in SR-1) return 0 ;; esac   # fixed: always runs
+  case "$1" in SR-1 | SR-2) return 0 ;; esac   # fixed: always runs
   [ -n "${AGSEC_RUN_REVIEW_REPROS:-}" ] || skip "$1 reproduces a review finding; unskip once it is fixed"
 }
 
