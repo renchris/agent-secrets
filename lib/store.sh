@@ -566,6 +566,28 @@ _store_shquote() {
   printf '%s' "${out# }"
 }
 
+# The variables `run` decides itself and the store must never override (SR-1). sops exec-env lays store
+# entries over the environment it was given, so anything passed through that environment loses to a stored
+# entry of the same name. The prelude therefore carries the caller's values as literals in the `sh -c`
+# string (argv: a search path and loopback proxy URLs, never a secret) and re-asserts them after injection,
+# so a stored entry of that name cannot redirect the command or void the bound. `add` takes any name, because
+# its caller chose it; `receive` refuses settings (agsec_name_class).
+# PATH always; the proxy variables only while run's own egress bound is active (AGENT_SECRETS_EGRESS_PROXY
+# set by egress_run): without the bound there is nothing to protect, and a no-egress run stays as it was.
+_store_pin_names() {
+  printf '%s\n' PATH
+  [ -z "${AGENT_SECRETS_EGRESS_PROXY:-}" ] || printf '%s\n' HTTPS_PROXY HTTP_PROXY ALL_PROXY \
+    https_proxy http_proxy all_proxy NO_PROXY no_proxy AGENT_SECRETS_EGRESS_PROXY
+}
+_store_exec_prelude() {
+  local n out=""
+  for n in $(_store_pin_names); do
+    if [ -n "${!n+x}" ]; then out="$out$n=$(_store_shquote "${!n}"); export $n; "
+    else out="${out}unset $n; "; fi
+  done
+  printf '%s' "$out"
+}
+
 # Inject the store into a process env and exec CMD (process-scoped; dies with the process tree).
 # sops exec-env runs its command as one `sh -c` string, so shell-quote argv into a single arg —
 # otherwise flag-like args (e.g. `--resume`) are misparsed as sops's own options. --same-process plus
@@ -575,7 +597,7 @@ store_exec() {
   [ "$#" -ge 1 ] || agsec_die "store_exec: usage: store_exec -- <cmd> [args...]"
   _store_exec_guard "$1"
   _store_export_key
-  local cmd; cmd="exec $(_store_shquote "$@")"
+  local cmd; cmd="$(_store_exec_prelude)exec $(_store_shquote "$@")"
   exec sops --config /dev/null exec-env --same-process "$(agsec_store_file)" "$cmd"
 }
 
@@ -586,17 +608,12 @@ store_exec() {
 # - bash also starts a background job with SIGINT/SIGQUIT ignored, `trap -` cannot undo that, and an
 #   ignored signal stays ignored across exec, so Ctrl-C would no longer reach the child. perl restores the
 #   defaults and execs in place, so after perl → sops → sh every exec keeps the one pid in $!.
-# - `--prelude SH`: shell text run in the child's `sh -c` AFTER sops has added the store entries and before
-#   the exec. egress_run uses it to put its proxy variables back over a stored entry of the same name.
-#   It must carry no secret value: the `sh -c` string is on argv.
 store_exec_managed() {
-  local prelude=""
-  if [ "${1:-}" = "--prelude" ]; then prelude="${2:-}"; shift 2; fi
   [ "${1:-}" = "--" ] && shift
-  [ "$#" -ge 1 ] || agsec_die "store_exec_managed: usage: store_exec_managed [--prelude SH] -- <cmd> [args...]"
+  [ "$#" -ge 1 ] || agsec_die "store_exec_managed: usage: store_exec_managed -- <cmd> [args...]"
   _store_exec_guard "$1"
   _store_export_key
-  local cmd; cmd="${prelude}exec $(_store_shquote "$@")"
+  local cmd; cmd="$(_store_exec_prelude)exec $(_store_shquote "$@")"
   # shellcheck disable=SC2016  # $SIG and @ARGV belong to perl
   /usr/bin/perl -e '$SIG{INT} = $SIG{QUIT} = "DEFAULT"; exec { $ARGV[0] } @ARGV or exit 127' \
     sops --config /dev/null exec-env --same-process "$(agsec_store_file)" "$cmd" <&0 &
