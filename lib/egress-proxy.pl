@@ -164,11 +164,25 @@ sub handle {
   refuse($client, 405, 'Method Not Allowed');   # not a proxy request
 }
 
-while (my $client = $server->accept) {
+# Serve only as long as the `run` that started us. Its EXIT trap reaps us on a normal exit, but a SIGKILL
+# (OOM, kill -9, a crashed terminal) runs no trap, and as a process-group leader we miss the terminal's
+# SIGHUP too, so we would keep serving the allowlist on loopback forever (SR-3). Accept with a 1 s
+# timeout and leave once we are reparented: getppid() changes when the parent dies, on every Unix.
+my $parent = getppid();
+sub parent_gone { return getppid() != $parent; }
+my $listen = IO::Select->new($server);
+until (parent_gone()) {
+  next unless $listen->can_read(1);
+  my $client = $server->accept or next;
   my $pid = fork;
   if (!defined $pid) { close $client; next; }   # fork failed → drop THIS connection, keep the proxy alive
-  next if $pid;            # parent keeps accepting
+  if ($pid) { close $client; next; }            # parent keeps accepting
   $server->close;          # child
   handle($client);
   exit 0;
 }
+# Orphaned: sweep our forked relays with us (the same group the parent's reap would have signalled).
+$server->close;
+$SIG{TERM} = 'IGNORE';
+kill 'TERM', -$$ if getpgrp() == $$;
+exit 0;
