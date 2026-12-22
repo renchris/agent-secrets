@@ -6,9 +6,8 @@
 bats_require_minimum_version 1.5.0
 load test_helper
 
-_repro_gate() {  # FINDING-ID
-  case "$1" in SR-1 | SR-2) return 0 ;; esac   # fixed: always runs
-  [ -n "${AGSEC_RUN_REVIEW_REPROS:-}" ] || skip "$1 reproduces a review finding; unskip once it is fixed"
+_repro_gate() {  # FINDING-ID — every finding is fixed, so each test always runs; re-gate one here if it regresses
+  :
 }
 
 # Plant NAME the way a store written before reserved names were refused holds it: store_add with the
@@ -147,14 +146,20 @@ _proxies() { ps -eo pid=,args= | awk -v a="$1" 'index($0, "egress-proxy.pl") && 
   local allow; allow="$(agsec_config_dir)/egress.allow"
   printf 'localhost\n' >"$allow"
   _noproxy bash "$REPO_ROOT/bin/agent-secrets" run -- sleep 20 </dev/null >/dev/null 2>&1 3>&- &
-  local rp=$! n=0
+  local bg=$! n=0 px rp kids
   while [ -z "$(_proxies "$allow")" ] && [ "$n" -lt 100 ]; do sleep 0.1; n=$((n + 1)); done
-  [ -n "$(_proxies "$allow")" ] || { kill -9 "$rp" 2>/dev/null; skip "the proxy never started here"; }
-  kill -9 "$rp"; wait "$rp" 2>/dev/null || true
+  px="$(_proxies "$allow")"
+  [ -n "$px" ] || { kill -9 "$bg" 2>/dev/null; skip "the proxy never started here"; }
+  # SIGKILL the run itself: the proxy's parent. ($! is the subshell that ran the _noproxy function, which
+  # waits on run rather than becoming it, so killing $! would leave run, and so the proxy, alive.)
+  rp="$(ps -o ppid= -p "$px" | tr -d ' ')"
+  kids="$(ps -eo pid=,ppid= | awk -v p="$rp" '$2 == p {print $1}')"   # run's child (sleep) and the proxy
+  kill -9 "$rp"; wait "$bg" 2>/dev/null || true
   n=0; while [ -n "$(_proxies "$allow")" ] && [ "$n" -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
   local left; left="$(_proxies "$allow")"
-  # Clean up whatever is left before judging, so a failure strands nothing.
+  # Clean up whatever is left before judging, so a failure strands nothing. By PID, never `pkill -f`: a
+  # pattern also matches unrelated shells whose command line happens to contain it.
   [ -z "$left" ] || kill -TERM $(printf -- '-%s ' $left) $left 2>/dev/null || true
-  pkill -f 'sleep 20' 2>/dev/null || true
+  for n in $kids; do [ "$n" = "$px" ] || kill -TERM "$n" 2>/dev/null || true; done
   [ -z "$left" ] || { echo "proxy $left still serving loopback 5 s after its run was SIGKILLed"; return 1; }
 }
