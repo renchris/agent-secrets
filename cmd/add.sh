@@ -24,6 +24,7 @@ done
 case "$name" in
   [A-Za-z_]*[!A-Za-z0-9_]* | [!A-Za-z_]*) agsec_die "invalid name (not shown, in case it is a value) — use letters, digits, underscore (start with a letter/_)" 2;;
 esac
+store_refuse_reserved "$name"   # before the prompt: nobody types a value that would be refused
 agsec_parse_only_exit
 [ -f "$(agsec_store_file)" ] || agsec_die "no store yet — run: agent-secrets setup"
 

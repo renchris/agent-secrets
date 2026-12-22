@@ -106,6 +106,9 @@ case "$name" in
     [ -n "$rename" ] || agsec_die "the envelope's name isn't a valid secret name — re-run with --rename NEW (letters, digits, underscore; start with a letter/_)"
     agsec_die "invalid name '$name' — use letters, digits, underscore (start with a letter/_)";;
 esac
+# Before anything is decrypted: an untrusted envelope must not plant PATH, a proxy variable or
+# NODE_OPTIONS into every later run (SR-1). The name is valid here, so naming it is safe.
+store_refuse_reserved "$name"
 
 # --- secure temps + shred-on-every-exit (design §3.7: value/key never persist) --
 # Register the plaintext/key temps with an EXIT trap up front: a SIGINT or a store_add agsec_die

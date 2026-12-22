@@ -116,7 +116,7 @@ writes, names_only }`. Each `flags[]` entry has `flag` and `description`, plus `
 | Command | Use it to | Key detail |
 |---|---|---|
 | `setup [--headless] [--import-env <NAME>[,<NAME>…]] [--no-discovery]` | onboard a machine (once) | **headless in your session** (auto): real keys, no prompts, nothing secret printed; `--discovery` / `--keychain` / `--restore` are single steps |
-| `add <NAME>` | store/update one secret | value via **STDIN**; `NAME` = `^[A-Za-z_][A-Za-z0-9_]*$` |
+| `add <NAME>` | store/update one secret | value via **STDIN**; `NAME` = `^[A-Za-z_][A-Za-z0-9_]*$`, not a reserved launch variable (`PATH`, `*_PROXY`, `LD_*`, `NODE_OPTIONS`, …: exit 2) |
 | `list [--json]` | see what exists | **names + rotate dates only**, never values (`--format=json` still works, deprecated) |
 | `run [--no-egress] -- <cmd>` | run a tool with secrets | JIT-injected into that process; `--` required; bounds egress to `~/.config/secrets/egress.allow` when set (`--no-egress` opts out) |
 | `doctor [--json] [--gates]` | check health / gate | exit `0` healthy, `1` if any ✗ |

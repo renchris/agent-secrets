@@ -265,11 +265,31 @@ store_init() {
   _store_export_key
 }
 
+# True iff NAME is an environment variable that steers how `run` launches its child rather than a
+# credential (SR-1). sops exec-env lays store entries OVER the environment run builds, so a stored PATH
+# picks the binary, a stored *_PROXY / NO_PROXY voids the egress bound, and NODE_OPTIONS / BASH_ENV /
+# LD_PRELOAD / PYTHONPATH run code in every later child. Case-sensitive, like the environment itself.
+store_name_reserved() {  # NAME
+  case "$1" in
+    PATH | IFS | ENV | BASH_ENV | SHELLOPTS | PS4 | HOME) return 0 ;;
+    *_PROXY | *_proxy) return 0 ;;
+    LD_* | DYLD_* | SOPS_* | AGENT_SECRETS_* | AGSEC_* | NODE_OPTIONS* | PYTHON* | PERL5*) return 0 ;;
+  esac
+  return 1
+}
+# Refuse a reserved NAME (exit 2). Only call with a NAME that already passed the syntax check, so it is
+# a variable name and never a mistyped value: naming it is safe.
+store_refuse_reserved() {  # NAME
+  store_name_reserved "$1" || return 0
+  agsec_die "'$1' is reserved: it controls how 'run' starts its command (the program search path, the egress proxy, or code every child loads), so a stored value would override it. Store the credential under its own name instead." 2
+}
+
 # Upsert NAME with a one-line value from STDIN. Value never touches argv; plaintext is staged
 # only in a 0600 temp under the config dir and shredded. Manifest row appended if absent.
 store_add() {
   local name="${1:?store_add: NAME required}"
   case "$name" in [A-Za-z_]*[!A-Za-z0-9_]* | [!A-Za-z_]*) agsec_die "store_add: invalid name '$name'";; esac
+  store_refuse_reserved "$name"
   agsec_secure_umask
   # A line that ended in CRLF loses its CR (a stored trailing CR breaks any HTTP header it lands in);
   # a value read at EOF with no newline is kept byte for byte.
@@ -524,6 +544,27 @@ _store_shquote() {
   printf '%s' "${out# }"
 }
 
+# The variables `run` decides itself and the store must never override (SR-1). sops exec-env lays store
+# entries over the environment it was given, so anything passed through that environment loses to a stored
+# entry of the same name. The prelude therefore carries the caller's values as literals in the `sh -c`
+# string (argv: a search path and loopback proxy URLs, never a secret) and re-asserts them after injection,
+# so a store written before reserved names were refused cannot redirect the command or void the bound.
+# PATH always; the proxy variables only while run's own egress bound is active (AGENT_SECRETS_EGRESS_PROXY
+# set by egress_run): without the bound there is nothing to protect, and a no-egress run stays as it was.
+_store_pin_names() {
+  printf '%s\n' PATH
+  [ -z "${AGENT_SECRETS_EGRESS_PROXY:-}" ] || printf '%s\n' HTTPS_PROXY HTTP_PROXY ALL_PROXY \
+    https_proxy http_proxy all_proxy NO_PROXY no_proxy AGENT_SECRETS_EGRESS_PROXY
+}
+_store_exec_prelude() {
+  local n out=""
+  for n in $(_store_pin_names); do
+    if [ -n "${!n+x}" ]; then out="$out$n=$(_store_shquote "${!n}"); export $n; "
+    else out="${out}unset $n; "; fi
+  done
+  printf '%s' "$out"
+}
+
 # Inject the store into a process env and exec CMD (process-scoped; dies with the process tree).
 # sops exec-env runs its command as one `sh -c` string, so shell-quote argv into a single arg —
 # otherwise flag-like args (e.g. `--resume`) are misparsed as sops's own options. --same-process plus
@@ -532,7 +573,7 @@ store_exec() {
   [ "${1:-}" = "--" ] && shift
   [ "$#" -ge 1 ] || agsec_die "store_exec: usage: store_exec -- <cmd> [args...]"
   _store_export_key
-  local cmd; cmd="exec $(_store_shquote "$@")"
+  local cmd; cmd="$(_store_exec_prelude)exec $(_store_shquote "$@")"
   exec sops --config /dev/null exec-env --same-process "$(agsec_store_file)" "$cmd"
 }
 
@@ -547,7 +588,7 @@ store_exec_managed() {
   [ "${1:-}" = "--" ] && shift
   [ "$#" -ge 1 ] || agsec_die "store_exec_managed: usage: store_exec_managed -- <cmd> [args...]"
   _store_export_key
-  local cmd; cmd="exec $(_store_shquote "$@")"
+  local cmd; cmd="$(_store_exec_prelude)exec $(_store_shquote "$@")"
   # shellcheck disable=SC2016  # $SIG and @ARGV belong to perl
   /usr/bin/perl -e '$SIG{INT} = $SIG{QUIT} = "DEFAULT"; exec { $ARGV[0] } @ARGV or exit 127' \
     sops --config /dev/null exec-env --same-process "$(agsec_store_file)" "$cmd" <&0 &
