@@ -10,6 +10,14 @@ _store_keycmd_path() {
   if declare -F age_key_cmd_path >/dev/null 2>&1; then age_key_cmd_path
   else printf '%s\n' "$(agsec_config_dir)/age-key-cmd.sh"; fi
 }
+# The caller's own key locators, captured once, before _store_export_key overwrites them for sops (SR-2).
+# A run child gets these back, not the store's: the store key is for the sops process alone. Not exported,
+# and the guard keeps a second source of this file from capturing the values we set ourselves.
+if [ -z "${_STORE_CALLER_SAVED:-}" ]; then
+  _STORE_CALLER_SAVED=1
+  _STORE_CALLER_KEY_FILE_SET="${SOPS_AGE_KEY_FILE+1}" _STORE_CALLER_KEY_FILE="${SOPS_AGE_KEY_FILE-}"
+  _STORE_CALLER_KEY_CMD_SET="${SOPS_AGE_KEY_CMD+1}" _STORE_CALLER_KEY_CMD="${SOPS_AGE_KEY_CMD-}"
+fi
 _store_export_key() {
   SOPS_AGE_KEY_CMD="$(_store_keycmd_path)"; export SOPS_AGE_KEY_CMD
   # Belt-and-suspenders for an unexpectedly-OLD sops (SOPS_AGE_KEY_CMD landed in sops v3.10.0; the
@@ -562,6 +570,12 @@ _store_exec_prelude() {
     if [ -n "${!n+x}" ]; then out="$out$n=$(_store_shquote "${!n}"); export $n; "
     else out="${out}unset $n; "; fi
   done
+  # The store's key locators stop at sops (SR-2): exporting them made every descendant (an install script,
+  # a test runner) able to decrypt the whole store with a bare `sops -d`, and replaced a caller's own
+  # SOPS_AGE_KEY_FILE for an unrelated project. The caller's values, if any, are what the child sees.
+  out="${out}unset SOPS_AGE_KEY_FILE SOPS_AGE_KEY_CMD; "
+  [ -z "${_STORE_CALLER_KEY_FILE_SET:-}" ] || out="${out}SOPS_AGE_KEY_FILE=$(_store_shquote "$_STORE_CALLER_KEY_FILE"); export SOPS_AGE_KEY_FILE; "
+  [ -z "${_STORE_CALLER_KEY_CMD_SET:-}" ] || out="${out}SOPS_AGE_KEY_CMD=$(_store_shquote "$_STORE_CALLER_KEY_CMD"); export SOPS_AGE_KEY_CMD; "
   printf '%s' "$out"
 }
 
