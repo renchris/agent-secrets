@@ -407,22 +407,27 @@ _manifest_rb_edit() {
   # and PRESERVE the user's later edits — a whole-file restore/delete would silently discard their
   # Claude Code config (model/hooks/permissions added after install).
   if [ -n "$marker" ] && [ -f "$p" ] && agsec_have jq; then
-    local tmp orig; tmp="$(mktemp)"
+    # agsec_commit writes through a symlinked settings.json (a dotfile manager's); a bare mv replaced the
+    # link and left the linked file pointing Claude Code at a helper that no longer exists (LC-06).
+    local tmp orig
+    tmp="$(agsec_tmp_sibling "$p")" || { agsec_receipt_bad "could not revert .$marker: $p (cannot create a temp file beside it)"; return 1; }
     # The user's PRE-INSTALL value for this key (null if the tool added it fresh, or no backup exists).
     orig="$(jq -c ".\"$marker\" // null" "$backup" 2>/dev/null || echo null)"
     # RESTORE only for a PRE-EXISTING file (created=false). A tool-created file never has a valid
     # same-install backup for this key; a stale cross-cycle backup must not resurrect a historical value.
     if [ "$created" != true ] && [ "$orig" != null ] && jq --argjson v "$orig" ".\"$marker\" = \$v" "$p" >"$tmp" 2>/dev/null; then
       # The user had their OWN apiKeyHelper before install → RESTORE it, don't delete the key.
-      mv -f "$tmp" "$p"; agsec_receipt "restored pre-install .$marker: $p"; return 0
+      agsec_commit "$tmp" "$p" || { agsec_receipt_bad "could not restore .$marker: $p"; return 1; }
+      agsec_receipt "restored pre-install .$marker: $p"; return 0
     fi
     if jq "del(.\"$marker\")" "$p" >"$tmp" 2>/dev/null; then
       # Tool added the key fresh (no pre-install value) → remove it, preserving the user's other keys.
-      if [ "$created" = true ] && [ "$(tr -d '[:space:]' <"$tmp")" = "{}" ]; then
+      if [ "$created" = true ] && [ ! -L "$p" ] && [ "$(tr -d '[:space:]' <"$tmp")" = "{}" ]; then
         rm -f "$tmp" "$p"; rmdir "$(dirname "$p")" 2>/dev/null || true
         agsec_receipt "removed tool-created (now empty): $p"
       else
-        mv -f "$tmp" "$p"; agsec_receipt "reverted edit (removed .$marker): $p"
+        agsec_commit "$tmp" "$p" || { agsec_receipt_bad "could not revert .$marker: $p"; return 1; }
+        agsec_receipt "reverted edit (removed .$marker): $p"
       fi
       return 0
     fi
