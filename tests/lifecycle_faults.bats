@@ -202,7 +202,7 @@ _full_disk() {  # KB ARGS...
   _usable "after the folder is writable again"
 }
 
-# --- findings (docs/review/store-lifecycle-tests-2026-12-22.md): each fails today, so each is skipped -----
+# --- findings of the 2026-12-22 lifecycle test pass, each fixed: these pin the fixes -----------------------
 
 @test "LC-01: a setup killed while it mints the keys must end, after a re-run, with a recovery key that opens the store" {
   local n
@@ -233,11 +233,12 @@ _full_disk() {  # KB ARGS...
 }
 
 @test "LC-13: add in a read-only store folder must say so, not blame another agent-secrets process" {
-  skip "LC-13: lib/common.sh agsec_lock cannot tell an unwritable folder from a held lock"
   [ "$(id -u)" -ne 0 ] || skip "root ignores file modes"
   _fixture
   chmod 500 "$CFG"
+  local t0=$SECONDS
   run lc_bin add OTHER <<<"$LC_MARK-x"
-  [ "$status" -ne 0 ]
-  [[ "$output" != *"another agent-secrets process"* ]] || return 1
+  [ "$status" -eq 1 ]
+  [ $((SECONDS - t0)) -lt 8 ] || { echo "it waited for a lock nobody holds"; return 1; }
+  [[ "$output" == *"Couldn't write in $CFG"* && "$output" != *"another agent-secrets process"* ]] || { echo "$output"; return 1; }
 }

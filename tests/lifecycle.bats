@@ -180,7 +180,7 @@ _spy_argv() {
   [ -z "$hit" ] || { echo "left behind: $hit"; return 1; }
 }
 
-# --- findings (docs/review/store-lifecycle-tests-2026-12-22.md): each fails today, so each is skipped -----
+# --- findings of the 2026-12-22 lifecycle test pass, each fixed: these pin the fixes -----------------------
 
 @test "LC-02: an add after recovery.pub went missing must not silently drop the saved recovery key from the store" {
   lc_machine_a
