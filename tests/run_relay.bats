@@ -61,8 +61,11 @@ ROWS
 @test "200 connections that reset at once leave the proxy serving" { relay aborts; }
 
 @test "RE-01 a second request on a reused proxy connection is judged by its own host" {
-  finding RE-01
   relay keep_alive
+}
+
+@test "RE-01 one plain-HTTP request passes per connection, whole, and an unclear one is refused" {
+  relay one_request
 }
 
 @test "RE-02 a client that finishes sending still gets the answer" {
