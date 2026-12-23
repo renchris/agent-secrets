@@ -452,7 +452,7 @@ store_received_names() {  # [untyped]
       if (f ~ /^received:/ && !(untyped != "" && f ~ /^received:typed-/)) print order[i] } }' "$man"
 }
 
-# Every launch goes through store_exec or store_exec_managed, and each calls this first: a colleague chose the
+# Every launch goes through store_exec or store_exec_supervised, and each calls this first: a colleague chose the
 # name and value of a received setting (agsec_name_class), and the program would act on it. receive refuses them,
 # so only a store filled before it did (0.1.4 and earlier) holds one. A manifest that cannot be read is refused too.
 _store_exec_guard() {  # CMD
@@ -627,24 +627,19 @@ store_exec() {
   exec sops --config /dev/null exec-env --same-process "$(agsec_store_file)" "$cmd"
 }
 
-# Like store_exec but does NOT replace this process: it starts the child in the background, sets
-# AGSEC_CHILD_PID and returns. Used by egress_run, which must outlive the child to tear down the loopback
-# proxy and to forward signals. The value still enters the child env only, never argv.
-# - `<&0`: without job control bash points a background job's stdin at /dev/null; claude needs the TTY.
-# - bash also starts a background job with SIGINT/SIGQUIT ignored, `trap -` cannot undo that, and an
-#   ignored signal stays ignored across exec, so Ctrl-C would no longer reach the child. perl restores the
-#   defaults and execs in place, so after perl → sops → sh every exec keeps the one pid in $!.
-store_exec_managed() {
+# Like store_exec, but this process becomes lib/run-supervisor.pl, which starts the child and outlives it to
+# stop the egress proxy and to forward signals. The value still enters the child env only, never argv.
+store_exec_supervised() {  # PROXY_PID -- CMD [ARGS...]
+  local proxy="$1"; shift
   [ "${1:-}" = "--" ] && shift
-  [ "$#" -ge 1 ] || agsec_die "store_exec_managed: usage: store_exec_managed -- <cmd> [args...]"
+  [ "$#" -ge 1 ] || agsec_die "store_exec_supervised: usage: store_exec_supervised PROXY_PID -- <cmd> [args...]"
   _store_exec_guard "$1"
+  local cmd lib="${AGENT_SECRETS_LIB:-}"      # the wrappers set only AGENT_SECRETS_ROOT
+  [ -n "$lib" ] || lib="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
   _store_export_key
-  local cmd; cmd="$(_store_exec_prelude)exec $(_store_shquote "$@")"
-  # shellcheck disable=SC2016  # $SIG and @ARGV belong to perl
-  /usr/bin/perl -e '$SIG{INT} = $SIG{QUIT} = "DEFAULT"; exec { $ARGV[0] } @ARGV or exit 127' \
-    sops --config /dev/null exec-env --same-process "$(agsec_store_file)" "$cmd" <&0 &
-  # shellcheck disable=SC2034  # read by egress_run
-  AGSEC_CHILD_PID=$!
+  cmd="$(_store_exec_prelude)exec $(_store_shquote "$@")"
+  exec /usr/bin/perl "$lib/run-supervisor.pl" "$proxy" \
+    sops --config /dev/null exec-env --same-process "$(agsec_store_file)" "$cmd"
 }
 
 # Seed the in-store canary: a plausibly-named honeytoken entry a whole-store sweep grabs.
