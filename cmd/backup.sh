@@ -110,6 +110,15 @@ for f in secrets.env .sops.yaml manifest.toml manifest.toml.tmp age.pub recovery
   fi
 done
 
+# Names the previous backup holds and this store does not: another machine that shares the repo pushed them,
+# and this push replaces the whole file (LC-04). Names only; read before the copy below overwrites it.
+_backup_names_in() { LC_ALL=C sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' "$1" 2>/dev/null | grep -v '^sops_' | LC_ALL=C sort -u; }
+dropped="" dropped_rev=""
+if [ -s "$stage/secrets.env" ] && [ -s "$cfg/secrets.env" ]; then
+  dropped="$(LC_ALL=C comm -23 <(_backup_names_in "$stage/secrets.env") <(_backup_names_in "$cfg/secrets.env") | paste -sd, - | sed 's/,/, /g')"
+  dropped_rev="$(git -C "$stage" rev-parse --short HEAD 2>/dev/null)" || dropped_rev=""
+fi
+
 # The encrypted store + PUBLIC metadata needed to use it. NEVER age.key / recovery.key (private keys).
 copied=0
 # former-primary.pub (public) records that the store was restored with its recovery key, so the primary of
@@ -168,6 +177,7 @@ else
     commit -q -m "backup $(date -u +%Y-%m-%dT%H:%M:%SZ)"
   git -C "$stage" push -q -u origin "HEAD:$branch" 2>/dev/null || agsec_die "push to $REPO failed (check gh auth + repo access)"
   agsec_receipt "encrypted store backed up to $REPO (ciphertext only)"
+  [ -z "$dropped" ] || agsec_receipt_attn "the previous backup held secrets this Mac's store does not: $dropped. They are not in the new backup (another machine may have pushed them); commit ${dropped_rev:-before this one} in $REPO still holds them. Add them here and back up again to keep them in the latest copy."
 fi
 
 # History check, names and counts only: how many commits of the backup still hold a store wrapped to keys
