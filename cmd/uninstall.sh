@@ -26,6 +26,31 @@ _purge_warnings() {  # CONFIG_DIR
   fi
 }
 
+# Remove the tool's own files from the config dir and nothing else: the user may keep files there, and the
+# question names only the store and the keys (LC-08). Globs cover the temp siblings an interrupted command
+# leaves, which can hold plaintext or a key. What stays is named, never silent. rc 1 = something of ours
+# could not be removed. No jq here: the rollback may have removed a vendored one.
+_purge_data() {  # CONFIG_DIR
+  local d="$1" f base rc=0
+  local -a left=()
+  for f in "$d"/* "$d"/.[!.]* "$d"/..?*; do
+    [ -e "$f" ] || [ -L "$f" ] || continue
+    base="${f##*/}"
+    case "$base" in
+      secrets.env | manifest.toml | .sops.yaml | age.key | age.key.legacy | age.pub | recovery.key | recovery.pub) ;;
+      recovery.key.unused* | former-primary.pub | backup-repo | age-key-cmd.sh | egress.allow) ;;
+      .store.lock* | .rekey | .rekey.lock* | .rekey.gone.* | .restore-pending | .restore.?????? | .agsec*) ;;
+      .secrets.env.?????? | .manifest.toml.?????? | .sops.yaml.?????? | .age.key.?????? | .age.key.legacy.??????) ;;
+      .age.pub.?????? | .recovery.pub.?????? | .former-primary.pub.?????? | .backup-repo.?????? | .age-key-cmd.sh.??????) ;;
+      *) left+=("$base"); continue ;;
+    esac
+    rm -rf "$f" || { agsec_receipt_bad "could not remove: $f"; rc=1; }
+  done
+  rmdir "$d" 2>/dev/null || true
+  [ "${#left[@]}" -eq 0 ] || agsec_receipt_attn "kept in $d, not files agent-secrets made: ${left[*]}"
+  return "$rc"
+}
+
 main() {
   local dry=0 arg
   # Reject anything unknown — a mistyped `--dry-run` (e.g. `--dryrun`) must NOT silently fall through to
@@ -55,7 +80,7 @@ main() {
   local purge=0
   if [ "$dry" -eq 1 ]; then
     agsec_plan "(dry-run) would ASK: keep or purge the encrypted store + age keys under $config_dir"
-    agsec_plan "(dry-run) on a real run: answering 'y' → rm -rf $config_dir (store + age keys deleted); 'N'/Enter → keep them (share roster purged from manifest.toml)"
+    agsec_plan "(dry-run) on a real run: answering 'y' → store + age keys under $config_dir deleted (your own files there stay); 'N'/Enter → keep them (share roster purged from manifest.toml)"
     _purge_warnings "$config_dir"
     agsec_plan "This cannot be undone."
   elif agsec_noninteractive; then
@@ -84,10 +109,10 @@ main() {
   if [ "$dry" -eq 1 ]; then manifest_rollback --dry-run || rb=$?; else manifest_rollback || rb=$?; fi
 
   # User DATA: honored by the prompt. KEEP leaves the 0600 age.key fallback so the store stays
-  # decryptable after re-onboarding; PURGE removes the config dir entirely.
+  # decryptable after re-onboarding; PURGE removes every file the tool made there.
   if [ "$purge" -eq 1 ]; then
     agsec_log "purging store + keys: $config_dir"
-    rm -rf "$config_dir"
+    _purge_data "$config_dir" || rb=1
   else
     if [ "$dry" -eq 1 ]; then
       agsec_plan "(dry-run) would purge the colleague-share roster (shared_with/shared_at/direction) from the retained manifest.toml"
