@@ -119,7 +119,7 @@ _as_v013_store() {
   [ "$(lc_value NEW)" = "$LC_MARK-new" ]
 }
 
-# --- findings (docs/review/store-lifecycle-tests-2026-12-22.md): each fails today, so each is skipped -----
+# --- findings of the 2026-12-22 lifecycle test pass, each fixed: these pin the fixes -----------------------
 
 @test "LC-03: purging the only keys that open a pushed backup must say so first" {
   lc_machine_a; lc_remote; lc_setup

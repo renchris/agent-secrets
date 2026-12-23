@@ -572,11 +572,13 @@ agsec_lock_owner_alive() {  # DIR
 # mkdir is the atomic step. The pid comes from a child's PPID because that is right inside a subshell and
 # bash 3.2 has no BASHPID. A lock whose pid stays unreadable for 5 s lost its owner between the mkdir and
 # the pid write. Returns 1 at the timeout, and the caller picks the error message. Time is wall clock, not
-# a poll count, so both bounds stay true on a loaded machine.
+# a poll count, so both bounds stay true on a loaded machine. Returns 1 at once when the folder that would
+# hold the lock is missing or not writable: waiting cannot help, and no other process is to blame (LC-13).
 # shellcheck disable=SC2016  # $PPID belongs to the child sh
 agsec_lock() {  # DIR [TIMEOUT_S=10]
-  local dir="${1:-}" timeout="${2:-10}" pid seen_st no_pid_since="" deadline
+  local dir="${1:-}" timeout="${2:-10}" pid seen_st no_pid_since="" deadline parent=.
   [ -n "$dir" ] || return 1
+  case "$dir" in */*) parent="${dir%/*}"; parent="${parent:-/}" ;; esac
   # SECONDS ticks in whole seconds, so the +1 stops a nonzero timeout from expiring early.
   deadline=$((SECONDS + timeout))
   [ "$timeout" -eq 0 ] || deadline=$((deadline + 1))
@@ -593,6 +595,7 @@ agsec_lock() {  # DIR [TIMEOUT_S=10]
       rm -f "$dir/pid" "$dir/started"; rmdir "$dir" 2>/dev/null || true
       return 1
     fi
+    [ -w "$parent" ] || return 1
     pid="$(cat "$dir/pid" 2>/dev/null)" || pid=""
     seen_st="$(cat "$dir/started" 2>/dev/null)" || seen_st=""
     case "$pid" in
