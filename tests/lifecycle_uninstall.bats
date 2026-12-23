@@ -142,13 +142,37 @@ _as_v013_store() {
 }
 
 @test "LC-05: uninstall must keep an apiKeyHelper and a cleanupPeriodDays the user set after install" {
-  skip "LC-05: lib/manifest.sh _manifest_rb_edit deletes the key without comparing its value with what was written"
-  lc_machine_a; lc_setup
+  local layout sj mf
+  LC_B="$AGENT_SECRETS_HOME"
+  for layout in now before-value; do
+    AGENT_SECRETS_HOME="$(mktemp -d "$BATS_TEST_TMPDIR/home.XXXXXX")"; export AGENT_SECRETS_HOME
+    lc_machine_a; lc_setup
+    printf '%s' "$LC_MARK-1" | lc_bin add ANTHROPIC_API_KEY >/dev/null 2>&1
+    sj="$LC_A/.claude/settings.json"; mf="$LC_A/.local/state/agent-secrets/install-manifest.json"
+    [ "$(jq '[.[] | select(.type == "edit" and has("value"))] | length' "$mf")" -eq 2 ]
+    if [ "$layout" = before-value ]; then jq 'map(del(.value))' "$mf" >"$mf.t"; mv "$mf.t" "$mf"; fi
+    jq '.apiKeyHelper="/opt/mine/helper" | .cleanupPeriodDays=30' "$sj" >"$BATS_TEST_TMPDIR/s" && cp "$BATS_TEST_TMPDIR/s" "$sj"
+    run lc_bin uninstall --dry-run
+    [[ "$output" == *"keep key .apiKeyHelper"* ]] || { echo "$layout: $output"; return 1; }
+    run lc_bin uninstall </dev/null
+    [ "$status" -eq 0 ] || { echo "$layout: $output"; return 1; }
+    [ "$(jq -cS . "$sj")" = '{"apiKeyHelper":"/opt/mine/helper","cleanupPeriodDays":30}' ] || { echo "$layout"; cat "$sj"; return 1; }
+  done
+}
+
+@test "LC-05: an apiKeyHelper the user changed since install wins over the one from before it; the tool's own is reverted to that" {
+  lc_machine_a; mkdir -p "$LC_A/.claude"; local sj="$LC_A/.claude/settings.json"
+  printf '{"apiKeyHelper":"/old/helper"}\n' >"$sj"
+  lc_setup
   printf '%s' "$LC_MARK-1" | lc_bin add ANTHROPIC_API_KEY >/dev/null 2>&1
-  local sj="$LC_A/.claude/settings.json"
-  jq '.apiKeyHelper="/opt/mine/helper" | .cleanupPeriodDays=30' "$sj" >"$BATS_TEST_TMPDIR/s" && cp "$BATS_TEST_TMPDIR/s" "$sj"
+  [ "$(jq -r .apiKeyHelper "$sj")" = "$LC_A/bin/apiKeyHelper" ]
+  cp -R "$LC_A/." "$BATS_TEST_TMPDIR/copy"
   lc_bin uninstall </dev/null >/dev/null 2>&1
-  [ "$(jq -cS . "$sj")" = '{"apiKeyHelper":"/opt/mine/helper","cleanupPeriodDays":30}' ]
+  [ "$(jq -r .apiKeyHelper "$sj")" = /old/helper ]
+  rm -rf "$LC_A"; mkdir "$LC_A"; cp -R "$BATS_TEST_TMPDIR/copy/." "$LC_A"     # the same install, once more
+  printf '{"apiKeyHelper":"/new/helper"}\n' >"$sj"
+  lc_bin uninstall </dev/null >/dev/null 2>&1
+  [ "$(jq -r .apiKeyHelper "$sj")" = /new/helper ]
 }
 
 @test "LC-06: uninstall must revert a symlinked settings.json through the link, not replace the link" {
