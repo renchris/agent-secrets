@@ -28,6 +28,8 @@ egress_state() {
   grep -qE '^[[:space:]]*[^[:space:]#]' "$f" 2>/dev/null || rc=$?
   case "$rc" in 0) echo on ;; 1) echo off ;; *) echo unreadable ;; esac
 }
+# Only the documented 1 opts out; any other value leaves the bound on.
+egress_opted_out() { [ "${AGENT_SECRETS_NO_EGRESS:-}" = 1 ]; }
 egress_enabled() { [ "$(egress_state)" = on ]; }
 
 # Count of real rules (0 if none / no file). Names-only: rules are hostnames, never secrets.
@@ -91,9 +93,13 @@ egress_run() {
   # proxy starts that would only have to be torn down again.
   command -v "$1" >/dev/null 2>&1 || agsec_fail missing_command "Can't run $1: command not found."
   local state; state="$(egress_state)"
-  if [ -n "${AGENT_SECRETS_NO_EGRESS:-}" ] || [ "$state" = off ]; then
+  if egress_opted_out || [ "$state" = off ]; then
     store_exec -- "$@"                       # exec; unchanged behavior when no bound is configured / opted out
   fi
+  case "${AGENT_SECRETS_NO_EGRESS:-}" in
+    ''|0) : ;;
+    *) agsec_warn "egress: AGENT_SECRETS_NO_EGRESS is set but not to 1 — ignoring it; the allowlist stays on" ;;
+  esac
   # A pre-existing HTTPS_PROXY (e.g. a mandated corporate proxy) IS the authoritative egress bound —
   # DEFER to it. Overriding it would route the child AROUND the corporate control (and can brick the
   # agent in exactly the locked-down environment the docs point at).
