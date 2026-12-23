@@ -18,12 +18,17 @@ egress_proxy_script() {
   printf '%s\n' "$lib/egress-proxy.pl"
 }
 
-# True iff an allowlist exists AND carries at least one real rule (non-blank, non-comment).
-egress_enabled() {
-  local f; f="$(egress_allow_file)"
-  [ -f "$f" ] || return 1
-  grep -qE '^[[:space:]]*[^[:space:]#]' "$f" 2>/dev/null
+# off = no allowlist, or one without a rule; on = at least one real rule (non-blank, non-comment);
+# unreadable = something is there but its rules cannot be read (mode, a dangling link, a directory). That is
+# not "no allowlist": the user asked for a bound, so the caller must not go on without one.
+egress_state() {
+  local f rc=0; f="$(egress_allow_file)"
+  if [ ! -e "$f" ] && [ ! -L "$f" ]; then echo off; return 0; fi
+  if [ ! -f "$f" ] || [ ! -r "$f" ]; then echo unreadable; return 0; fi
+  grep -qE '^[[:space:]]*[^[:space:]#]' "$f" 2>/dev/null || rc=$?
+  case "$rc" in 0) echo on ;; 1) echo off ;; *) echo unreadable ;; esac
 }
+egress_enabled() { [ "$(egress_state)" = on ]; }
 
 # Count of real rules (0 if none / no file). Names-only: rules are hostnames, never secrets.
 egress_rule_count() {
@@ -85,7 +90,8 @@ egress_run() {
   # Before any launch, so `run` and both wrappers report a typo'd command the same way, and before a
   # proxy starts that would only have to be torn down again.
   command -v "$1" >/dev/null 2>&1 || agsec_fail missing_command "Can't run $1: command not found."
-  if [ -n "${AGENT_SECRETS_NO_EGRESS:-}" ] || ! egress_enabled; then
+  local state; state="$(egress_state)"
+  if [ -n "${AGENT_SECRETS_NO_EGRESS:-}" ] || [ "$state" = off ]; then
     store_exec -- "$@"                       # exec; unchanged behavior when no bound is configured / opted out
   fi
   # A pre-existing HTTPS_PROXY (e.g. a mandated corporate proxy) IS the authoritative egress bound —
@@ -94,6 +100,9 @@ egress_run() {
   if [ -n "${HTTPS_PROXY:-}${https_proxy:-}" ]; then
     agsec_note "egress: an existing HTTPS_PROXY is set — deferring to it (agent-secrets never overrides a corporate proxy)"
     store_exec -- "$@"
+  fi
+  if [ "$state" = unreadable ]; then
+    agsec_die "egress: $(egress_allow_file) is there but can't be read, so the allowlist can't be applied. Fix or remove that file, or skip the allowlist for one run with AGENT_SECRETS_NO_EGRESS=1."
   fi
   egress_start || store_exec -- "$@"         # start failed (warned) → honest fallback (execs; no proxy to reap)
   export HTTPS_PROXY="http://127.0.0.1:$EGRESS_PORT" HTTP_PROXY="http://127.0.0.1:$EGRESS_PORT" ALL_PROXY="http://127.0.0.1:$EGRESS_PORT"
