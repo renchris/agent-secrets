@@ -113,7 +113,10 @@ then starts a small **CONNECT proxy in core Perl** (`/usr/bin/perl` — always p
 corporate-safe) on a random loopback port and sets the child's `HTTPS_PROXY`/`HTTP_PROXY` so
 proxy-honoring clients can reach **only** allowlisted hosts — everything else gets `403`. It is
 **opt-in**: with no allowlist, `run` behaves exactly as before (no bound is invented behind your back),
-and `--no-egress` (or `AGENT_SECRETS_NO_EGRESS=1`) skips it for a tool that breaks behind a proxy.
+and `--no-egress` (or `AGENT_SECRETS_NO_EGRESS=1`, no other value) skips it for a tool that breaks behind a
+proxy. An existing `HTTPS_PROXY` is deferred to; one set only as `HTTP_PROXY` or `ALL_PROXY` is replaced, with
+a `WARN`. A rule that can never match (a URL, a path, an IPv6 address) is named in a `WARN` and allows nothing.
+Plain HTTP passes one request per connection, so each request is judged by its own host.
 
 **Honest ceiling.** This is a bound, **not a kernel jail.** It constrains clients that honor
 `HTTPS_PROXY` (curl, git, most SDKs); a process that ignores the proxy environment or opens a raw
@@ -122,7 +125,8 @@ allowlist shrinks the easy egress paths, and the canary detects a sweep that tak
 `doctor --gates` reports gate `(e)`: the allowlist (active / rules) plus any system-wide firewall app
 (LuLu / Little Snitch) as a defense-in-depth layer.
 
-**Degradation is fail-open at start, fail-closed after.** If the proxy cannot *start* (`/usr/bin/perl`
+**Degradation is fail-open at start, fail-closed after.** An `egress.allow` that exists but cannot be read
+stops `run`: it is a request for a bound whose rules are unknown. If the proxy cannot *start* (`/usr/bin/perl`
 missing, a loopback bind failure), `run` prints a `WARN` to stderr and runs the child **without** the
 bound rather than refusing to run — deliberate: the allowlist is a bound, not an availability gate, and
 an agent mid-task should not be bricked by a degraded environment. Once started, a proxy that dies
