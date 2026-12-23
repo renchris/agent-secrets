@@ -14,6 +14,7 @@ use strict;
 use warnings;
 use IO::Socket::INET;
 use IO::Select;
+use Errno;
 
 my ($portfile, $allowfile) = @ARGV;
 die "usage: egress-proxy.pl <portfile> <allowfile>\n" unless defined $portfile && defined $allowfile;
@@ -71,26 +72,35 @@ sub host_allowed {
 
 sub refuse { my ($c, $code, $msg) = @_; print $c "HTTP/1.1 $code $msg\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"; }
 
+# Copy bytes both ways until one side ends, then deliver what it had already sent. Each direction has its own
+# buffer and neither socket ever blocks: a write that waited for one peer would stop this process reading
+# from it, and two ends that both send before they read would wait for each other for good.
+use constant RELAY_BUF => 262144;   # per direction; a full buffer stops the reads that fill it
 sub relay {
-  my ($a, $b) = @_;
-  my $sel = IO::Select->new($a, $b);
-  OUTER: while (my @ready = $sel->can_read) {
-    for my $s (@ready) {
-      my $other = ($s == $a) ? $b : $a;
-      my $n = sysread($s, my $buf, 65536);
-      last OUTER if !defined $n || $n == 0;
-      my $off = 0;
-      while ($off < $n) {
-        my $w = syswrite($other, $buf, $n - $off, $off);
-        last OUTER if !defined $w;
-        $off += $w;
+  my ($client, $remote) = @_;
+  $_->blocking(0) for $client, $remote;
+  my @dir = ({ from => $client, to => $remote, buf => '' }, { from => $remote, to => $client, buf => '' });
+  until (grep { $_->{ended} && $_->{buf} eq '' } @dir) {
+    my $rd = IO::Select->new(map { $_->{from} } grep { !$_->{ended} && length($_->{buf}) < RELAY_BUF } @dir);
+    my $wr = IO::Select->new(map { $_->{to} } grep { length $_->{buf} } @dir);
+    my ($r, $w) = IO::Select->select($rd, $wr);
+    for my $d (@dir) {
+      if (grep { $_ == $d->{to} } @{ $w || [] }) {
+        my $n = syswrite($d->{to}, $d->{buf});
+        if (defined $n) { substr($d->{buf}, 0, $n, ''); }
+        elsif (!_again()) { ($d->{ended}, $d->{buf}) = (1, ''); }   # nobody left to deliver to
+      }
+      if (grep { $_ == $d->{from} } @{ $r || [] }) {
+        my $n = sysread($d->{from}, $d->{buf}, 65536, length $d->{buf});
+        $d->{ended} = 1 if defined $n ? $n == 0 : !_again();
       }
     }
   }
-  close $a; close $b;
+  close $client; close $remote;
 }
+sub _again { return $!{EAGAIN} || $!{EWOULDBLOCK} || $!{EINTR}; }
 
-# Write ALL of $data to $sock (syswrite may short-write), matching relay()'s write loop.
+# Write ALL of $data to $sock (syswrite may short-write).
 sub _write_all {
   my ($sock, $data) = @_;
   my ($off, $len) = (0, length $data);
