@@ -195,7 +195,6 @@ _spy_argv() {
 }
 
 @test "LC-04: a backup from one machine must not silently drop a secret the other machine backed up" {
-  skip "LC-04: cmd/backup.sh copies secrets.env over the clone without comparing names"
   lc_machine_a; lc_machine_b; lc_remote
   lc_setup
   printf '%s' "$LC_MARK-1" | lc_bin add SHARED >/dev/null 2>&1
@@ -209,8 +208,18 @@ _spy_argv() {
   lc_on "$LC_A"
   printf '%s' "$LC_MARK-a" | lc_bin add ONLY_ON_A >/dev/null 2>&1
   run lc_bin backup --repo me/store --yes
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  # Named, alone, with the commit that still holds it; and that commit does.
+  [[ "$output" == *"this Mac's store does not: ONLY_ON_B."* ]] || { echo "$output"; return 1; }
+  local rev; rev="$(sed -n 's/.*; commit \([0-9a-f]*\) in me\/store still holds them.*/\1/p' <<<"$output")"
   lc_clone "$BATS_TEST_TMPDIR/clone"
-  lc_names_in "$BATS_TEST_TMPDIR/clone/secrets.env" | grep -qx ONLY_ON_B || [[ "$output" == *ONLY_ON_B* ]] || return 1
+  git -C "$BATS_TEST_TMPDIR/clone" show "$rev:secrets.env" >"$BATS_TEST_TMPDIR/prev.env"
+  lc_names_in "$BATS_TEST_TMPDIR/prev.env" | grep -qx ONLY_ON_B
+  # A backup that drops nothing says nothing about it.
+  printf '%s' "$LC_MARK-b" | lc_bin add ONLY_ON_B >/dev/null 2>&1
+  run lc_bin backup --repo me/store --yes
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"store does not"* ]] || { echo "$output"; return 1; }
 }
 
 @test "LC-10: add must refuse a value holding a NUL byte instead of storing it changed" {
