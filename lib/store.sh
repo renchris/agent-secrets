@@ -279,16 +279,24 @@ store_add() {
   local name="${1:?store_add: NAME required}"
   case "$name" in [A-Za-z_]*[!A-Za-z0-9_]* | [!A-Za-z_]*) agsec_die "store_add: invalid name '$name'";; esac
   agsec_secure_umask
-  # A line that ended in CRLF loses its CR (a stored trailing CR breaks any HTTP header it lands in);
-  # a value read at EOF with no newline is kept byte for byte.
-  local value=""; if IFS= read -r value; then value="${value%$'\r'}"; fi
-  # Fail CLOSED on a multi-line value: a second line means the caller piped a multi-line/file secret to
-  # `add`, which stores only the first line — a silent truncation reported as success. The extra line
-  # lands in a shell var exactly as `value` already does (no new exposure) and is never printed.
-  if IFS= read -r _rest || [ -n "${_rest:-}" ]; then
-    unset value _rest
-    agsec_die "add takes a SINGLE-LINE value (received more than one line). Multi-line secrets travel via share/receive; a single-line value is what 'run' can inject as an env var." 2
-  fi
+  # perl reads the value because bash's read drops NUL bytes silently, which stored a shortened value as if
+  # it were whole (LC-10). The value goes from perl's pipe into this variable, never argv; it is one line, so
+  # $(…) strips nothing from it. A line that ended in CRLF loses its CR (a stored trailing CR breaks any HTTP
+  # header it lands in); a value read at EOF with no newline is kept byte for byte.
+  # Fail CLOSED on a multi-line value too: storing only its first line would be a silent truncation. perl
+  # stops at the second line, so an endless input is refused, not read.
+  local value="" vrc=0
+  # shellcheck disable=SC2016  # $l belongs to perl
+  value="$(/usr/bin/perl -e 'binmode STDIN; binmode STDOUT; my $l = <STDIN>; exit 0 unless defined $l;
+    exit 3 if defined(getc STDIN); exit 4 if $l =~ /\0/; $l =~ s/\r?\n\z//; print $l' 2>/dev/null)" || vrc=$?
+  case "$vrc" in
+    0) ;;
+    3) unset value
+       agsec_die "add takes a SINGLE-LINE value (received more than one line). Multi-line secrets travel via share/receive; a single-line value is what 'run' can inject as an env var." 2 ;;
+    4) unset value
+       agsec_die "add cannot store a value containing a NUL byte: an environment variable cannot hold one, so the value would be stored changed. Nothing was stored." 2 ;;
+    *) unset value; agsec_die "store_add: could not read the value from stdin (perl exit $vrc). Nothing was stored." ;;
+  esac
   # Fail CLOSED on the two characters `\n`: sops's dotenv parser turns them into a real newline, and dotenv
   # has no escape for them, so the value would be stored changed (a multi-line value) and still reported as
   # stored. Measured on sops 3.13.2: no other backslash sequence is rewritten.

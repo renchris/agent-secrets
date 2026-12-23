@@ -227,12 +227,31 @@ _spy_argv() {
 }
 
 @test "LC-10: add must refuse a value holding a NUL byte instead of storing it changed" {
-  skip "LC-10: lib/store.sh store_add reads with the read builtin, which drops NUL bytes silently"
   lc_machine_a; lc_setup
   run bash -c "printf 'lcmade\0up' | bash '$REPO_ROOT/bin/agent-secrets' add WITH_NUL"
-  [ "$status" -ne 0 ]
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"NUL byte"* && "$output" != *lcmade* ]] || { echo "$output"; return 1; }
   run lc_bin list
   [[ "$output" != *WITH_NUL* ]] || return 1
+}
+
+@test "LC-10: reading through perl keeps every other byte, strips one CRLF, and refuses endless or two-line input" {
+  lc_machine_a; lc_setup
+  local i
+  # Every byte but NUL, LF and the backslash (which has its own rule), with no newline at the end.
+  /usr/bin/perl -e 'binmode STDOUT; print map { chr } grep { $_ != 10 && $_ != 92 } 1..255' >"$BATS_TEST_TMPDIR/bytes"
+  lc_bin add BYTES <"$BATS_TEST_TMPDIR/bytes" >/dev/null 2>&1
+  lc_child_value BYTES "$BATS_TEST_TMPDIR/got"
+  cmp "$BATS_TEST_TMPDIR/bytes" "$BATS_TEST_TMPDIR/got"
+  printf 'abc\r\n' | lc_bin add CRLF >/dev/null 2>&1;  [ "$(lc_value CRLF)" = abc ]
+  printf 'abc\r' | lc_bin add CR >/dev/null 2>&1;      [ "$(lc_value CR)" = $'abc\r' ]
+  printf 'abc\n' | lc_bin add LF >/dev/null 2>&1;      [ "$(lc_value LF)" = abc ]
+  for i in 'a\nb' 'a\n\n' '\nb' 'a\nb\0'; do
+    run bash -c "printf '$i' | bash '$REPO_ROOT/bin/agent-secrets' add TWO"
+    [ "$status" -eq 2 ]; [[ "$output" == *"SINGLE-LINE"* ]] || { echo "$i: $output"; return 1; }
+  done
+  run bash -c "yes | bash '$REPO_ROOT/bin/agent-secrets' add ENDLESS"
+  [ "$status" -eq 2 ]
 }
 
 @test "LC-11: add's multi-line refusal must not send the user to share/receive, which refuse multi-line values too" {
