@@ -91,7 +91,9 @@ egress_run() {
   [ "$#" -ge 1 ] || agsec_die "egress_run: usage: egress_run -- <cmd> [args...]"
   # Before any launch, so `run` and both wrappers report a typo'd command the same way, and before a
   # proxy starts that would only have to be torn down again.
-  command -v "$1" >/dev/null 2>&1 || agsec_fail missing_command "Can't run $1: command not found."
+  # type -P, not command -v: that also accepts builtins, keywords and this script's own functions, none of
+  # which the child's exec can start.
+  type -P "$1" >/dev/null 2>&1 || agsec_fail missing_command "Can't run $1: command not found."
   local state; state="$(egress_state)"
   if egress_opted_out || [ "$state" = off ]; then
     store_exec -- "$@"                       # exec; unchanged behavior when no bound is configured / opted out

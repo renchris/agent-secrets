@@ -308,8 +308,11 @@ SH
 }
 
 @test "RE-14 a shell word that is not a program is refused like any missing command" {
-  finding RE-14
   run_store
-  run rn -- shopt
-  [ "$status" -eq 2 ] || { echo "exit $status: $output"; return 1; }
+  local w
+  printf 'x\n' >"$T/not-executable"
+  for w in shopt if egress_run "$T/not-executable" "$T"; do
+    run rn -- "$w"
+    [ "$status" -eq 2 ] && [[ "$output" == *"command not found"* ]] || { echo "$w: exit $status: $output"; return 1; }
+  done
 }
