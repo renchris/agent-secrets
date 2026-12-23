@@ -227,7 +227,6 @@ _as_v013_store() {
 }
 
 @test "LC-09: uninstall must not leave wrappers on PATH that point into the tool folder it just removed" {
-  skip "LC-09: lib/manifest.sh restores a backed-up link to the first install's bin, then removes that folder"
   lc_machine_a
   # The released copy sets up first, then the same user runs setup from a checkout.
   local inst="$LC_A/.agent-secrets"; mkdir -p "$inst"
@@ -236,8 +235,15 @@ _as_v013_store() {
     # shellcheck source=/dev/null
     . "$inst/lib/common.sh"; . "$inst/lib/manifest.sh"; manifest_init; manifest_record_file "$inst" ) >/dev/null
   bash "$inst/bin/agent-secrets" setup --headless --no-discovery </dev/null >/dev/null 2>&1
+  # The user's own link, there before either install, must still come back.
+  rm "$LC_A/bin/cursor-agent"; mkdir "$LC_A/mine"; echo x >"$LC_A/mine/cursor"; ln -s "$LC_A/mine/cursor" "$LC_A/bin/cursor-agent"
   lc_setup
-  lc_bin uninstall </dev/null >/dev/null 2>&1
+  [ "$(readlink "$LC_A/.local/state/agent-secrets/wrapper-claude-agent.bak")" = "$inst/bin/claude-agent" ]
+  run lc_bin uninstall --dry-run
+  [[ "$output" == *"(dry-run) not restored: $LC_A/bin/claude-agent"* ]] || { echo "$output"; return 1; }
+  run lc_bin uninstall </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   [ ! -e "$inst" ]
-  if [ -d "$LC_A/bin" ]; then _no_dangling "$LC_A/bin"; fi
+  [ "$(ls "$LC_A/bin")" = cursor-agent ] || { ls -l "$LC_A/bin"; return 1; }
+  [ "$(readlink "$LC_A/bin/cursor-agent")" = "$LC_A/mine/cursor" ]
 }
