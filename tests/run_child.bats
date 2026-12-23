@@ -284,14 +284,34 @@ SH
   kill -0 "$BG" 2>/dev/null || { RC=0; wait "$BG" || RC=$?; echo "the child was killed after its reload (exit $RC)"; return 1; }
 }
 
-@test "RE-12 a child that stops itself hands the terminal back" {
-  finding RE-12
+@test "RE-12 a child that stops itself hands the terminal back, each time, and ends with its own code" {
   run_store
   local mode
   for mode in off on; do
     bound "$mode"
-    run lab tty expect:ready stopped fg -- "${RUN[@]}" sh -c 'echo ready; kill -STOP $$; exit 5'
-    [[ "$output" == *"[stopped]"*"EXIT 5" ]] || { echo "bound $mode: $output"; return 1; }
+    run lab tty expect:ready stopped fg expect:again stopped fg -- "${RUN[@]}" sh -c 'echo ready; kill -STOP $$; echo again; kill -STOP $$; exit 5'
+    [[ "$output" == *"ready"*"[stopped]"*"again"*"[stopped]"*"EXIT 5" ]] || { echo "bound $mode: $output"; return 1; }
+  done
+  until_ok 10 no_proxies
+}
+
+@test "RE-12 a bounded run stopped with its child is continued by CONT to run alone" {
+  run_store; bound on
+  start "${RUN[@]}" sh -c 'echo $$ >"$0/kill-me"; : >"$0/ready"; kill -STOP $$; exit 6' "$T"
+  _stopped() { [[ "$(ps -o stat= -p "$1")" == T* ]]; }
+  until_ok 30 test -f "$T/ready"; until_ok 10 _stopped "$BG"
+  kill -CONT "$BG"; finish "$BG" 10
+  [ "$RC" -eq 6 ]
+  until_ok 10 no_proxies
+}
+
+@test "RE-12 a signal the caller ignores stays ignored in a bounded child, as in an unbounded one" {
+  run_store
+  local mode
+  for mode in off on; do
+    bound "$mode"
+    run bash -c 'trap "" HUP; exec "$@"' sh "${RUN[@]}" sh -c 'kill -HUP $$; echo survived'
+    [ "$status" -eq 0 ] && [[ "$output" == *survived* ]] || { echo "bound $mode: $status $output"; return 1; }
   done
 }
 
