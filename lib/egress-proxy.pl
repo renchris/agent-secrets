@@ -53,10 +53,12 @@ sub load_rules {
 # AND the port matches: a rule WITH a `:port` constrains to that port; a rule without one allows any port.
 sub host_allowed {
   my ($host, $port) = @_;
+  return 0 if $host eq '';     # a target of `.` names nothing
   $host = lc $host;
   for my $r (load_rules()) {
     my ($rh, $rp);
     if ($r =~ /^(.+):(\d+)$/) { ($rh, $rp) = ($1, $2); } else { ($rh, $rp) = ($r, undef); }
+    $rh =~ s/\.\z//;                # `host.` is the fully spelled form of `host`
     my $host_ok;
     if ($rh =~ /^\*\.(.+)$/) {
       my $suf = $1;
@@ -262,6 +264,7 @@ sub handle {
   # HTTPS tunnel: CONNECT host:port HTTP/x
   if ($line =~ m{^CONNECT\s+([^:\s]+):(\d+)\s+HTTP/}i) {
     my ($host, $rport) = ($1, $2);
+    $host =~ s/\.\z//;               # judged AND dialed without it, so it reaches only the host a rule names
     return refuse($client, 403, 'Forbidden') unless host_allowed($host, $rport);
     my $remote = IO::Socket::INET->new(PeerAddr => $host, PeerPort => $rport, Proto => 'tcp', Timeout => 10)
       or return refuse($client, 502, 'Bad Gateway');
@@ -273,6 +276,7 @@ sub handle {
   # Plain HTTP proxy: METHOD http://host[:port]/path HTTP/x  (rewritten to origin-form upstream)
   if ($line =~ m{^(\S+)\s+http://([^/:\s]+)(?::(\d+))?(\S*)\s+HTTP/(\S+)}i) {
     my ($method, $host, $hport, $path, $ver) = ($1, $2, ($3 || 80), ($4 || '/'), $5);
+    $host =~ s/\.\z//;
     return refuse($client, 403, 'Forbidden') unless host_allowed($host, $hport);
     # The headers are everything after the request line. $rest may hold the start of the body, or all of it and
     # the start of another request, so it goes through the body filter like everything read later.
