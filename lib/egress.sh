@@ -111,8 +111,8 @@ egress_refuse_self() {  # WRAPPER_FILE CMD
 
 # The single entry point for `run` and the wrappers: inject secrets AND, when an allowlist is configured
 # (and not opted out via AGENT_SECRETS_NO_EGRESS), route the child's HTTP(S) through the loopback bound.
-# Execs (process-replace) when there is no proxy to tear down; otherwise stays alive to reap the proxy
-# and forwards the child's exit code.  Usage: egress_run -- <cmd> [args...]
+# Execs (process-replace) when there is no proxy to tear down; otherwise becomes the supervisor, which
+# forwards signals, reaps the proxy and exits with the child's code.  Usage: egress_run -- <cmd> [args...]
 egress_run() {
   [ "${1:-}" = "--" ] && shift
   [ "$#" -ge 1 ] || agsec_die "egress_run: usage: egress_run -- <cmd> [args...]"
@@ -158,39 +158,6 @@ egress_run() {
     agsec_warn "egress: these rules in $(egress_allow_file) can never match, so they allow nothing: ${bad//$'\n'/, } — write a rule as host, host:port or *.suffix"
   fi
   agsec_note "egress allowlist active (proxy 127.0.0.1:$EGRESS_PORT; $(egress_rule_count) rule(s)) — non-allowlisted hosts refused"
-  # EXIT stays the reap backstop. TERM and HUP are forwarded to the child; INT is not, because the
-  # terminal already sent it to the whole foreground process group and a second INT makes TUIs like
-  # claude quit. The trapped INT only stops this shell from dying under its child.
-  AGSEC_CHILD_PID=""; _EGRESS_FWD_AT=""
-  trap '_egress_reap' EXIT
-  trap '_egress_forward TERM' TERM
-  trap '_egress_forward HUP' HUP
-  trap ':' INT
-  store_exec_managed -- "$@"
-  local pid="$AGSEC_CHILD_PID" rc=0
-  # A trapped signal interrupts `wait`, so loop while the child lives. Once a signal was forwarded, poll
-  # instead, so a child that ignores it is killed after 10 s rather than waited on forever.
-  while kill -0 "$pid" 2>/dev/null; do
-    if [ -z "$_EGRESS_FWD_AT" ]; then
-      wait "$pid" 2>/dev/null || true
-    elif [ $((SECONDS - _EGRESS_FWD_AT)) -ge 10 ]; then
-      kill -KILL "$pid" 2>/dev/null || true
-      sleep 0.1
-    else
-      sleep 0.1
-    fi
-  done
-  # bash keeps a reaped child's status, so this reads its real exit code (128+n for a signal death).
-  wait "$pid" 2>/dev/null || rc=$?
-  _egress_reap
-  exit "$rc"
-}
-
-# Before the child exists there is nothing to forward to, so the signal ends this shell (EXIT reaps).
-_egress_forward() {  # SIG
-  if [ -z "${AGSEC_CHILD_PID:-}" ]; then
-    case "$1" in HUP) exit 129 ;; *) exit 143 ;; esac
-  fi
-  kill -s "$1" "$AGSEC_CHILD_PID" 2>/dev/null || true
-  [ -n "${_EGRESS_FWD_AT:-}" ] || _EGRESS_FWD_AT=$SECONDS
+  trap '_egress_reap' EXIT                   # until the supervisor takes over; the exec drops this trap
+  store_exec_supervised "$EGRESS_PROXY_PID" -- "$@"
 }
