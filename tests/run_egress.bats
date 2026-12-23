@@ -1,0 +1,174 @@
+#!/usr/bin/env bats
+# tests/run_egress.bats — the outbound allowlist over the life of a `run`: whose proxy, for how long, and
+# what the child can reach when the proxy, the rules or the proxy variables change underneath it.
+load test_helper
+load run_helper
+
+@test "two runs at once have their own proxies, and one ending leaves the other's working" {
+  run_store; fetcher; serve up; bound on
+  cat >"$T/child" <<'SH'
+#!/bin/sh
+printf '%s\n' "$HTTPS_PROXY" >"$2/$1.url"
+until [ -f "$2/$1.go" ]; do sleep 0.05; done
+"$2/fetch" "$3" >"$2/$1.got"
+SH
+  chmod +x "$T/child"
+  start "${RUN[@]}" "$T/child" a "$T" "http://127.0.0.1:$PORT/"; local a=$BG
+  start "${RUN[@]}" "$T/child" b "$T" "http://127.0.0.1:$PORT/"; local b=$BG
+  until_ok 30 test -s "$T/a.url"; until_ok 30 test -s "$T/b.url"
+  [ "$(cat "$T/a.url")" != "$(cat "$T/b.url")" ]
+  [ "$(proxies | wc -l)" -eq 2 ]
+  : >"$T/a.go"; finish "$a" 30; [ "$RC" -eq 0 ]
+  [ "$(cat "$T/a.got")" = from:up ]
+  [ "$(proxies | wc -l)" -eq 1 ]                       # a took its own proxy with it, and only that one
+  : >"$T/b.go"; finish "$b" 30; [ "$RC" -eq 0 ]
+  [ "$(cat "$T/b.got")" = from:up ] || { echo "b got: $(cat "$T/b.got")"; return 1; }
+  until_ok 10 no_proxies
+}
+
+@test "a run inside a run stays behind the outer proxy and does not take it down" {
+  run_store; fetcher; serve up; bound on "127.0.0.1:$PORT"
+  cat >"$T/outer" <<'SH'
+#!/bin/sh
+url="$1"; shift                       # the rest is the inner run
+"$@" sh -c 'echo "inner=$HTTPS_PROXY"; "$0/fetch" http://127.0.0.1:1/' "${0%/*}"
+echo "outer=$HTTPS_PROXY"; "${0%/*}/fetch" "$url"
+SH
+  chmod +x "$T/outer"
+  run rn -- "$T/outer" "http://127.0.0.1:$PORT/" "${RUN[@]}"
+  [ "$status" -eq 0 ]
+  local in out
+  in="$(sed -n 's/^inner=//p' <<<"$output")"; out="$(sed -n 's/^outer=//p' <<<"$output")"
+  [ -n "$in" ] && [ "$in" = "$out" ] || { echo "$output"; return 1; }
+  [[ "$output" == *"HTTP 403"* ]] || { echo "$output"; return 1; }    # the inner child was bounded
+  [[ "$output" == *"from:up"* ]] || { echo "$output"; return 1; }     # and the proxy outlived it
+}
+
+@test "a proxy that dies mid-run cuts the child off; nothing goes out directly" {
+  run_store; fetcher; serve up; bound on
+  # shellcheck disable=SC2016
+  start "${RUN[@]}" sh -c '"$0/fetch" "$1" >"$0/before"; : >"$0/ready"
+    until [ -f "$0/go" ]; do sleep 0.05; done
+    "$0/fetch" "$1" >"$0/after"; exit 9' "$T" "http://127.0.0.1:$PORT/"
+  until_ok 30 test -f "$T/ready"
+  [ "$(cat "$T/before")" = from:up ]
+  kill -KILL "$(proxies)"; until_ok 10 no_proxies
+  : >"$T/go"; finish "$BG" 30
+  [ "$RC" -eq 9 ]                                              # and the child's own exit code still counts
+  [[ "$(cat "$T/after")" == ERR* ]] || { cat "$T/after"; return 1; }
+  [ "$(wc -l <"$T/hits")" -eq 1 ]
+}
+
+@test "an allowlist edited mid-run applies to the next connection; deleting it allows nothing" {
+  run_store; fetcher; serve up; bound on other.invalid
+  cat >"$T/child" <<'SH'
+#!/bin/sh
+for step in 1 2 3 4; do
+  until [ -f "$1/go$step" ]; do sleep 0.05; done
+  "$1/fetch" "$2" >"$1/tmp"; mv "$1/tmp" "$1/got$step"
+done
+SH
+  chmod +x "$T/child"
+  start "${RUN[@]}" "$T/child" "$T" "http://127.0.0.1:$PORT/"
+  _step() { : >"$T/go$1"; until_ok 30 test -f "$T/got$1" && [ "$(cat "$T/got$1")" = "$2" ] || { echo "step $1: $(cat "$T/got$1")"; return 1; }; }
+  _step 1 "HTTP 403"
+  printf '127.0.0.1\n' >>"$ALLOW"; _step 2 from:up
+  printf 'other.invalid\n' >"$ALLOW.new"; mv "$ALLOW.new" "$ALLOW"; _step 3 "HTTP 403"   # an editor's save
+  rm "$ALLOW"; _step 4 "HTTP 403"
+  finish "$BG" 30; [ "$RC" -eq 0 ]
+}
+
+@test "the caller's NO_PROXY and no_proxy cannot exempt a host from the bound" {
+  run_store; serve up; bound on other.invalid
+  # shellcheck disable=SC2016
+  run env NO_PROXY='*' no_proxy='*' python3 "$REPO_ROOT/tests/run_egress_lab.py" bound 40 "${RUN[@]}" \
+    sh -c 'echo "[$NO_PROXY][$no_proxy]"; for v in HTTPS_PROXY https_proxy HTTP_PROXY http_proxy ALL_PROXY all_proxy; do printenv "$v"; done | sort -u'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"[127.0.0.1,localhost][127.0.0.1,localhost]"* ]] || { echo "$output"; return 1; }
+  [ "$(grep -c '^http://127\.0\.0\.1:[0-9]*$' <<<"$output")" -eq 1 ] || { echo "$output"; return 1; }
+}
+
+@test "a lower-case https_proxy is deferred to with a notice, not silently" {
+  run_store; bound on
+  # shellcheck disable=SC2016
+  run env https_proxy=http://corp.invalid:3128 python3 "$REPO_ROOT/tests/run_egress_lab.py" bound 40 "${RUN[@]}" \
+    sh -c 'echo "child:$https_proxy:$HTTPS_PROXY"'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"child:http://corp.invalid:3128:"* ]] || { echo "$output"; return 1; }
+  [[ "$output" == *"deferring to it"* ]] || { echo "no notice: $output"; return 1; }
+}
+
+@test "a proxy that cannot start is a warning, not a silent run without the bound" {
+  run_store; bound on
+  run env TMPDIR="$T/no-such-dir" python3 "$REPO_ROOT/tests/run_egress_lab.py" bound 40 "${RUN[@]}" sh -c 'exit 6'
+  [ "$status" -eq 6 ]
+  [[ "$output" == *"running WITHOUT the allowlist"* ]] || { echo "$output"; return 1; }
+}
+
+@test "the proxy process never holds a stored secret" {
+  run_store; bound on
+  printf 'made-up-proxyleak-1' | store_add MADE_UP_KEY 2>/dev/null
+  # shellcheck disable=SC2016
+  start "${RUN[@]}" sh -c '[ "$MADE_UP_KEY" = made-up-proxyleak-1 ] && : >"$0/ready"; exec sleep 30' "$T"
+  until_ok 30 test -f "$T/ready"
+  local p env; p="$(proxies)"; [ -n "$p" ]
+  env="$(if [ -r "/proc/$p/environ" ]; then tr '\0' '\n' <"/proc/$p/environ"; else ps eww -p "$p"; fi)"
+  [ -n "$env" ]
+  [[ "$env" != *proxyleak* ]]
+}
+
+@test "RE-05 an allowlist that cannot be read is not treated as no allowlist, silently" {
+  finding RE-05
+  run_store; bound off
+  ln -s "$T/unmounted/egress.allow" "$ALLOW"
+  # shellcheck disable=SC2016
+  run rn -- sh -c 'echo "child:$HTTPS_PROXY"'
+  [ "$status" -ne 0 ] || [[ "$output" == *"egress"* ]] || { echo "ran unbounded without a word: $output"; return 1; }
+  [ "$(id -u)" -ne 0 ] || return 0        # root reads a mode-000 file
+  rm "$ALLOW"; bound on; chmod 000 "$ALLOW"
+  # shellcheck disable=SC2016
+  run rn -- sh -c 'echo "child:$HTTPS_PROXY"'
+  [ "$status" -ne 0 ] || [[ "$output" == *"egress"* ]] || { echo "mode 000: ran unbounded without a word: $output"; return 1; }
+}
+
+@test "RE-06 a caller's proxy set only as HTTP_PROXY or ALL_PROXY is not dropped silently" {
+  finding RE-06
+  run_store; bound on
+  local v
+  for v in HTTP_PROXY http_proxy ALL_PROXY all_proxy; do
+    run env "$v=http://corp.invalid:3128" python3 "$REPO_ROOT/tests/run_egress_lab.py" bound 40 "${RUN[@]}" printenv "$v"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *corp.invalid* || "$output" == *"$v"* ]] || { echo "$v replaced without a word: $output"; return 1; }
+  done
+}
+
+@test "RE-07 AGENT_SECRETS_NO_EGRESS=0 does not switch the bound off" {
+  finding RE-07
+  run_store; bound on
+  run env AGENT_SECRETS_NO_EGRESS=0 python3 "$REPO_ROOT/tests/run_egress_lab.py" bound 40 "${RUN[@]}" printenv HTTPS_PROXY
+  [ "$status" -eq 0 ] || { echo "the child has no proxy"; return 1; }
+}
+
+@test "RE-08 a run ended while its proxy starts leaves no proxy behind" {
+  finding RE-08
+  run_store; bound on
+  # egress_start removes its port file once the proxy is up; that rm is where the signal lands.
+  mkdir "$T/shim"
+  printf '#!/bin/sh\ncase "$*" in *agsec-egress*) kill -TERM "$PPID"; : >"%s/fired" ;; esac\nexec /bin/rm "$@"\n' "$T" >"$T/shim/rm"
+  chmod +x "$T/shim/rm"
+  run env PATH="$T/shim:$PATH" python3 "$REPO_ROOT/tests/run_egress_lab.py" bound 40 "${RUN[@]}" true
+  [ -f "$T/fired" ]; [ "$status" -eq 143 ]
+  until_ok 5 no_proxies || { echo "orphaned proxy: $(proxies)"; return 1; }
+}
+
+@test "RE-09 a rule that can never match is reported, not counted as active" {
+  finding RE-09
+  run_store
+  local r
+  for r in 'https://api.example.invalid' 'api.example.invalid/' '[::1]:443' '*' $'\xef\xbb\xbfapi.example.invalid'; do
+    bound on "$r"
+    run rn -- true
+    [ "$status" -eq 0 ]
+    [[ "$output" != *"; 1 rule(s))"* ]] || { printf 'rule %q counted as active\n' "$r"; return 1; }
+  done
+}
