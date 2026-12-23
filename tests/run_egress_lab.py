@@ -340,6 +340,69 @@ def relay_keep_alive(px):
     return "the request for denied host %s went to %s" % (two, leaked) if leaked else None
 
 
+def relay_one_request(px):
+    "What the server receives is the first request and its whole body, however the bytes are split; no more."
+    got = []
+
+    def serve(c):  # answers after 1 s, and holds the connection open like a server that ignores the close
+        c.settimeout(1)
+        b = b""
+        try:
+            while True:
+                more = c.recv(65536)
+                if not more:
+                    break
+                b += more
+        except OSError:
+            pass
+        got.append(b)
+        c.sendall(b"HTTP/1.1 103 Early Hints\r\n\r\nHTTP/1.1 200 OK\r\nConnection: keep-alive\r\n"
+                  b"Content-Length: 2\r\n\r\nok")
+        time.sleep(2)
+
+    port = upstream(serve)
+    url = b"http://127.0.0.1:%d" % port
+    second = b"GET http://denied.invalid/token HTTP/1.1\r\nX-Secret: made-up\r\n\r\n"
+    chunks = b"5;x=y\r\nhello\r\nA\r\n0123456789\r\n0\r\nTrailer: t\r\n\r\n"
+    good = [(b"", b""), (b"Content-Length: 5\r\n", b"hello"), (b"Transfer-Encoding: chunked\r\n", chunks),
+            (b"Content-Length: 200000\r\n", b"z" * 200000)]
+    bad = [b"Content-Length: 1\r\nTransfer-Encoding: chunked\r\n", b"Content-Length: 1\r\nContent-Length: 2\r\n",
+           b"Content-Length: +1\r\n", b"Content-Length : 1\r\n", b"X: a\r\n Content-Length: 1\r\n",
+           b"Transfer-Encoding: gzip, chunked\r\n", b"X: a\rContent-Length: 1\r\n"]
+    for headers, body in good:
+        for step in (1 << 20, 7):
+            if step == 7 and len(body) > 1000:
+                continue
+            s = px.dial()
+            head = b"POST " + url + b"/p HTTP/1.1\r\nHost: h\r\nConnection: keep-alive, X-Hop\r\nX-Hop: 1\r\n" + headers + b"\r\n"
+            data = head + body + second
+            for i in range(0, len(data), step):
+                s.sendall(data[i:i + step])
+                if step == 7:
+                    time.sleep(0.002)
+            first, final = read_head(s), read_head(s)
+            if " 103 " not in first or "close" in first:
+                return "%r: the interim answer became %r" % (headers, first)
+            if "Connection: close" not in final or "keep-alive" in final or s.recv(2, socket.MSG_WAITALL) != b"ok":
+                return "%r: the client is not told that the connection closes: %r" % (headers, final)
+            s.close()
+            want = b"POST /p HTTP/1.1\r\nHost: h\r\n" + headers + b"Connection: close\r\n\r\n" + body
+            if got[-1] != want:
+                return "%r in steps of %d: the server got %r" % (headers, step, got[-1][:300])
+    seen = len(got)
+    for headers in bad:
+        s = px.dial()
+        s.sendall(b"POST " + url + b"/p HTTP/1.1\r\n" + headers + b"\r\n")
+        answer = read_head(s)
+        if " 400 " not in answer:
+            return "%r was not refused: %r" % (headers, answer)
+    s = px.dial()
+    s.sendall(b"POST " + url + b"/p HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n" + second)
+    if " 400 " not in read_head(s):
+        return "a malformed chunk was not refused"
+    return None if len(got) == seen else "a refused request reached the server"
+
+
 def cmd_relay(script, name):
     px = Proxy(script, "127.0.0.1")
     result = ["still running after %d s" % LIMIT]

@@ -78,11 +78,13 @@ sub refuse { my ($c, $code, $msg) = @_; print $c "HTTP/1.1 $code $msg\r\nContent
 # this process reading from it, and two ends that both send before they read would wait for each other.
 use constant RELAY_BUF => 262144;   # per direction; a full buffer stops the reads that fill it
 use constant HALF_IDLE => 600;      # seconds without a byte before a connection with one side ended is dropped
+# The optional filters see each chunk of a direction and return what to pass on; undef drops the connection.
 sub relay {
-  my ($client, $remote) = @_;
+  my ($client, $remote, $to_remote, $to_client) = @_;
   $_->blocking(0) for $client, $remote;
-  my @dir = ({ from => $client, to => $remote, buf => '' }, { from => $remote, to => $client, buf => '' });
-  while (1) {
+  my @dir = ({ from => $client, to => $remote, buf => '', filter => $to_remote },
+             { from => $remote, to => $client, buf => '', filter => $to_client });
+  RELAY: while (1) {
     for my $d (@dir) {
       next if $d->{done} || !$d->{ended} || length $d->{buf};
       shutdown($d->{to}, 1);
@@ -101,8 +103,11 @@ sub relay {
         elsif (!_again()) { ($d->{ended}, $d->{buf}) = (1, ''); }   # nobody left to deliver to
       }
       if (grep { $_ == $d->{from} } @{ $r || [] }) {
-        my $n = sysread($d->{from}, $d->{buf}, 65536, length $d->{buf});
+        my $n = sysread($d->{from}, my $in, 65536);
         $d->{ended} = 1 if defined $n ? $n == 0 : !_again();
+        $in = $d->{filter}->($in) if $n && $d->{filter};
+        last RELAY if $n && !defined $in;
+        $d->{buf} .= $in if $n;
       }
     }
   }
@@ -119,6 +124,106 @@ sub _write_all {
     return if !defined $w;
     $off += $w;
   }
+}
+
+# --- one plain-HTTP request per connection ---
+# A client may reuse a proxy connection for a request to ANOTHER host. The allowlist is judged on the request
+# line, so exactly one request may pass: its body is measured and nothing after it is forwarded, and both ends
+# are told the connection closes. A request whose end is not certain is refused, never guessed at.
+
+# (headers to send upstream, body filter), or () for headers this proxy cannot frame.
+sub one_request {
+  my ($headers) = @_;
+  my (@keep, @length, @coding);
+  my %drop = map { $_ => 1 } qw(connection proxy-connection keep-alive upgrade);
+  my @lines = split /\r?\n/, $headers;
+  for my $l (@lines) {
+    # No folded line, no space before the colon, no stray CR or NUL: servers disagree on what those mean.
+    return () unless $l =~ /^([!#\$%&'*+.^_`|~0-9A-Za-z-]+):([^\r\0]*)\z/;
+    my ($name, $value) = (lc $1, $2);
+    $value =~ s/^[ \t]+|[ \t]+\z//g;
+    push @length, $value if $name eq 'content-length';
+    push @coding, lc $value if $name eq 'transfer-encoding';
+    # Headers that Connection names belong to this hop too. The two that frame the body always stay.
+    if ($name eq 'connection') { $drop{ lc $_ } = 1 for split /[ \t]*,[ \t]*/, $value; }
+  }
+  delete @drop{qw(content-length transfer-encoding host)};
+  return () if @length > 1 || @coding > 1 || (@length && @coding);
+  return () if @length && $length[0] !~ /^[0-9]{1,15}\z/;
+  return () if @coding && $coding[0] ne 'chunked';
+  for my $l (@lines) { push @keep, $l unless $drop{ lc((split /:/, $l, 2)[0]) }; }
+  return (join('', map { "$_\r\n" } @keep, 'Connection: close') . "\r\n",
+          @coding ? chunked_body() : sized_body(@length ? $length[0] : 0));
+}
+
+# Pass on the first $left bytes and discard the rest.
+sub sized_body {
+  my ($left) = @_;
+  return sub {
+    my $out = substr($_[0], 0, $left);
+    $left -= length $out;
+    return $out;
+  };
+}
+
+# Pass on a chunked body up to the end of its trailers and discard the rest.
+sub chunked_body {
+  my ($pending, $state, $left) = ('', 'size', 0);
+  return sub {
+    my $out = '';
+    return $out if $state eq 'end';
+    $pending .= $_[0];
+    while (length $pending) {
+      if ($state eq 'data') {              # $left counts the CRLF that closes the chunk
+        my $part = substr($pending, 0, $left, '');
+        $left -= length $part;
+        $out .= $part;
+        $state = 'size' unless $left;
+        next;
+      }
+      if ($pending !~ s/^([^\n]*)\r\n//) {  # a whole line is needed
+        return undef if length($pending) > 8192 || $pending =~ /\n/;
+        last;
+      }
+      my $line = $1;
+      return undef if $line =~ /\r/;
+      $out .= "$line\r\n";
+      if ($state eq 'size') {
+        return undef unless $line =~ /^([0-9A-Fa-f]{1,12})[ \t]*(?:;.*)?\z/;
+        $left = hex $1;
+        if ($left) { $left += 2; $state = 'data'; } else { $state = 'trailer'; }
+      } elsif ($line eq '') {
+        $state = 'end';
+        last;
+      }
+    }
+    return $out;
+  };
+}
+
+# Tell the client that this connection ends with the answer: put `Connection: close` in the final response head
+# (1xx heads before it pass unchanged). Anything that is not an HTTP/1 head passes as it is.
+sub closing_response {
+  my ($pending, $passing) = ('', 0);
+  return sub {
+    return $_[0] if $passing;
+    $pending .= $_[0];
+    my $out = '';
+    while (!$passing) {
+      my $start = substr($pending, 0, 7);
+      if ($start ne substr('HTTP/1.', 0, length $start) || length($pending) > 65536) { $passing = 1; last; }
+      last unless $pending =~ s/^(.*?\r?\n)(\r?\n)//s;
+      my ($head, $blank) = ($1, $2);
+      if ($head !~ m{^HTTP/1\.\d 1\d\d}) {
+        $head =~ s/^(?:Connection|Proxy-Connection|Keep-Alive)[ \t]*:.*\n(?:[ \t].*\n)*//mgi;
+        $head .= "Connection: close\r\n";
+        $passing = 1;
+      }
+      $out .= $head . $blank;
+    }
+    if ($passing) { $out .= $pending; $pending = ''; }
+    return $out;
+  };
 }
 
 # Read the FULL request head (request line + headers up to the blank-line terminator) via sysread
@@ -169,16 +274,19 @@ sub handle {
   if ($line =~ m{^(\S+)\s+http://([^/:\s]+)(?::(\d+))?(\S*)\s+HTTP/(\S+)}i) {
     my ($method, $host, $hport, $path, $ver) = ($1, $2, ($3 || 80), ($4 || '/'), $5);
     return refuse($client, 403, 'Forbidden') unless host_allowed($host, $hport);
+    # The headers are everything after the request line. $rest may hold the start of the body, or all of it and
+    # the start of another request, so it goes through the body filter like everything read later.
+    (my $headers = $head) =~ s/^.*?\r?\n//s;
+    $headers =~ s/\r?\n\z//;
+    my ($upstream, $body) = one_request($headers);
+    return refuse($client, 400, 'Bad Request') unless defined $upstream;
+    my $first = $body->($rest);
+    return refuse($client, 400, 'Bad Request') unless defined $first;
     my $remote = IO::Socket::INET->new(PeerAddr => $host, PeerPort => $hport, Proto => 'tcp', Timeout => 10)
       or return refuse($client, 502, 'Bad Gateway');
     $remote->autoflush(1);
-    # Origin-form request line + the ORIGINAL headers (everything after the request line in $head),
-    # then the coalesced body prefix ($rest), then relay the remaining body/response.
-    my $headers = $head; $headers =~ s/^.*?\r?\n//s;   # drop the request line; keep headers + blank line
-    _write_all($remote, "$method $path HTTP/$ver\r\n");
-    _write_all($remote, $headers);
-    _write_all($remote, $rest) if length $rest;
-    return relay($client, $remote);
+    _write_all($remote, "$method $path HTTP/$ver\r\n$upstream$first");
+    return relay($client, $remote, $body, closing_response());
   }
 
   refuse($client, 405, 'Method Not Allowed');   # not a proxy request
