@@ -48,7 +48,9 @@ while (1) {
   for my $s (@forward) {
     next unless delete $got{$s};
     kill $s, $pid;
-    if (!$timer) { $timer = 1; alarm 10; }   # a child that ignores it is killed, not waited on forever
+    # Only TERM asks for an end: a child that ignores it is killed, not waited on forever. A server that
+    # reloads on HUP must live on.
+    if ($s eq 'TERM' && !$timer) { $timer = 1; alarm 10; }
   }
   kill 'KILL', $pid if delete $got{ALRM};
   while ((my $w = waitpid(-1, WNOHANG | WUNTRACED)) > 0) {
