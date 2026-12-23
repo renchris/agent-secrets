@@ -146,11 +146,18 @@ SH
   done
 }
 
-@test "RE-07 AGENT_SECRETS_NO_EGRESS=0 does not switch the bound off" {
-  finding RE-07
+@test "RE-07 only AGENT_SECRETS_NO_EGRESS=1 switches the bound off, for run and for doctor" {
   run_store; bound on
-  run env AGENT_SECRETS_NO_EGRESS=0 python3 "$REPO_ROOT/tests/run_egress_lab.py" bound 40 "${RUN[@]}" printenv HTTPS_PROXY
-  [ "$status" -eq 0 ] || { echo "the child has no proxy"; return 1; }
+  local v
+  for v in 0 false yes; do
+    run env AGENT_SECRETS_NO_EGRESS="$v" python3 "$REPO_ROOT/tests/run_egress_lab.py" bound 40 "${RUN[@]}" printenv HTTPS_PROXY
+    [ "$status" -eq 0 ] || { echo "$v: the child has no proxy"; return 1; }
+    [ "$v" = 0 ] || [[ "$output" == *"not to 1"* ]] || { echo "$v ignored without a word: $output"; return 1; }
+  done
+  run env AGENT_SECRETS_NO_EGRESS=0 bash "$REPO_ROOT/bin/agent-secrets" doctor --gates
+  [[ "$output" != *"NO_EGRESS is set"* && "$output" == *"run bounds child"* ]] || { echo "$output"; return 1; }
+  run env AGENT_SECRETS_NO_EGRESS=1 python3 "$REPO_ROOT/tests/run_egress_lab.py" bound 40 "${RUN[@]}" printenv HTTPS_PROXY
+  [ "$status" -eq 1 ]
 }
 
 @test "RE-08 a run ended while its proxy starts leaves no proxy behind" {
