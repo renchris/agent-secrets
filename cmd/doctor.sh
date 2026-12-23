@@ -529,6 +529,8 @@ check_gates() {  # execution gates (c)/(d)/(e) — (c) degradation is a note, ne
     _row gate attn "(e) egress allowlist" "$(egress_rule_count) rule(s), but AGENT_SECRETS_NO_EGRESS is set — run will not bound child HTTP(S)" optional
   elif egress_enabled && [ -n "${HTTPS_PROXY:-}${https_proxy:-}" ]; then
     _row gate attn "(e) egress allowlist" "$(egress_rule_count) rule(s), but HTTPS_PROXY is set — run defers to that proxy, not the allowlist" optional
+  elif egress_enabled && [ -n "$(egress_rules unusable)" ]; then
+    _row gate attn "(e) egress allowlist" "$(egress_rule_count) rule(s) in force; $(egress_rules unusable | awk 'END { print NR }') more can never match — write each as host, host:port or *.suffix in $ef" optional
   elif egress_enabled && [ -x /usr/bin/perl ] && [ -f "$(egress_proxy_script)" ]; then
     _row gate ok "(e) egress allowlist" "active — $(egress_rule_count) rule(s); run bounds child HTTP(S) to them" optional
   elif [ "$(egress_state)" = unreadable ]; then
