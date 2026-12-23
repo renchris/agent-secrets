@@ -1,4 +1,5 @@
 # shellcheck shell=bash
+# shellcheck disable=SC2034  # RUN, RC, PORT and RUN_LIMIT are read by the tests
 # tests/run_helper.bash — shared by run_child.bats, run_egress.bats and run_relay.bats. `load test_helper`
 # first. Every server is on loopback (tests/run_egress_lab.py) and every secret is made up.
 
@@ -22,11 +23,12 @@ rn() { lab bound "$RUN_LIMIT" bash "$REPO_ROOT/bin/agent-secrets" run "$@"; }
 
 run_store() {
   need_lab
-  setup_store
   export LC_ALL=C
-  T="$BATS_TEST_TMPDIR"; ALLOW="$(agsec_config_dir)/egress.allow"
+  ( setup_store )      # a subshell: sourcing lib/ here would leave its exports in what the child inherits
+  T="$BATS_TEST_TMPDIR"; ALLOW="$AGENT_SECRETS_HOME/.config/secrets/egress.allow"
   RUN=(bash "$REPO_ROOT/bin/agent-secrets" run --)
 }
+put() { printf '%s' "$2" | agsec add "$1" >/dev/null 2>&1; }  # NAME VALUE
 # `bound on` configures an allowlist, so run takes the path that outlives its child; `bound off` removes it.
 bound() { case "$1" in on) printf '%s\n' "${2:-127.0.0.1}" >"$ALLOW" ;; off) rm -f "$ALLOW" ;; esac; }
 

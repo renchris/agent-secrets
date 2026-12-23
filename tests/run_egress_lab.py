@@ -188,6 +188,8 @@ def cmd_rules(script):
             s, head = px.connect(target)
             s.close()
             got = {"200": "allow", "403": "deny"}.get((head.split(" ") + ["", ""])[1], repr(head[:40]))
+            if want == "judged-allow":  # 502: allowed, but this resolver does not know the name
+                want, got = "allow", "allow" if " 502 " in head else got
             if got != want:
                 bad = 1
                 print("rule %r, target %r: want %s, got %s" % (rule, target, want, got))
@@ -362,6 +364,7 @@ def cmd_relay(script, name):
 def cmd_tty(*argv):
     """CMD runs as the foreground job of a one-job shell on a 37x111 pty. Steps, in order:
     expect:TEXT  send:KEYS (\\xNN escapes)  size:RxC  stopped (the job stopped)  fg (continue it)
+    idle:FILE (FILE stops growing, or "[still running]" is printed)
     Prints what the terminal showed, then EXIT n, or TIMEOUT and what it was waiting for."""
     cut = argv.index("--")
     steps, cmd = argv[:cut], argv[cut + 1:]
@@ -431,6 +434,11 @@ def cmd_tty(*argv):
             if "S" in ev:
                 out += "[stopped]"
                 ev = ev.replace("S", "", 1)
+        elif op == "idle":
+            time.sleep(0.5)
+            size = os.path.getsize(arg)
+            time.sleep(1)
+            out += "[idle]" if os.path.getsize(arg) == size else "[still running]"
         elif op == "fg":
             os.write(fg_w, b"c")
         else:
