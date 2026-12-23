@@ -77,9 +77,12 @@ ROWS
 }
 
 @test "RE-04 a trailing dot in a rule or a target names the same host" {
-  finding RE-04
   rules <<'ROWS'
-judged-allow|localhost.|localhost:PORT
-judged-allow|localhost|localhost.:PORT
+allow|localhost.|localhost:PORT
+allow|localhost|localhost.:PORT
+allow|*.0.0.1.|127.0.0.1:PORT
+deny|localhost|localhost..:PORT
+deny|localhost|localhost.evil.invalid.:443
+deny|localhost.:1|localhost.:PORT
 ROWS
 }
