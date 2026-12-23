@@ -275,13 +275,14 @@ SH
 }
 
 @test "RE-11 a child that reloads on HUP is not killed 10 seconds later" {
-  finding RE-11
   run_store; bound on
   start "${RUN[@]}" sh -c 'trap ": >\"$0/reloaded\"" HUP; echo $$ >"$0/kill-me"; : >"$0/ready"; while :; do sleep 0.1; done' "$T"
   until_ok 30 test -f "$T/ready"
   kill -HUP "$BG"; until_ok 10 test -f "$T/reloaded"
   sleep 12
-  kill -0 "$BG" 2>/dev/null || { RC=0; wait "$BG" || RC=$?; echo "the child was killed after its reload (exit $RC)"; return 1; }
+  kill -0 "$BG" 2>/dev/null || { echo "the child was killed after its reload"; return 1; }
+  kill -TERM "$BG"; finish "$BG" 10
+  [ "$RC" -eq 143 ]
 }
 
 @test "RE-12 a child that stops itself hands the terminal back, each time, and ends with its own code" {
