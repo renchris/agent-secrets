@@ -32,13 +32,31 @@ egress_state() {
 egress_opted_out() { [ "${AGENT_SECRETS_NO_EGRESS:-}" = 1 ]; }
 egress_enabled() { [ "$(egress_state)" = on ]; }
 
-# Count of real rules (0 if none / no file). Names-only: rules are hostnames, never secrets.
-egress_rule_count() {
-  local f n; f="$(egress_allow_file)"
-  [ -f "$f" ] || { printf '0'; return 0; }
-  n="$(grep -cE '^[[:space:]]*[^[:space:]#]' "$f" 2>/dev/null || true)"
-  printf '%s' "${n:-0}"
+# Split the rules as the proxy reads them (comment and outer spaces dropped) into those that can match a
+# target and those that never can: a URL, a path, an IPv6 address, a bare `*`, a byte-order mark. An unusable
+# rule still switches the bound on (egress_state): leaving it out would drop the bound, not tighten it.
+#   egress_rules usable    the rules, one per line
+#   egress_rules unusable  "line N (RULE)", safe to print: a pasted URL can carry a password or a token, so
+#                          anything before an @ or after the host is cut, and unprintable bytes become ?
+egress_rules() {
+  local f; f="$(egress_allow_file)"
+  [ -f "$f" ] && [ -r "$f" ] || return 0
+  LC_ALL=C awk -v want="$1" '
+    { r = $0; sub(/#.*/, "", r); gsub(/^[ \t\r\f\v]+|[ \t\r\f\v]+$/, "", r); if (r == "") next
+      port = 1; host = r
+      if (match(r, /:[0-9]+$/)) { port = substr(r, RSTART + 1) + 0; host = substr(r, 1, RSTART - 1) }
+      ok = host ~ /^(\*\.)?[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*\.?$/ && port >= 1 && port <= 65535
+      if (want == "usable") { if (ok) print r; next }
+      if (ok) next
+      sub(/^.*@/, "...@", r)
+      scheme = ""; if (match(r, /^[A-Za-z]+:\/\//)) { scheme = substr(r, 1, RLENGTH); r = substr(r, RLENGTH + 1) }
+      if (match(r, /[\/?=\\ \t]./)) r = substr(r, 1, RSTART) "..."
+      r = scheme r; gsub(/[^ -~]/, "?", r)
+      print "line " NR " (" r ")" }' "$f" 2>/dev/null || true
 }
+
+# Count of rules that can match (0 if none / no file). Names-only: rules are hostnames, never secrets.
+egress_rule_count() { egress_rules usable | awk 'END { printf "%d", NR }'; }
 
 # Start the proxy in the background. On success echoes the bound port and sets EGRESS_PROXY_PID; on any
 # failure warns and returns non-zero (caller falls back to running WITHOUT the bound — honest, not fatal).
@@ -135,6 +153,10 @@ egress_run() {
   # Mark THIS proxy as ours so a nested `agent-secrets backup` drops exactly it — never a corporate
   # loopback forwarder (Cntlm/px/ZTNA on 127.0.0.1) that just happens to be on loopback too.
   export AGENT_SECRETS_EGRESS_PROXY="$HTTPS_PROXY"
+  local bad; bad="$(egress_rules unusable)"
+  if [ -n "$bad" ]; then
+    agsec_warn "egress: these rules in $(egress_allow_file) can never match, so they allow nothing: ${bad//$'\n'/, } — write a rule as host, host:port or *.suffix"
+  fi
   agsec_note "egress allowlist active (proxy 127.0.0.1:$EGRESS_PORT; $(egress_rule_count) rule(s)) — non-allowlisted hosts refused"
   # EXIT stays the reap backstop. TERM and HUP are forwarded to the child; INT is not, because the
   # terminal already sent it to the whole foreground process group and a second INT makes TUIs like
