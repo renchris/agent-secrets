@@ -183,15 +183,19 @@ _spy_argv() {
 # --- findings (docs/review/store-lifecycle-tests-2026-12-22.md): each fails today, so each is skipped -----
 
 @test "LC-02: an add after recovery.pub went missing must not silently drop the saved recovery key from the store" {
-  skip "LC-02: lib/store.sh _store_recipients encrypts to the primary alone, with no warning"
   lc_machine_a
   lc_setup_classical
   printf '%s' "$LC_MARK-1" | lc_bin add FIRST >/dev/null 2>&1
   lc_opens "$BATS_TEST_TMPDIR/old-recovery.key" "$CFG/secrets.env"
   rm "$CFG/recovery.pub"
   run lc_bin add SECOND <<<"$LC_MARK-2"
-  # Either the recovery key still opens the store, or the user was told it no longer does.
-  lc_opens "$BATS_TEST_TMPDIR/old-recovery.key" "$CFG/secrets.env" || [[ "$output" == *recovery* ]] || return 1
+  [ "$status" -eq 0 ]
+  ! lc_opens "$BATS_TEST_TMPDIR/old-recovery.key" "$CFG/secrets.env" || return 1
+  [[ "$output" == *"recovery.pub is missing"*"no longer opens it"* ]] || { echo "$output"; return 1; }
+  # Said once, by the add that dropped it.
+  run lc_bin add THIRD <<<"$LC_MARK-3"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"recovery.pub is missing"* ]] || { echo "$output"; return 1; }
 }
 
 @test "LC-04: a backup from one machine must not silently drop a secret the other machine backed up" {
