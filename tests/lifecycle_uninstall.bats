@@ -122,14 +122,23 @@ _as_v013_store() {
 # --- findings (docs/review/store-lifecycle-tests-2026-12-22.md): each fails today, so each is skipped -----
 
 @test "LC-03: purging the only keys that open a pushed backup must say so first" {
-  skip "LC-03: cmd/uninstall.sh asks to delete the keys and never mentions backup-repo or an unsaved recovery.key"
   lc_machine_a; lc_remote; lc_setup
   printf '%s' "$LC_MARK-1" | lc_bin add FIRST >/dev/null 2>&1
   lc_bin backup --repo me/store --yes >/dev/null 2>&1
   [ -s "$CFG/recovery.key" ]                                 # never saved off this Mac
   lc_uninstall_tty y
-  # Either a key that opens the backup is kept, or the output warned about the backup or the recovery key.
-  [ -s "$CFG/recovery.key" ] || [[ "$output" == *"me/store"* ]] || [[ "$output" == *[Rr][Ee][Cc][Oo][Vv][Ee][Rr][Yy]* ]] || return 1
+  # Both facts come before the question, while the user can still answer N.
+  local asked="${output%%"N = keep]"*}"
+  [ "$asked" != "$output" ]
+  [[ "$asked" == *"recovery key is still on this Mac"* ]] || { echo "$output"; return 1; }
+  [[ "$asked" == *"backup at me/store"* ]] || { echo "$output"; return 1; }
+}
+
+@test "uninstall: with the recovery key saved and no backup, the purge question carries no warning" {
+  lc_machine_a; lc_setup; rm "$CFG/recovery.key"
+  lc_uninstall_tty n
+  [[ "$output" != *"recovery key is still on this Mac"* && "$output" != *"your backup at"* ]] || { echo "$output"; return 1; }
+  [ -s "$CFG/age.key" ]
 }
 
 @test "LC-05: uninstall must keep an apiKeyHelper and a cleanupPeriodDays the user set after install" {
