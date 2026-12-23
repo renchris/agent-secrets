@@ -293,7 +293,11 @@ manifest_rollback() {
 
   local rec type p rc i total=0
   local _rb_ok=0 _rb_fail=0 _rb_skip=0
-  local -a _rb_failed=() deferred_paths=() deferred_recs=()
+  local -a _rb_failed=() _rb_dirs=() deferred_paths=() deferred_recs=()
+  # Every recorded directory, known before the first record is undone (see _manifest_link_into_removed).
+  while IFS= read -r p; do
+    if [ -d "$p" ] && [ ! -L "$p" ]; then _rb_dirs+=("$p"); fi
+  done < <(jq -r '.[] | select(.type == "file") | .path' "$mf")
   # Reverse order so later artifacts undo before earlier ones (LIFO). BUT a `file` record that points at
   # an existing DIRECTORY (the install root, which holds the vendored jq/age/sops on a no-brew install)
   # is DEFERRED to a final pass: removing it mid-loop deletes jq and every later `jq -r '.type'` exits
@@ -394,6 +398,21 @@ _manifest_rb_file() {
   return 1
 }
 
+# 0 when LINK (a backed-up symlink that belongs at PATH) leads into a folder this rollback removes, i.e. a
+# recorded directory: an earlier install's own wrapper, which would come back dangling on PATH (LC-09).
+# Reads the caller's _rb_dirs.
+_manifest_link_into_removed() {  # LINK PATH
+  local dest d
+  dest="$(readlink "$1" 2>/dev/null)" || return 1
+  case "$dest" in /*) ;; *) dest="$(dirname "$2")/$dest" ;; esac
+  dest="$(_manifest_canon "$dest")" || return 1
+  for d in ${_rb_dirs[@]+"${_rb_dirs[@]}"}; do
+    d="$(cd -P "$d" 2>/dev/null && pwd -P)" || continue
+    case "$dest" in "$d"/*) return 0 ;; esac
+  done
+  return 1
+}
+
 # 0 when the key an edit record added no longer holds what the tool wrote: the user set it since, so it is
 # theirs (LC-05). A key that is gone, or whose written value is unknown, is not "changed". Records from
 # before `value` existed: the helper path is known when the manifest still lists that wrapper, and
@@ -419,6 +438,11 @@ _manifest_rb_edit() {
   local rec="$1" dry="$2" p backup created marker
   p="$(jq -r '.path' <<<"$rec")"; backup="$(jq -r '.backup' <<<"$rec")"
   created="$(jq -r '.created // false' <<<"$rec")"; marker="$(jq -r '.marker // ""' <<<"$rec")"
+  if [ -z "$marker" ] && [ -L "$backup" ] && _manifest_link_into_removed "$backup" "$p"; then
+    if [ "$dry" -eq 1 ]; then agsec_plan "(dry-run) not restored: $p (an earlier install's link into a folder being removed)"
+    else agsec_receipt "not restored: $p (an earlier install's link into a folder being removed)"; fi
+    return 3
+  fi
   if [ -n "$marker" ] && [ -f "$p" ] && agsec_have jq && _manifest_edit_changed "$rec" "$p" "$marker"; then
     if [ "$dry" -eq 1 ]; then agsec_plan "(dry-run) keep key .$marker in: $p (changed since install)"
     else agsec_receipt_attn "kept: .$marker in $p (changed since install, so it is yours)"; fi
