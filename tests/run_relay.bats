@@ -71,7 +71,6 @@ ROWS
 }
 
 @test "RE-03 both ends sending at once does not stall" {
-  finding RE-03
   relay full_duplex
 }
 
