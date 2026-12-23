@@ -188,8 +188,6 @@ def cmd_rules(script):
             s, head = px.connect(target)
             s.close()
             got = {"200": "allow", "403": "deny"}.get((head.split(" ") + ["", ""])[1], repr(head[:40]))
-            if want == "judged-allow":  # 502: allowed, but this resolver does not know the name
-                want, got = "allow", "allow" if " 502 " in head else got
             if got != want:
                 bad = 1
                 print("rule %r, target %r: want %s, got %s" % (rule, target, want, got))
