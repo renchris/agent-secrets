@@ -222,13 +222,14 @@ _full_disk() {  # KB ARGS...
 }
 
 @test "LC-12: an add that stored the secret but could not write manifest.toml must not report a failure" {
-  skip "LC-12: lib/store.sh _store_manifest_upsert's append fails under set -e after the store was replaced"
   [ "$(id -u)" -ne 0 ] || skip "root ignores file modes"
   _fixture
   chmod 400 "$CFG/manifest.toml"
   run lc_bin add OTHER <<<"$LC_MARK-x"
-  # Stored and exit 0 with a warning, or not stored and exit non-zero; never stored and exit 1.
-  if lc_bin list | grep -qw OTHER; then [ "$status" -eq 0 ]; else [ "$status" -ne 0 ]; fi
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"could not write its row in"* && "$output" != *"Permission denied"* ]] || { echo "$output"; return 1; }
+  [ "$(lc_value OTHER)" = "$LC_MARK-x" ]
+  [ ! -e "$CFG/.store.lock" ]
 }
 
 @test "LC-13: add in a read-only store folder must say so, not blame another agent-secrets process" {
