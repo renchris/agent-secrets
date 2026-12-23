@@ -13,6 +13,19 @@ case "${1:-}" in -h|--help) . "$AGENT_SECRETS_LIB/help.sh"; agsec_help_render un
 # shellcheck source=/dev/null
 . "$AGENT_SECRETS_LIB/store.sh"   # store_manifest_purge_sharing (keep-mode social-graph purge)
 
+# What a purge would make unrecoverable, said before the question: a recovery key still on this disk was
+# never proven saved, and a pushed backup opens only with a key kept off this Mac (LC-03).
+_purge_warnings() {  # CONFIG_DIR
+  local repo
+  if [ -s "$1/recovery.key" ]; then
+    agsec_receipt_attn "your recovery key is still on this Mac ($1/recovery.key), so its save was never proven. A purge deletes it; without a saved copy nothing opens your store or its backups again. To save it first, press Ctrl-C and run: agent-secrets setup"
+  fi
+  if [ -s "$1/backup-repo" ]; then
+    repo="$(head -n1 "$1/backup-repo" | tr -d '[:cntrl:]')"
+    agsec_receipt_attn "your backup at $repo is not deleted, and after a purge only a key you saved off this Mac opens it."
+  fi
+}
+
 main() {
   local dry=0 arg
   # Reject anything unknown — a mistyped `--dry-run` (e.g. `--dryrun`) must NOT silently fall through to
@@ -43,6 +56,7 @@ main() {
   if [ "$dry" -eq 1 ]; then
     agsec_plan "(dry-run) would ASK: keep or purge the encrypted store + age keys under $config_dir"
     agsec_plan "(dry-run) on a real run: answering 'y' → rm -rf $config_dir (store + age keys deleted); 'N'/Enter → keep them (share roster purged from manifest.toml)"
+    _purge_warnings "$config_dir"
     agsec_plan "This cannot be undone."
   elif agsec_noninteractive; then
     # Nobody to ask (no terminal on stdin or stderr, CI, an agent session, or non-interactive requested):
@@ -52,6 +66,7 @@ main() {
     # taken without an explicit interactive 'y'.
     agsec_plan "non-interactive — keeping the store + keys; run in a terminal to be asked about purging them"
   else
+    _purge_warnings "$config_dir"
     printf 'Also delete your encrypted store + age keys under %s? [y = purge / N = keep]: ' "$config_dir" >&2
     # EOF-guard (matches setup.sh / share.sh / receive.sh): a bare `read` returns non-zero at stdin
     # EOF and, under `set -euo pipefail`, would abort BEFORE manifest_rollback — leaving TOTAL residue
