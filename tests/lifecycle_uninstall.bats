@@ -164,11 +164,14 @@ _as_v013_store() {
 }
 
 @test "LC-07: a purge must not leave the private key behind a symlinked age.key and report the store purged" {
-  skip "LC-07: cmd/uninstall.sh rm -rf removes the link, not the key file it points to"
   lc_machine_a; lc_setup; rm "$CFG/recovery.key"
   mkdir "$LC_A/dotfiles"; mv "$CFG/age.key" "$LC_A/dotfiles/age.key"; ln -s "$LC_A/dotfiles/age.key" "$CFG/age.key"
   lc_uninstall_tty y
-  [ ! -e "$LC_A/dotfiles/age.key" ] || [[ "$output" == *"dotfiles/age.key"* ]] || return 1
+  [ "$status" -eq 0 ]
+  [ -s "$LC_A/dotfiles/age.key" ]                            # outside the folder the user agreed to purge
+  [[ "$output" == *"NOT deleted, only the link to it was: age.key -> "*"/dotfiles/age.key"* ]] || { echo "$output"; return 1; }
+  [[ "$output" == *"store purged, except the linked files"* ]] || { echo "$output"; return 1; }
+  [ ! -e "$CFG" ]
 }
 
 @test "LC-08: a purge must not delete a file the user put in the config folder without naming it" {
