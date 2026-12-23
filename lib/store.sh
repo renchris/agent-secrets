@@ -322,6 +322,10 @@ store_add() {
   local recips rrc=0; recips="$(_store_recipients)" || rrc=$?
   [ "$rrc" -ne 3 ] || { agsec_unlock "$lock"; agsec_die "store_add: refusing to re-encrypt the store (see above); nothing was changed"; }
   [ "$rrc" -eq 0 ] || { agsec_unlock "$lock"; agsec_die "store_add: no age recipients (run setup)"; }
+  # recovery.pub gone while the store is still wrapped to another key: this add drops that key, so say it
+  # (LC-02). Not a refusal: removing recovery.pub is the documented way to encrypt to one key only.
+  local drops=0
+  case "$recips" in *,*) ;; *) [ -z "$(store_recorded_recipients | grep -vxF -- "$recips" || true)" ] || drops=1 ;; esac
   # A whole-store plaintext left by an add that died uncatchably (SIGKILL, a crash): only an add writes these
   # names, and we hold the store lock, so none belongs to a live run. Its own prefix keeps receive's temps out.
   rm -f "$(agsec_config_dir)"/.agsec-add.?????? "$(agsec_config_dir)"/.agsec-add.??????.f
@@ -368,6 +372,7 @@ store_add() {
     || { _store_shred "$plain" "$new"; agsec_unlock "$lock"; agsec_die "store_add: sops output is not fully encrypted — refusing to replace the store (live store unchanged)"; }
   _store_shred "$plain"
   agsec_commit "$new" "$store" 600 || { agsec_unlock "$lock"; agsec_die "store_add: cannot replace $store"; }
+  [ "$drops" -eq 0 ] || agsec_warn "$(agsec_config_dir)/recovery.pub is missing, so the store is now encrypted to your key only: a recovery key you saved no longer opens it (it still opens backups pushed before this)."
   _store_manifest_upsert "$name"
   # Traps first: a signal after the unlock must not remove a lock another process has since taken.
   trap - INT TERM HUP QUIT
