@@ -30,9 +30,12 @@ _purge_warnings() {  # CONFIG_DIR
 # question names only the store and the keys (LC-08). Globs cover the temp siblings an interrupted command
 # leaves, which can hold plaintext or a key. What stays is named, never silent. rc 1 = something of ours
 # could not be removed. No jq here: the rollback may have removed a vendored one.
-_purge_data() {  # CONFIG_DIR
-  local d="$1" f base rc=0
-  local -a left=()
+# A symlinked file (a dotfile manager's) loses only its link: the file it leads to is outside the folder the
+# user agreed to purge, so it is not deleted, but it may be the private key and must be named (LC-07).
+_purge_data() {  # CONFIG_DIR — sets PURGE_NOTE for the closing receipt
+  local d="$1" f base real rc=0
+  local -a left=() linked=()
+  PURGE_NOTE="store purged"
   for f in "$d"/* "$d"/.[!.]* "$d"/..?*; do
     [ -e "$f" ] || [ -L "$f" ] || continue
     base="${f##*/}"
@@ -44,15 +47,29 @@ _purge_data() {  # CONFIG_DIR
       .age.pub.?????? | .recovery.pub.?????? | .former-primary.pub.?????? | .backup-repo.?????? | .age-key-cmd.sh.??????) ;;
       *) left+=("$base"); continue ;;
     esac
+    real=""
+    if [ -L "$f" ]; then
+      # shellcheck disable=SC2016  # $p and @ARGV belong to perl
+      real="$(/usr/bin/perl -MCwd=abs_path -e '$p = abs_path($ARGV[0]); print $p if defined $p' "$f" 2>/dev/null)" || real=""
+      [ -n "$real" ] && [ -e "$real" ] || real=""
+    fi
+    [ -z "$real" ] || linked+=("$base -> $real")
     rm -rf "$f" || { agsec_receipt_bad "could not remove: $f"; rc=1; }
   done
   rmdir "$d" 2>/dev/null || true
   [ "${#left[@]}" -eq 0 ] || agsec_receipt_attn "kept in $d, not files agent-secrets made: ${left[*]}"
+  if [ "${#linked[@]}" -gt 0 ]; then
+    PURGE_NOTE="store purged, except the linked files named above"
+    for f in "${linked[@]}"; do
+      agsec_receipt_attn "NOT deleted, only the link to it was: $f"
+    done
+    agsec_receipt_attn "a linked age.key or recovery.key is a private key; delete the file yourself if you no longer need it"
+  fi
   return "$rc"
 }
 
 main() {
-  local dry=0 arg
+  local dry=0 arg PURGE_NOTE="store kept"
   # Reject anything unknown — a mistyped `--dry-run` (e.g. `--dryrun`) must NOT silently fall through to
   # a real, destructive uninstall.
   for arg in "$@"; do
@@ -138,7 +155,7 @@ main() {
       rmdir "$d" 2>/dev/null || true
     done
     [ "$purge" -eq 1 ] && { rmdir "$(agsec_home)/.config" 2>/dev/null || true; }
-    agsec_receipt "uninstall complete — every recorded artifact removed$([ "$purge" -eq 1 ] && printf '; store purged' || printf '; store kept')"
+    agsec_receipt "uninstall complete — every recorded artifact removed; $PURGE_NOTE"
   fi
 }
 
