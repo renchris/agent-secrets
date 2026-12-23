@@ -39,11 +39,12 @@ if (!$pid) {
 sub stop_proxy { kill('TERM', -$proxy) || kill('TERM', $proxy); }
 
 my $wait = POSIX::SigSet->new;
-my $timer = 0;
+my ($timer, $stopped) = (0, 0);
 while (1) {
-  # CONT first: `kill -CONT` or fg woke this process, and a child stopped with it must not be left behind
-  # (nor be reported below as still stopped).
-  if (delete $got{CONT}) { kill 'CONT', $pid; }
+  # Continued. fg continues the whole group, the child too, so give that a moment to arrive: a stop reported
+  # after it is a new one. Only a child still in the stop already seen (CONT sent to run alone) needs its own.
+  my $continued = delete $got{CONT};
+  select(undef, undef, undef, 0.05) if $continued;
   for my $s (@forward) {
     next unless delete $got{$s};
     kill $s, $pid;
@@ -53,10 +54,15 @@ while (1) {
   while ((my $w = waitpid(-1, WNOHANG | WUNTRACED)) > 0) {
     next if $w != $pid;
     # $? reads a stop as "exited 0", but only an ended child is gone once it was waited for.
-    if (kill(0, $pid) || $!{EPERM}) { kill 'STOP', $$; next; }   # it stopped itself: hand the terminal back
+    if (kill(0, $pid) || $!{EPERM}) {      # it stopped itself: hand the terminal back
+      ($stopped, $continued) = (1, 0);
+      kill 'STOP', $$;
+      next;
+    }
     my $status = $?;
     stop_proxy();
     exit($status & 127 ? 128 + ($status & 127) : $status >> 8);
   }
+  if ($continued) { kill 'CONT', $pid if $stopped; $stopped = 0; }
   sigsuspend($wait);
 }

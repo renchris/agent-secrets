@@ -296,9 +296,10 @@ SH
 }
 
 @test "RE-12 a bounded run stopped with its child is continued by CONT to run alone" {
+  local st
+  _stopped() { st="$(ps -o stat= -p "$1")"; [[ "$st" == T* ]]; }
   run_store; bound on
   start "${RUN[@]}" sh -c 'echo $$ >"$0/kill-me"; : >"$0/ready"; kill -STOP $$; exit 6' "$T"
-  _stopped() { [[ "$(ps -o stat= -p "$1")" == T* ]]; }
   until_ok 30 test -f "$T/ready"; until_ok 10 _stopped "$BG"
   kill -CONT "$BG"; finish "$BG" 10
   [ "$RC" -eq 6 ]
