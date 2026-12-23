@@ -64,20 +64,20 @@ _agsec_wire_settings() {  # HELPER SETTINGS_JSON
   # $h is a jq variable bound by `jq --arg h` below — it MUST stay literal in the shell (single quotes),
   # so SC2016's "expand it" advice would be a bug here. Applies to the created-file variant too.
   # shellcheck disable=SC2016
-  local jqprog='.apiKeyHelper=$h'
+  local jqprog='.apiKeyHelper=$h' hval; hval="$(jq -cn --arg h "$helper" '$h')"   # the value, for uninstall to compare
   if [ "$pre" = 1 ]; then
     [ -f "$bak" ] || cp "$sj" "$bak"            # WRITE-ONCE: a re-run must not overwrite the pristine backup
-    manifest_record_edit "$sj" "$bak" apiKeyHelper >/dev/null 2>&1 || true
+    manifest_record_edit "$sj" "$bak" apiKeyHelper "" "$hval" >/dev/null 2>&1 || true
   else
     # We created settings.json → rollback DELETES it (restoring an empty {} would leave residue).
-    manifest_record_edit "$sj" "$bak" apiKeyHelper created >/dev/null 2>&1 || true
+    manifest_record_edit "$sj" "$bak" apiKeyHelper created "$hval" >/dev/null 2>&1 || true
     # On a file WE create, ALSO set cleanupPeriodDays=14 — clears the `hygiene ⚠ cleanupPeriodDays unset`
     # that fired immediately after setup, and caps how long ~/.claude transcripts (which can hold
     # secret-adjacent output) linger. Recorded as a SECOND surgical edit so rollback removes BOTH keys →
     # the created file reduces to {} and is deleted; a single-marker revert would leave
     # {"cleanupPeriodDays":14} orphaned. ONLY on create: never inject a second, less-cleanly-revertable
     # key into a settings.json the user already owns.
-    manifest_record_edit "$sj" "$bak" cleanupPeriodDays created >/dev/null 2>&1 || true
+    manifest_record_edit "$sj" "$bak" cleanupPeriodDays created 14 >/dev/null 2>&1 || true
     # shellcheck disable=SC2016  # $h is a jq --arg variable; keep it literal in the shell
     jqprog='.apiKeyHelper=$h | .cleanupPeriodDays=14'
   fi
