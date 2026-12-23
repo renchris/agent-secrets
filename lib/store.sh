@@ -409,7 +409,8 @@ store_add_multiline() {
 }
 
 # Append a values-free manifest.toml row if NAME is not already present. Re-adding a NAME is a rotation, so
-# an existing row gets a fresh rotate_by and keeps every other field. The caller holds the store lock.
+# an existing row gets a fresh rotate_by and keeps every other field. The caller holds the store lock and has
+# already replaced the store, so a manifest that cannot be written is a warning, never a failed add (LC-12).
 _store_manifest_upsert() {
   local name="$1" man rotate
   man="$(agsec_manifest_toml)"; [ -f "$man" ] || return 0
@@ -428,7 +429,8 @@ _store_manifest_upsert() {
     return 0
   fi
   { printf '\n[[credential]]\nname = "%s"\nplatform = ""\nsource = "sops:secrets.env"\n' "$name"
-    printf 'scope = ""\nrotate_by = "%s"\nused_by = []\nsurface = ""\n' "$rotate"; } >>"$man"
+    printf 'scope = ""\nrotate_by = "%s"\nused_by = []\nsurface = ""\n' "$rotate"; } 2>/dev/null >>"$man" \
+    || agsec_warn "stored $name, but could not write its row in $man (is the file writable?); list shows no rotate date for it"
 }
 
 # Names whose value came from a colleague's envelope, one per line (names only; no key needed). `untyped` leaves
