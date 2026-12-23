@@ -412,6 +412,8 @@ _store_lock_dir() { printf '%s\n' "$(agsec_config_dir)/.store.lock"; }
 # Every writer of the store or the manifest holds this lock. RECOVERY_CMD may be empty.
 _store_lock() {  # RECOVERY_CMD
   agsec_lock "$(_store_lock_dir)" 10 && return 0
+  local cfg; cfg="$(agsec_config_dir)"
+  [ -w "$cfg" ] || agsec_die "Couldn't write in $cfg: the folder is missing or read-only. Check its owner and mode: ls -ld $cfg"
   agsec_fail conflict "Couldn't lock the store: another agent-secrets process is writing it." "${1:-}" "Retry"
 }
 
