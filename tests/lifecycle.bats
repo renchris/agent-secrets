@@ -255,7 +255,6 @@ _spy_argv() {
 }
 
 @test "LC-11: add's multi-line refusal must not send the user to share/receive, which refuse multi-line values too" {
-  skip "LC-11: lib/store.sh store_add says 'Multi-line secrets travel via share/receive'"
   lc_machine_a; lc_setup
   run lc_bin add TWO_LINES <<<"$LC_MARK-1"$'\n'"$LC_MARK-2"
   [ "$status" -eq 2 ]
