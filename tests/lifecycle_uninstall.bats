@@ -1,0 +1,186 @@
+#!/usr/bin/env bats
+# tests/lifecycle_uninstall.bats — the end of a store's life, and a store the previous releases left behind.
+# Made-up values, mock Keychain and gh.
+bats_require_minimum_version 1.5.0
+load test_helper
+load lifecycle_helper
+
+_no_dangling() {  # DIR
+  local f
+  for f in "$1"/*; do
+    if [ -L "$f" ] && [ ! -e "$f" ]; then echo "dangling: $f -> $(readlink "$f")"; return 1; fi
+  done
+}
+
+@test "uninstall: keeping the store leaves everything the user made and no broken wrapper, and a new setup reads the store" {
+  lc_machine_a; lc_make_values
+  mkdir -p "$LC_A/bin" "$LC_A/.claude"
+  echo 'my own tool' >"$LC_A/bin/mytool"
+  echo 'my own claude-agent' >"$LC_A/bin/claude-agent"
+  printf '{"model":"opus"}\n' >"$LC_A/.claude/settings.json"
+  lc_setup; lc_add_values
+  printf '%s' "$LC_MARK-api" | lc_bin add ANTHROPIC_API_KEY >/dev/null 2>&1
+  jq -e .apiKeyHelper "$LC_A/.claude/settings.json" >/dev/null       # the tool did edit it
+  echo 'my notes' >"$CFG/notes.txt"
+  jq '.theme="dark"' "$LC_A/.claude/settings.json" >"$BATS_TEST_TMPDIR/s" && cp "$BATS_TEST_TMPDIR/s" "$LC_A/.claude/settings.json"
+  cp "$CFG/secrets.env" "$BATS_TEST_TMPDIR/before"
+  run lc_bin uninstall </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$(cat "$LC_A/bin/mytool")" = 'my own tool' ]
+  [ "$(cat "$LC_A/bin/claude-agent")" = 'my own claude-agent' ]
+  [ "$(ls "$LC_A/bin")" = "$(printf 'claude-agent\nmytool')" ]
+  _no_dangling "$LC_A/bin" || return 1
+  [ "$(jq -cS . "$LC_A/.claude/settings.json")" = '{"model":"opus","theme":"dark"}' ]
+  [ "$(cat "$CFG/notes.txt")" = 'my notes' ]
+  cmp -s "$BATS_TEST_TMPDIR/before" "$CFG/secrets.env"
+  # The kept store is still the user's: setup mints nothing over it.
+  run lc_bin setup --headless --no-discovery </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  lc_values_intact "after uninstall and a new setup" || return 1
+}
+
+@test "uninstall: answering y on a terminal removes the store, both keys and the Keychain item; the pushed backup still opens with the saved key" {
+  lc_machine_a; lc_remote; lc_setup
+  printf '%s' "$LC_MARK-1" | lc_bin add FIRST >/dev/null 2>&1
+  lc_bin backup --repo me/store --yes >/dev/null 2>&1
+  cp "$CFG/recovery.key" "$BATS_TEST_TMPDIR/saved.key"; rm "$CFG/recovery.key"      # the human saved it off this Mac
+  lc_uninstall_tty y
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ ! -e "$CFG" ]
+  ! security find-generic-password -s agent-age-key -w >/dev/null 2>&1 || return 1
+  [ -z "$(LC_ALL=C grep -rl 'AGE-SECRET-KEY-' "$LC_A" 2>/dev/null || true)" ]
+  lc_machine_b; lc_clone "$BATS_TEST_TMPDIR/clone"
+  lc_on "$LC_B"; mkdir -p "$CFG"; cp "$BATS_TEST_TMPDIR/clone/secrets.env" "$CFG/secrets.env"
+  run lc_bin setup --restore <"$BATS_TEST_TMPDIR/saved.key"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$(lc_value FIRST)" = "$LC_MARK-1" ]
+}
+
+# What v0.1.4 left on disk where it differs from today: install-manifest `file` records with no `link`, and
+# a store lock with a pid and no start time (here from a command that was killed).
+_as_v014() {
+  local mf="$AGENT_SECRETS_HOME/.local/state/agent-secrets/install-manifest.json"
+  jq -e 'any(.[]; has("link"))' "$mf" >/dev/null || { echo "fixture: no link field to remove"; return 1; }
+  jq 'map(del(.link))' "$mf" >"$mf.t" && mv "$mf.t" "$mf"
+  mkdir "$CFG/.store.lock"
+  local dead; dead="$(bash -c 'echo $$')"; printf '%s\n' "$dead" >"$CFG/.store.lock/pid"
+}
+# v0.1.3 and earlier: classical keys, and sops's default suffix rule, which left a NAME ending in
+# _unencrypted in clear inside the store.
+_as_v013_store() {
+  { sed 's/^/V_JSON=/' "$LC_VALS/V_JSON"; printf '\n'
+    printf 'AWS_BACKUP_ACCESS_KEY_ID=decoy\nOLD_unencrypted=%s-old\n' "$LC_MARK"; } >"$BATS_TEST_TMPDIR/plain.env"
+  sops --config /dev/null -e --input-type dotenv --output-type dotenv \
+    --age "$(cat "$CFG/age.pub"),$(cat "$CFG/recovery.pub")" "$BATS_TEST_TMPDIR/plain.env" >"$CFG/secrets.env"
+  rm "$BATS_TEST_TMPDIR/plain.env"
+  grep -q "^OLD_unencrypted=$LC_MARK-old" "$CFG/secrets.env" || { echo "fixture: not the old layout"; return 1; }
+}
+
+@test "upgrade: a v0.1.4 layout keeps working through add, setup, backup and uninstall" {
+  lc_machine_a; lc_remote; lc_make_values
+  lc_setup; lc_add_values
+  _as_v014 || return 1
+  printf '%s' "$LC_MARK-new" | lc_bin add NEW >/dev/null 2>&1
+  lc_values_intact "add on the old layout" || return 1
+  run lc_bin setup --headless --no-discovery </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  lc_values_intact "setup on the old layout" || return 1
+  [ "$(lc_value NEW)" = "$LC_MARK-new" ]
+  run lc_bin backup --repo me/store --yes; [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  _as_v014 || return 1                       # uninstall straight on the old records too
+  run lc_bin uninstall </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ ! -e "$LC_A/bin" ] || { ls -l "$LC_A/bin"; return 1; }
+  lc_values_intact "kept store" || return 1
+}
+
+@test "upgrade: a v0.1.3 store with a plaintext entry is read, healed by the next add, then rekeyed, backed up and restored" {
+  lc_machine_a; lc_machine_b; lc_remote; lc_make_values
+  find "$LC_VALS" -type f ! -name V_JSON -exec rm -f {} +
+  lc_setup_classical
+  _as_v013_store || return 1
+  lc_values_intact "old store read" || return 1
+  [ "$(lc_value OLD_unencrypted)" = "$LC_MARK-old" ]
+  run lc_bin backup --repo me/store --yes                    # never push the plaintext entry
+  [ "$status" -ne 0 ]
+  lc_clone "$BATS_TEST_TMPDIR/clone" || true
+  [ -z "$(LC_ALL=C grep -rl "$LC_MARK" "$BATS_TEST_TMPDIR/clone" 2>/dev/null || true)" ]
+  printf '%s' "$LC_MARK-new" | lc_bin add NEW >/dev/null 2>&1
+  ! grep -q "$LC_MARK" "$CFG/secrets.env" || { echo "still in clear after an add"; return 1; }
+  run lc_rekey; [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  run lc_bin backup --repo me/store --yes; [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  lc_clone "$BATS_TEST_TMPDIR/clone"
+  lc_on "$LC_B"; mkdir -p "$CFG"; cp "$BATS_TEST_TMPDIR/clone/secrets.env" "$CFG/secrets.env"
+  run lc_bin setup --restore <"$BATS_TEST_TMPDIR/new-recovery.key"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  lc_values_intact "restored" || return 1
+  [ "$(lc_value OLD_unencrypted)" = "$LC_MARK-old" ]
+  [ "$(lc_value NEW)" = "$LC_MARK-new" ]
+}
+
+# --- findings (docs/review/store-lifecycle-tests-2026-12-22.md): each fails today, so each is skipped -----
+
+@test "LC-03: purging the only keys that open a pushed backup must say so first" {
+  skip "LC-03: cmd/uninstall.sh asks to delete the keys and never mentions backup-repo or an unsaved recovery.key"
+  lc_machine_a; lc_remote; lc_setup
+  printf '%s' "$LC_MARK-1" | lc_bin add FIRST >/dev/null 2>&1
+  lc_bin backup --repo me/store --yes >/dev/null 2>&1
+  [ -s "$CFG/recovery.key" ]                                 # never saved off this Mac
+  lc_uninstall_tty y
+  # Either a key that opens the backup is kept, or the output warned about the backup or the recovery key.
+  [ -s "$CFG/recovery.key" ] || [[ "$output" == *"me/store"* ]] || [[ "$output" == *[Rr][Ee][Cc][Oo][Vv][Ee][Rr][Yy]* ]] || return 1
+}
+
+@test "LC-05: uninstall must keep an apiKeyHelper and a cleanupPeriodDays the user set after install" {
+  skip "LC-05: lib/manifest.sh _manifest_rb_edit deletes the key without comparing its value with what was written"
+  lc_machine_a; lc_setup
+  printf '%s' "$LC_MARK-1" | lc_bin add ANTHROPIC_API_KEY >/dev/null 2>&1
+  local sj="$LC_A/.claude/settings.json"
+  jq '.apiKeyHelper="/opt/mine/helper" | .cleanupPeriodDays=30' "$sj" >"$BATS_TEST_TMPDIR/s" && cp "$BATS_TEST_TMPDIR/s" "$sj"
+  lc_bin uninstall </dev/null >/dev/null 2>&1
+  [ "$(jq -cS . "$sj")" = '{"apiKeyHelper":"/opt/mine/helper","cleanupPeriodDays":30}' ]
+}
+
+@test "LC-06: uninstall must revert a symlinked settings.json through the link, not replace the link" {
+  skip "LC-06: lib/manifest.sh _manifest_rb_edit does mv -f over the link; the linked file keeps the dead apiKeyHelper"
+  lc_machine_a; mkdir -p "$LC_A/dotfiles" "$LC_A/.claude"
+  printf '{"model":"opus"}\n' >"$LC_A/dotfiles/settings.json"
+  ln -s "$LC_A/dotfiles/settings.json" "$LC_A/.claude/settings.json"
+  lc_setup
+  printf '%s' "$LC_MARK-1" | lc_bin add ANTHROPIC_API_KEY >/dev/null 2>&1
+  lc_bin uninstall </dev/null >/dev/null 2>&1
+  [ -L "$LC_A/.claude/settings.json" ]
+  [ "$(jq -cS . "$LC_A/dotfiles/settings.json")" = '{"model":"opus"}' ]
+}
+
+@test "LC-07: a purge must not leave the private key behind a symlinked age.key and report the store purged" {
+  skip "LC-07: cmd/uninstall.sh rm -rf removes the link, not the key file it points to"
+  lc_machine_a; lc_setup; rm "$CFG/recovery.key"
+  mkdir "$LC_A/dotfiles"; mv "$CFG/age.key" "$LC_A/dotfiles/age.key"; ln -s "$LC_A/dotfiles/age.key" "$CFG/age.key"
+  lc_uninstall_tty y
+  [ ! -e "$LC_A/dotfiles/age.key" ] || [[ "$output" == *"dotfiles/age.key"* ]] || return 1
+}
+
+@test "LC-08: a purge must not delete a file the user put in the config folder without naming it" {
+  skip "LC-08: cmd/uninstall.sh rm -rf's the whole folder; the prompt names only the store and the age keys"
+  lc_machine_a; mkdir -p "$CFG"; echo 'mine, from before the install' >"$CFG/other-tool.conf"
+  lc_setup
+  lc_uninstall_tty y
+  [ -e "$CFG/other-tool.conf" ] || [[ "$output" == *other-tool.conf* ]] || return 1
+}
+
+@test "LC-09: uninstall must not leave wrappers on PATH that point into the tool folder it just removed" {
+  skip "LC-09: lib/manifest.sh restores a backed-up link to the first install's bin, then removes that folder"
+  lc_machine_a
+  # The released copy sets up first, then the same user runs setup from a checkout.
+  local inst="$LC_A/.agent-secrets"; mkdir -p "$inst"
+  cp -R "$REPO_ROOT/bin" "$REPO_ROOT/lib" "$REPO_ROOT/cmd" "$REPO_ROOT/VERSION" "$inst/"
+  ( export AGENT_SECRETS_LIB="$inst/lib"
+    # shellcheck source=/dev/null
+    . "$inst/lib/common.sh"; . "$inst/lib/manifest.sh"; manifest_init; manifest_record_file "$inst" ) >/dev/null
+  bash "$inst/bin/agent-secrets" setup --headless --no-discovery </dev/null >/dev/null 2>&1
+  lc_setup
+  lc_bin uninstall </dev/null >/dev/null 2>&1
+  [ ! -e "$inst" ]
+  if [ -d "$LC_A/bin" ]; then _no_dangling "$LC_A/bin"; fi
+}

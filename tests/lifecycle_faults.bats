@@ -204,7 +204,7 @@ _full_disk() {  # KB ARGS...
 # --- findings (docs/review/store-lifecycle-tests-2026-12-22.md): each fails today, so each is skipped -----
 
 @test "LC-01: a setup killed while it mints the keys must end, after a re-run, with a recovery key that opens the store" {
-  skip "LC-01: cmd/setup.sh resumes on age.key alone, so recovery.pub stays empty or is never minted"
+  skip "LC-01: cmd/setup.sh _key_ceremony resumes on age.key alone, so recovery.pub stays empty or is never minted"
   local n
   LC_B="$AGENT_SECRETS_HOME"
   # age-keygen calls on a fresh setup: 3 derives age.pub, 5 derives recovery.pub.
