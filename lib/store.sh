@@ -292,7 +292,7 @@ store_add() {
   case "$vrc" in
     0) ;;
     3) unset value
-       agsec_die "add takes a SINGLE-LINE value (received more than one line). Multi-line secrets travel via share/receive; a single-line value is what 'run' can inject as an env var." 2 ;;
+       agsec_die "add takes a SINGLE-LINE value (received more than one line). A single-line value is what 'run' can inject as an env var; multi-line secrets are not supported yet, and share and receive refuse them too." 2 ;;
     4) unset value
        agsec_die "add cannot store a value containing a NUL byte: an environment variable cannot hold one, so the value would be stored changed. Nothing was stored." 2 ;;
     *) unset value; agsec_die "store_add: could not read the value from stdin (perl exit $vrc). Nothing was stored." ;;
