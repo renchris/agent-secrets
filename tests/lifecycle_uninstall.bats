@@ -152,7 +152,6 @@ _as_v013_store() {
 }
 
 @test "LC-06: uninstall must revert a symlinked settings.json through the link, not replace the link" {
-  skip "LC-06: lib/manifest.sh _manifest_rb_edit does mv -f over the link; the linked file keeps the dead apiKeyHelper"
   lc_machine_a; mkdir -p "$LC_A/dotfiles" "$LC_A/.claude"
   printf '{"model":"opus"}\n' >"$LC_A/dotfiles/settings.json"
   ln -s "$LC_A/dotfiles/settings.json" "$LC_A/.claude/settings.json"
@@ -161,6 +160,17 @@ _as_v013_store() {
   lc_bin uninstall </dev/null >/dev/null 2>&1
   [ -L "$LC_A/.claude/settings.json" ]
   [ "$(jq -cS . "$LC_A/dotfiles/settings.json")" = '{"model":"opus"}' ]
+}
+
+@test "LC-06: a settings.json the tool created through a dangling link loses its keys, and the link stays" {
+  lc_machine_a; mkdir -p "$LC_A/dotfiles" "$LC_A/.claude"
+  ln -s "$LC_A/dotfiles/settings.json" "$LC_A/.claude/settings.json"
+  lc_setup
+  printf '%s' "$LC_MARK-1" | lc_bin add ANTHROPIC_API_KEY >/dev/null 2>&1
+  jq -e .apiKeyHelper "$LC_A/dotfiles/settings.json" >/dev/null
+  lc_bin uninstall </dev/null >/dev/null 2>&1
+  [ -L "$LC_A/.claude/settings.json" ]
+  [ "$(jq -cS . "$LC_A/dotfiles/settings.json")" = '{}' ]
 }
 
 @test "LC-07: a purge must not leave the private key behind a symlinked age.key and report the store purged" {
