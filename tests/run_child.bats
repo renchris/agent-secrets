@@ -2,6 +2,7 @@
 # tests/run_child.bats — what the child of `run` and the wrappers gets and gives back: its environment, its
 # stdin, stdout and terminal, signals and exit codes. Most tests run twice, because run has two paths:
 # without an allowlist it becomes the child (exec); with one it stays alive beside it to stop the proxy.
+# shellcheck disable=SC2016  # single-quoted scripts are expanded by the child
 load test_helper
 load run_helper
 
@@ -9,13 +10,13 @@ load run_helper
 
 @test "the child gets every stored secret exactly, the store wins over the caller, and nothing extra appears" {
   run_store
-  printf '%s' 'made-up "one" $HOME' | store_add MADE_UP_ONE 2>/dev/null
-  printf '%s' 'made-up-two=='       | store_add MADE_UP_TWO 2>/dev/null
+  put MADE_UP_ONE 'made-up "one" $HOME'
+  put MADE_UP_TWO 'made-up-two=='
   cat >"$T/dump" <<'PL'
 open my $f, ">", $ARGV[0] or die; print $f "$_=$ENV{$_}\n" for sort keys %ENV; close $f;
 PL
   export MADE_UP_ONE=from-the-caller MADE_UP_CALLER=kept
-  local mode extra
+  local mode extra names; names="$(agsec list --json | jq -r '.[].name' | paste -s -d '|' -)"
   for mode in off on; do
     bound "$mode"
     /usr/bin/perl "$T/dump" "$T/without"
@@ -24,9 +25,10 @@ PL
     grep -qxF 'MADE_UP_TWO=made-up-two==' "$T/with"
     grep -qxF 'MADE_UP_CALLER=kept' "$T/with"
     # Names that are new or changed, minus the store's own, the shell's, and the ones run documents. The
-    # SOPS_AGE_KEY pair is a known finding (SR-2, security review of 2026-12-22).
+    # SOPS_AGE_KEY pair is a known finding (SR-2, security review of 2026-12-22); the SOPS_DISABLE switch
+    # holds no secret.
     extra="$(comm -13 <(sort "$T/without") <(sort "$T/with") | sed 's/=.*//' \
-      | grep -vxE "$(store_names | paste -s -d '|' -)|_|SHLVL|PWD|OLDPWD|AGENT_SECRETS_(ROOT|LIB|CMD)|SOPS_AGE_KEY_(CMD|FILE)" || true)"
+      | grep -vxE "$names|_|SHLVL|PWD|OLDPWD|AGENT_SECRETS_(ROOT|LIB|CMD)|SOPS_AGE_KEY_(CMD|FILE)|SOPS_DISABLE_VERSION_CHECK" || true)"
     [ "$mode" = off ] || extra="$(grep -vxE '(HTTPS|HTTP|ALL|NO)_PROXY|(https|http|all|no)_proxy|AGENT_SECRETS_EGRESS_PROXY' <<<"$extra" || true)"
     [ -z "$extra" ] || { echo "bound $mode: unexpected in the child: $extra"; return 1; }
   done
@@ -34,7 +36,8 @@ PL
 
 @test "a store that cannot be decrypted never starts the child" {
   run_store
-  sed 's/ENC\[AES256_GCM,data:./ENC[AES256_GCM,data:!/' "$(agsec_store_file)" >"$T/s"; cat "$T/s" >"$(agsec_store_file)"
+  local store="$AGENT_SECRETS_HOME/.config/secrets/secrets.env"
+  sed 's/ENC\[AES256_GCM,data:./ENC[AES256_GCM,data:!/' "$store" >"$T/s"; cat "$T/s" >"$store"
   local mode
   for mode in off on; do
     bound "$mode"
@@ -57,7 +60,6 @@ PL
       [ "$status" -eq "$c" ] || { echo "bound $mode: exit $c came back as $status"; return 1; }
     done
     for c in 6 9 15; do
-      # shellcheck disable=SC2016
       run rn -- sh -c 'kill -"$1" $$; sleep 5' sh "$c"
       [ "$status" -eq $((128 + c)) ] || { echo "bound $mode: signal $c came back as $status"; return 1; }
     done
@@ -89,7 +91,6 @@ catcher() {  # SIG
 
 @test "a bounded child that ignores TERM is killed after 10 seconds, not before" {
   run_store; bound on
-  # shellcheck disable=SC2016
   start "${RUN[@]}" sh -c 'trap "" TERM; echo $$ >"$0/pid"; : >"$0/ready"; while :; do sleep 0.2; done' "$T"
   until_ok 30 test -f "$T/ready"
   cp "$T/pid" "$T/kill-me"
@@ -128,7 +129,6 @@ SH
     bound "$mode"
     rn -- cat <"$T/in" >"$T/out" 2>"$T/err"
     cmp "$T/in" "$T/out"
-    # shellcheck disable=SC2016
     rn -- sh -c 'echo to-stderr >&2' >"$T/out" 2>"$T/err"
     [ ! -s "$T/out" ]; grep -qx to-stderr "$T/err"
     rn -- sh -c 'echo ran' <&- >"$T/out" 2>/dev/null     # a caller with stdin closed
@@ -179,7 +179,6 @@ PL
   local mode
   for mode in off on; do
     bound "$mode"
-    # shellcheck disable=SC2016
     run lab tty expect:ready 'send:\x1c' -- "${RUN[@]}" /usr/bin/perl -e '$|=1; $SIG{QUIT}=sub{$q=1}; print "ready\n";
       select(undef,undef,undef,0.1) until $q; sleep 1; exit 7'
     [[ "$output" == *"EXIT 7" ]] || { echo "bound $mode: $output"; return 1; }
@@ -193,16 +192,16 @@ PL
   run_store; fetcher; serve up
   cat >"$T/job" <<'SH'
 #!/bin/sh
-echo ready; until [ -f "$1/go" ]; do sleep 0.1; done
+echo ready; until [ -f "$1/go" ]; do echo . >>"$1/ticks"; sleep 0.1; done
 "$1/fetch" "$2"; exit 5
 SH
   chmod +x "$T/job"
   local mode
   for mode in off on; do
     bound "$mode"; rm -f "$T/go"
-    ( sleep 3; : >"$T/go" ) >/dev/null 2>&1 3>&- 4>&- &
-    run lab tty expect:ready 'send:\x1a' stopped fg -- "${RUN[@]}" "$T/job" "$T" "http://127.0.0.1:$PORT/"
-    [ "$status" -eq 0 ] && [[ "$output" == *"[stopped]"*from:up*"EXIT 5" ]] || { echo "bound $mode: $output"; return 1; }
+    ( sleep 5; : >"$T/go" ) >/dev/null 2>&1 3>&- 4>&- &
+    run lab tty expect:ready 'send:\x1a' stopped idle:"$T/ticks" fg -- "${RUN[@]}" "$T/job" "$T" "http://127.0.0.1:$PORT/"
+    [ "$status" -eq 0 ] && [[ "$output" == *"[stopped][idle]"*from:up*"EXIT 5" ]] || { echo "bound $mode: $output"; return 1; }
   done
 }
 
@@ -231,7 +230,7 @@ SH
 
 @test "claude-agent and cursor-agent pass arguments, secrets and exit codes, bounded or not" {
   run_store
-  printf 'made-up-wrapped' | store_add MADE_UP_KEY 2>/dev/null
+  put MADE_UP_KEY made-up-wrapped
   mkdir -p "$T/bin dir"
   printf '#!/bin/sh\nprintf "<%%s>" "$@"; echo "$MADE_UP_KEY:${HTTPS_PROXY:-direct}"; exit 6\n' >"$T/bin dir/claude"
   chmod +x "$T/bin dir/claude"; cp "$T/bin dir/claude" "$T/bin dir/Cursor"
@@ -250,12 +249,12 @@ SH
 
 @test "apiKeyHelper with no ANTHROPIC_API_KEY stored fails and prints nothing on stdout" {
   run_store
-  printf 'made-up-other' | store_add MADE_UP_KEY 2>/dev/null
+  put MADE_UP_KEY made-up-other
   local rc=0
   lab bound 40 bash "$REPO_ROOT/bin/apiKeyHelper" >"$T/out" 2>"$T/err" || rc=$?
   [ "$rc" -ne 0 ]; [ "$rc" -ne 124 ]
   [ ! -s "$T/out" ]
-  ! grep -q made-up-other "$T/err"
+  [ "$(grep -c made-up-other "$T/err")" -eq 0 ]
 }
 
 # --- open findings ------------------------------------------------------------------------------------
@@ -268,7 +267,6 @@ SH
     bound "$mode"
     for s in USR1 USR2; do
       rm -f "$T/ready" "$T/caught"; catcher "$s"
-      # shellcheck disable=SC2016
       start "${RUN[@]}" sh -c 'echo $$ >"$0/kill-me"; exec "$0/catcher"' "$T"; until_ok 30 test -f "$T/ready"
       kill -s "$s" "$BG"; finish "$BG" 20
       [ "$RC" -eq 7 ] || { echo "bound $mode, $s: run died with $RC and left the child running"; return 1; }
@@ -279,7 +277,6 @@ SH
 @test "RE-11 a child that reloads on HUP is not killed 10 seconds later" {
   finding RE-11
   run_store; bound on
-  # shellcheck disable=SC2016
   start "${RUN[@]}" sh -c 'trap ": >\"$0/reloaded\"" HUP; echo $$ >"$0/kill-me"; : >"$0/ready"; while :; do sleep 0.1; done' "$T"
   until_ok 30 test -f "$T/ready"
   kill -HUP "$BG"; until_ok 10 test -f "$T/reloaded"
@@ -293,7 +290,6 @@ SH
   local mode
   for mode in off on; do
     bound "$mode"
-    # shellcheck disable=SC2016
     run lab tty expect:ready stopped fg -- "${RUN[@]}" sh -c 'echo ready; kill -STOP $$; exit 5'
     [[ "$output" == *"[stopped]"*"EXIT 5" ]] || { echo "bound $mode: $output"; return 1; }
   done

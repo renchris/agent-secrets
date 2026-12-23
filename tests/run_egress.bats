@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
 # tests/run_egress.bats — the outbound allowlist over the life of a `run`: whose proxy, for how long, and
 # what the child can reach when the proxy, the rules or the proxy variables change underneath it.
+# shellcheck disable=SC2016  # single-quoted scripts are expanded by the child
 load test_helper
 load run_helper
 
@@ -46,7 +47,6 @@ SH
 
 @test "a proxy that dies mid-run cuts the child off; nothing goes out directly" {
   run_store; fetcher; serve up; bound on
-  # shellcheck disable=SC2016
   start "${RUN[@]}" sh -c '"$0/fetch" "$1" >"$0/before"; : >"$0/ready"
     until [ -f "$0/go" ]; do sleep 0.05; done
     "$0/fetch" "$1" >"$0/after"; exit 9' "$T" "http://127.0.0.1:$PORT/"
@@ -80,7 +80,6 @@ SH
 
 @test "the caller's NO_PROXY and no_proxy cannot exempt a host from the bound" {
   run_store; serve up; bound on other.invalid
-  # shellcheck disable=SC2016
   run env NO_PROXY='*' no_proxy='*' python3 "$REPO_ROOT/tests/run_egress_lab.py" bound 40 "${RUN[@]}" \
     sh -c 'echo "[$NO_PROXY][$no_proxy]"; for v in HTTPS_PROXY https_proxy HTTP_PROXY http_proxy ALL_PROXY all_proxy; do printenv "$v"; done | sort -u'
   [ "$status" -eq 0 ]
@@ -90,7 +89,6 @@ SH
 
 @test "a lower-case https_proxy is deferred to with a notice, not silently" {
   run_store; bound on
-  # shellcheck disable=SC2016
   run env https_proxy=http://corp.invalid:3128 python3 "$REPO_ROOT/tests/run_egress_lab.py" bound 40 "${RUN[@]}" \
     sh -c 'echo "child:$https_proxy:$HTTPS_PROXY"'
   [ "$status" -eq 0 ]
@@ -107,8 +105,7 @@ SH
 
 @test "the proxy process never holds a stored secret" {
   run_store; bound on
-  printf 'made-up-proxyleak-1' | store_add MADE_UP_KEY 2>/dev/null
-  # shellcheck disable=SC2016
+  put MADE_UP_KEY made-up-proxyleak-1
   start "${RUN[@]}" sh -c '[ "$MADE_UP_KEY" = made-up-proxyleak-1 ] && : >"$0/ready"; exec sleep 30' "$T"
   until_ok 30 test -f "$T/ready"
   local p env; p="$(proxies)"; [ -n "$p" ]
@@ -121,12 +118,10 @@ SH
   finding RE-05
   run_store; bound off
   ln -s "$T/unmounted/egress.allow" "$ALLOW"
-  # shellcheck disable=SC2016
   run rn -- sh -c 'echo "child:$HTTPS_PROXY"'
   [ "$status" -ne 0 ] || [[ "$output" == *"egress"* ]] || { echo "ran unbounded without a word: $output"; return 1; }
   [ "$(id -u)" -ne 0 ] || return 0        # root reads a mode-000 file
   rm "$ALLOW"; bound on; chmod 000 "$ALLOW"
-  # shellcheck disable=SC2016
   run rn -- sh -c 'echo "child:$HTTPS_PROXY"'
   [ "$status" -ne 0 ] || [[ "$output" == *"egress"* ]] || { echo "mode 000: ran unbounded without a word: $output"; return 1; }
 }
