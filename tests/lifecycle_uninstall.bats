@@ -61,7 +61,8 @@ _no_dangling() {  # DIR
 _as_v014() {
   local mf="$AGENT_SECRETS_HOME/.local/state/agent-secrets/install-manifest.json"
   jq -e 'any(.[]; has("link"))' "$mf" >/dev/null || { echo "fixture: no link field to remove"; return 1; }
-  jq 'map(del(.link))' "$mf" >"$mf.t" && mv "$mf.t" "$mf"
+  # The recorded sha is of the OLD release's wrapper: an upgrade changed the bytes the link leads to.
+  jq 'map(if has("link") then del(.link) | .sha256 = "0" * 64 else . end)' "$mf" >"$mf.t" && mv "$mf.t" "$mf"
   mkdir "$CFG/.store.lock"
   local dead; dead="$(bash -c 'echo $$')"; printf '%s\n' "$dead" >"$CFG/.store.lock/pid"
 }
