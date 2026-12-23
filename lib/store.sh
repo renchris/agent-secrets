@@ -413,7 +413,8 @@ store_add_multiline() {
 }
 
 # Append a values-free manifest.toml row if NAME is not already present. Re-adding a NAME is a rotation, so
-# an existing row gets a fresh rotate_by and keeps every other field. The caller holds the store lock.
+# an existing row gets a fresh rotate_by and keeps every other field. The caller holds the store lock and has
+# already replaced the store, so it turns a failure here into a warning, never a failed add (LC-12).
 _store_manifest_upsert() {
   local name="$1" man rotate
   man="$(agsec_manifest_toml)"; [ -f "$man" ] || return 0
