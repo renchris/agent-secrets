@@ -111,6 +111,13 @@ egress_run() {
     agsec_die "egress: $(egress_allow_file) is there but can't be read, so the allowlist can't be applied. Fix or remove that file, or skip the allowlist for one run with AGENT_SECRETS_NO_EGRESS=1."
   fi
   egress_start || store_exec -- "$@"         # start failed (warned) → honest fallback (execs; no proxy to reap)
+  # Only HTTPS_PROXY is deferred to. With just one of these set, deferring would leave some of the child's
+  # traffic unbounded, so the bound replaces them and says so. Names only: a proxy URL can hold a password.
+  local v replaced=""
+  for v in HTTP_PROXY http_proxy ALL_PROXY all_proxy; do
+    [ -z "${!v:-}" ] || replaced="${replaced:+$replaced, }$v"
+  done
+  [ -z "$replaced" ] || agsec_warn "egress: the allowlist proxy replaces your $replaced for this run — set HTTPS_PROXY to keep your own proxy instead of the allowlist"
   export HTTPS_PROXY="http://127.0.0.1:$EGRESS_PORT" HTTP_PROXY="http://127.0.0.1:$EGRESS_PORT" ALL_PROXY="http://127.0.0.1:$EGRESS_PORT"
   export https_proxy="$HTTPS_PROXY" http_proxy="$HTTP_PROXY" all_proxy="$ALL_PROXY"
   export NO_PROXY="127.0.0.1,localhost" no_proxy="127.0.0.1,localhost"   # keep the proxy hop + local services direct
