@@ -7,10 +7,6 @@
 unset CLAUDECODE CLAUDE_CODE HTTPS_PROXY https_proxy HTTP_PROXY http_proxy ALL_PROXY all_proxy NO_PROXY \
   no_proxy AGENT_SECRETS_NO_EGRESS AGENT_SECRETS_EGRESS_PROXY
 
-# A skipped test names an open finding in docs/review/run-egress-tests-2026-12-23.md. Set
-# AGSEC_RUN_REVIEW_REPROS=1 to run them; each fails until its finding is fixed.
-finding() { [ -n "${AGSEC_RUN_REVIEW_REPROS:-}" ] || skip "$1 is an open finding; unskip once it is fixed"; }
-
 need_lab() {
   command -v python3 >/dev/null 2>&1 || skip "no python3"
   [ -x /usr/bin/perl ] || skip "no /usr/bin/perl"
