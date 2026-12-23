@@ -66,7 +66,6 @@ ROWS
 }
 
 @test "RE-02 a client that finishes sending still gets the answer" {
-  finding RE-02
   relay half_close
 }
 
