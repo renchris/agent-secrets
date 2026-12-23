@@ -169,9 +169,10 @@ _full_disk() {  # KB ARGS...
   _full_disk 4 setup --headless --no-discovery </dev/null
   [ "$status" -ne 0 ]
   [[ "$output" != *"You're set up"* ]] || return 1
+  cp "$CFG/recovery.key" "$BATS_TEST_TMPDIR/told.key"        # the failed run told the user to save this file
   lc_setup
   printf '%s' "$LC_MARK-kept" | lc_bin add KEPT >/dev/null 2>&1
-  lc_opens "$CFG/recovery.key" "$CFG/secrets.env"            # the recovery key kept from the failed run is live
+  lc_opens "$BATS_TEST_TMPDIR/told.key" "$CFG/secrets.env"   # so that key, not a newer one, must open the store
 
   lc_machine_b; cp "$CFG/recovery.key" "$BATS_TEST_TMPDIR/saved.key"; cp "$CFG/secrets.env" "$BATS_TEST_TMPDIR/copy.env"
   lc_on "$LC_B"; mkdir -p "$CFG"; cp "$BATS_TEST_TMPDIR/copy.env" "$CFG/secrets.env"
