@@ -15,12 +15,12 @@ my ($proxy, @cmd) = @ARGV;
 die "usage: run-supervisor.pl <proxy-pid> CMD [ARG...]\n" unless @cmd && $proxy =~ /^[1-9][0-9]*\z/;
 $0 = 'agent-secrets run';   # the command line belongs to the child's own ps entry
 
-# TERM and HUP are forwarded. INT and QUIT are not: the terminal already sent them to the whole foreground
+# TERM, HUP, USR1 and USR2 are forwarded. INT and QUIT are not: the terminal already sent them to the whole foreground
 # group, and a second INT makes TUIs like claude quit; catching them only keeps this process alive. A signal
 # the caller ignored (nohup) stays ignored, here and in the child, as when run becomes the child itself.
-my @forward = qw(TERM HUP);
+my @forward = qw(TERM HUP USR1 USR2);
 my %got;
-my $mask = POSIX::SigSet->new(SIGTERM, SIGHUP, SIGINT, SIGQUIT, SIGCHLD, SIGCONT, SIGALRM);
+my $mask = POSIX::SigSet->new(SIGTERM, SIGHUP, SIGUSR1, SIGUSR2, SIGINT, SIGQUIT, SIGCHLD, SIGCONT, SIGALRM);
 my $before = POSIX::SigSet->new;
 sigprocmask(SIG_BLOCK, $mask, $before);
 my @caught = grep { ($SIG{$_} || '') ne 'IGNORE' } @forward, qw(INT QUIT);

@@ -260,7 +260,6 @@ SH
 # --- open findings ------------------------------------------------------------------------------------
 
 @test "RE-10 USR1 and USR2 sent to run reach the child" {
-  finding RE-10
   run_store
   local mode s
   for mode in off on; do
