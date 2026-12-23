@@ -296,14 +296,17 @@ SH
 }
 
 @test "RE-13 a wrapper that finds itself as the command stops instead of looping" {
-  finding RE-13
   run_store
-  mkdir "$T/loop"; ln -s "$REPO_ROOT/bin/claude-agent" "$T/loop/claude"
-  local mode
+  mkdir "$T/loop"; ln -s "$REPO_ROOT/bin/claude-agent" "$T/loop/claude"; ln -s "$REPO_ROOT/bin/cursor-agent" "$T/loop/cursor"
+  local mode w bin
   for mode in off on; do
     bound "$mode"
-    run env PATH="$T/loop:$PATH" python3 "$REPO_ROOT/tests/run_egress_lab.py" bound 8 bash "$REPO_ROOT/bin/claude-agent" --version
-    [ "$status" -ne 0 ] && [ "$status" -ne 124 ] || { echo "bound $mode: still looping after 8 s"; return 1; }
+    for w in claude-agent cursor-agent; do
+      for bin in "$T/loop/cursor" cursor; do       # CURSOR_BIN as a path, and as a word looked up on PATH
+        run env PATH="$T/loop:$PATH" CURSOR_BIN="$bin" python3 "$REPO_ROOT/tests/run_egress_lab.py" bound 8 bash "$REPO_ROOT/bin/$w" --version
+        [ "$status" -eq 1 ] && [[ "$output" == *"is this wrapper ($w)"* ]] || { echo "$w, bound $mode: $status $output"; return 1; }
+      done
+    done
   done
 }
 

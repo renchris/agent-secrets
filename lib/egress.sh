@@ -82,6 +82,15 @@ _egress_reap() {
   kill -TERM "-$EGRESS_PROXY_PID" 2>/dev/null || kill "$EGRESS_PROXY_PID" 2>/dev/null || true
 }
 
+# For the wrappers: refuse when CMD resolves to the wrapper itself. A `claude` link to claude-agent would
+# otherwise start itself forever, decrypting the store each time. -ef follows links on both sides.
+egress_refuse_self() {  # WRAPPER_FILE CMD
+  local found; found="$(type -P "$2" 2>/dev/null || true)"
+  if [ -n "$found" ] && [ "$found" -ef "$1" ]; then
+    agsec_die "Can't run $2: $found is this wrapper ($(basename "$1")), not the program it starts. Remove that link, or put the real program first."
+  fi
+}
+
 # The single entry point for `run` and the wrappers: inject secrets AND, when an allowlist is configured
 # (and not opted out via AGENT_SECRETS_NO_EGRESS), route the child's HTTP(S) through the loopback bound.
 # Execs (process-replace) when there is no proxy to tear down; otherwise stays alive to reap the proxy
