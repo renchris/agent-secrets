@@ -172,11 +172,21 @@ _as_v013_store() {
 }
 
 @test "LC-08: a purge must not delete a file the user put in the config folder without naming it" {
-  skip "LC-08: cmd/uninstall.sh rm -rf's the whole folder; the prompt names only the store and the age keys"
   lc_machine_a; mkdir -p "$CFG"; echo 'mine, from before the install' >"$CFG/other-tool.conf"
   lc_setup
+  mkdir "$CFG/.mine"; echo x >"$CFG/.mine/f"
+  # Everything the tool can leave there, interrupted commands included.
+  mkdir "$CFG/.rekey" "$CFG/.rekey.gone.1" "$CFG/.store.lock"; echo 1 >"$CFG/.store.lock/pid"
+  local f
+  for f in .agsec-add.abcdef .agsec-add.abcdef.f .agsec-recv.abcdef .agsec.abcdef .restore.abcdef .restore-pending \
+    .secrets.env.abcdef .age.key.abcdef age.key.legacy .age.key.legacy.abcdef recovery.key.unused recovery.key.unused.20260101000000 \
+    former-primary.pub backup-repo egress.allow; do echo x >"$CFG/$f"; done
   lc_uninstall_tty y
-  [ -e "$CFG/other-tool.conf" ] || [[ "$output" == *other-tool.conf* ]] || return 1
+  [ "$status" -eq 0 ]
+  [ "$(cat "$CFG/other-tool.conf")" = 'mine, from before the install' ]
+  [ "$(cat "$CFG/.mine/f")" = x ]
+  [ "$(ls -A "$CFG")" = "$(printf '.mine\nother-tool.conf')" ] || { ls -A "$CFG"; return 1; }
+  [[ "$output" == *"not files agent-secrets made: other-tool.conf .mine"* ]] || { echo "$output"; return 1; }
 }
 
 @test "LC-09: uninstall must not leave wrappers on PATH that point into the tool folder it just removed" {
