@@ -21,4 +21,5 @@ if pgrep -x Cursor >/dev/null 2>&1; then
   agsec_die "Cursor is already running — quit it first (Cmd-Q), then re-run cursor-agent so secrets inject into a clean process"
 fi
 [ -f "$(agsec_store_file)" ] || agsec_die "no store found — run: agent-secrets setup"
+egress_refuse_self "$_self" "$CURSOR_BIN"
 egress_run -- "$CURSOR_BIN" "$@"   # inject secrets + (if an allowlist is configured) bound egress
