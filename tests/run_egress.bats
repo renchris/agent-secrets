@@ -114,16 +114,25 @@ SH
   [[ "$env" != *proxyleak* ]]
 }
 
-@test "RE-05 an allowlist that cannot be read is not treated as no allowlist, silently" {
-  finding RE-05
+@test "RE-05 an allowlist that cannot be read stops run; opting out still works, and doctor says so" {
   run_store; bound off
-  ln -s "$T/unmounted/egress.allow" "$ALLOW"
-  run rn -- sh -c 'echo "child:$HTTPS_PROXY"'
-  [ "$status" -ne 0 ] || [[ "$output" == *"egress"* ]] || { echo "ran unbounded without a word: $output"; return 1; }
-  [ "$(id -u)" -ne 0 ] || return 0        # root reads a mode-000 file
-  rm "$ALLOW"; bound on; chmod 000 "$ALLOW"
-  run rn -- sh -c 'echo "child:$HTTPS_PROXY"'
-  [ "$status" -ne 0 ] || [[ "$output" == *"egress"* ]] || { echo "mode 000: ran unbounded without a word: $output"; return 1; }
+  local kind
+  for kind in link dir mode; do
+    rm -rf "$ALLOW"
+    case "$kind" in
+      link) ln -s "$T/unmounted/egress.allow" "$ALLOW" ;;
+      dir)  mkdir "$ALLOW" ;;
+      mode) [ "$(id -u)" -ne 0 ] || continue          # root reads a mode-000 file
+            bound on; chmod 000 "$ALLOW" ;;
+    esac
+    run rn -- touch "$T/started"
+    [ "$status" -eq 1 ] && [[ "$output" == *"egress.allow is there but can't be read"* ]] || { echo "$kind: $status $output"; return 1; }
+    [ ! -e "$T/started" ] || { echo "$kind: the child ran without its bound"; return 1; }
+    run rn --no-egress -- echo ran
+    [ "$status" -eq 0 ] && [[ "$output" == *ran* ]] || { echo "$kind, opted out: $output"; return 1; }
+    run agsec doctor --gates
+    [[ "$output" == *"egress.allow can't be read"* ]] || { echo "$kind, doctor: $output"; return 1; }
+  done
 }
 
 @test "RE-06 a caller's proxy set only as HTTP_PROXY or ALL_PROXY is not dropped silently" {
