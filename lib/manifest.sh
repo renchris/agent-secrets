@@ -5,7 +5,8 @@
 # Sourced AFTER lib/common.sh (uses its path/log helpers). Requires jq.
 # Record types:
 #   file      {type,path,sha256,mode}
-#   edit      {type,path,backup,marker}   — revert a third-party config edit (e.g. settings.json)
+#   edit      {type,path,backup,marker,value}   — revert a third-party config edit (e.g. settings.json);
+#             value (JSON, optional) is what the tool wrote under marker
 #   keychain  {type,service}
 #   launchd   {type,label,plist}
 #   pathblock {type,file,marker,created,style}   — style: sh ('#' markers) | md (HTML-comment markers)
@@ -110,11 +111,11 @@ _manifest_file_matches() {  # REC PATH
 }
 
 manifest_record_edit() {
-  local p="$1" backup="$2" marker="${3:-}" created="${4:-}"
+  local p="$1" backup="$2" marker="${3:-}" created="${4:-}" value="${5:-null}"   # value: JSON
   # created="created" ⇒ the tool CREATED this file (there was nothing before); rollback DELETES it
   # rather than restoring the backup (which would leave an empty {} residue).
-  _manifest_append "$(jq -cn --arg path "$p" --arg backup "$backup" --arg marker "$marker" --arg created "$created" \
-    '{type:"edit",path:$path,backup:$backup,marker:$marker,created:($created=="created")}')"
+  _manifest_append "$(jq -cn --arg path "$p" --arg backup "$backup" --arg marker "$marker" --arg created "$created" --argjson value "$value" \
+    '{type:"edit",path:$path,backup:$backup,marker:$marker,created:($created=="created")} + (if $value == null then {} else {value:$value} end)')"
 }
 
 manifest_record_keychain() {
@@ -393,10 +394,36 @@ _manifest_rb_file() {
   return 1
 }
 
+# 0 when the key an edit record added no longer holds what the tool wrote: the user set it since, so it is
+# theirs (LC-05). A key that is gone, or whose written value is unknown, is not "changed". Records from
+# before `value` existed: the helper path is known when the manifest still lists that wrapper, and
+# cleanupPeriodDays was only ever written as 14.
+_manifest_edit_changed() {  # REC PATH MARKER
+  local want cur helper
+  want="$(jq -c '.value // null' <<<"$1")"
+  if [ "$want" = null ]; then
+    helper="$(agsec_bin_dir)/apiKeyHelper"
+    case "$3" in
+      apiKeyHelper)
+        jq -e --arg p "$helper" 'any(.[]; .type == "file" and .path == $p)' "$(agsec_install_manifest)" >/dev/null 2>&1 || return 1
+        want="$(jq -cn --arg h "$helper" '$h')" ;;
+      cleanupPeriodDays) want=14 ;;
+      *) return 1 ;;
+    esac
+  fi
+  cur="$(jq -c --arg k "$3" '.[$k]' "$2" 2>/dev/null)" || return 1
+  [ -n "$cur" ] && [ "$cur" != null ] && [ "$cur" != "$want" ]
+}
+
 _manifest_rb_edit() {
   local rec="$1" dry="$2" p backup created marker
   p="$(jq -r '.path' <<<"$rec")"; backup="$(jq -r '.backup' <<<"$rec")"
   created="$(jq -r '.created // false' <<<"$rec")"; marker="$(jq -r '.marker // ""' <<<"$rec")"
+  if [ -n "$marker" ] && [ -f "$p" ] && agsec_have jq && _manifest_edit_changed "$rec" "$p" "$marker"; then
+    if [ "$dry" -eq 1 ]; then agsec_plan "(dry-run) keep key .$marker in: $p (changed since install)"
+    else agsec_receipt_attn "kept: .$marker in $p (changed since install, so it is yours)"; fi
+    return 3
+  fi
   if [ "$dry" -eq 1 ]; then
     if [ -n "$marker" ]; then agsec_plan "(dry-run) remove key .$marker from: $p$([ "$created" = true ] && printf ' (delete if now empty)')"
     elif [ "$created" = true ]; then agsec_plan "(dry-run) remove tool-created file: $p"
