@@ -257,7 +257,7 @@ SH
   [ "$(grep -c made-up-other "$T/err")" -eq 0 ]
 }
 
-# --- open findings ------------------------------------------------------------------------------------
+# --- regressions for fixed findings (RE-nn) ------------------------------------------------------------
 
 @test "RE-10 USR1 and USR2 sent to run reach the child" {
   run_store

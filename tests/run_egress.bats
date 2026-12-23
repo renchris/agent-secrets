@@ -163,7 +163,6 @@ SH
 }
 
 @test "RE-08 a run ended while its proxy starts leaves no proxy behind" {
-  finding RE-08
   run_store; bound on
   # egress_start removes its port file once the proxy is up; that rm is where the signal lands.
   mkdir "$T/shim"
