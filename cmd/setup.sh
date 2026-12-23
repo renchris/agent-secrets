@@ -56,6 +56,38 @@ _preflight() {
   ui_say "  Install recipes for gh/az (brew-less):  agent-secrets help onboarding"
 }
 
+# _keygen suppresses age-keygen's "Public key: age1…" stderr banner on SUCCESS (two unlabelled
+# key lines printed before any explanation read as something the user must write down) while
+# replaying the FULL stderr on failure — the reason the old code refused a bare 2>/dev/null.
+_keygen() {
+  local out
+  if ! out="$(age-keygen -pq -o "$1" 2>&1)"; then
+    printf '%s\n' "$out" >&2
+    agsec_die "could not generate a key at $1 — see the error above"
+  fi
+}
+
+# A setup killed while it minted the keys leaves age.key with no recovery.pub, and the store was never
+# created. Finish the pair before store_init, which would otherwise encrypt to the primary alone: the
+# recovery key on disk then opened nothing, or there was none, and the user was told to save it (LC-01).
+# Only with no store yet: a store already wrapped to one key must not gain a recipient here. A classical
+# primary was not minted by this version, so no recovery key is minted beside it (the classes must match).
+_finish_recovery_mint() {  # CONFIG_DIR
+  local rec="$1/recovery.key" pub="$1/recovery.pub" r
+  [ ! -s "$(agsec_store_file)" ] && [ ! -s "$pub" ] || return 0
+  if [ ! -s "$rec" ]; then
+    [ "$(store_key_class "$(tr -d '[:space:]' <"$(agsec_age_pub_file)")")" = pq ] || return 0
+    _pq_preflight
+    rm -f "$rec"                                     # a 0-byte leftover (age-keygen -o is O_EXCL)
+    _keygen "$rec"
+  fi
+  r="$(age-keygen -y "$rec")" \
+    || agsec_die "cannot read the recovery key an interrupted setup left at $rec — move that file aside, then re-run: agent-secrets setup"
+  printf '%s\n' "$r" | agsec_atomic_write "$pub" || agsec_die "could not write $pub"
+  # UNATTENDED keeps recovery.pub only, as in the uninterrupted ceremony.
+  [ -z "$UNATTENDED" ] || rm -f "$rec"
+}
+
 _key_ceremony() {
   local cfg; cfg="$(agsec_config_dir)"; mkdir -p "$cfg"; chmod 700 "$cfg" 2>/dev/null || true
   local kf pf; kf="$(agsec_age_key_file)"; pf="$(agsec_age_pub_file)"
@@ -72,6 +104,7 @@ _key_ceremony() {
     # saved recovery key (R13-R1). Only the restore may finish them.
     [ ! -e "$cfg/.restore-pending" ] || agsec_die "a restore is unfinished — finish it first: agent-secrets setup --restore"
     [ -s "$pf" ] || age-keygen -y "$kf" >"$pf"      # re-derive the public recipient when it's absent
+    _finish_recovery_mint "$cfg"
     ui_ok "key already exists — not minting a second one"; kc_write_selector; store_init
     if [ -s "$cfg/recovery.key" ]; then
       if _human; then
@@ -94,16 +127,6 @@ _key_ceremony() {
   # that knows -pq and a sops that can read hybrid stanzas; check both BEFORE minting, because a key
   # minted against an old sops leaves store_init failing on every re-run (setup never mints a second key).
   _pq_preflight
-  # _keygen suppresses age-keygen's "Public key: age1…" stderr banner on SUCCESS (two unlabelled
-  # key lines printed before any explanation read as something the user must write down) while
-  # replaying the FULL stderr on failure — the reason the old code refused a bare 2>/dev/null.
-  _keygen() {
-    local out
-    if ! out="$(age-keygen -pq -o "$1" 2>&1)"; then
-      printf '%s\n' "$out" >&2
-      agsec_die "could not generate a key at $1 — see the error above"
-    fi
-  }
   _keygen "$kf"; chmod 600 "$kf"
   age-keygen -y "$kf" >"$pf"
   # Same O_EXCL hardening as the primary key above: clear a stale/partial recovery.key so age-keygen -o

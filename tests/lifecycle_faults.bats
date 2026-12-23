@@ -205,11 +205,10 @@ _full_disk() {  # KB ARGS...
 # --- findings (docs/review/store-lifecycle-tests-2026-12-22.md): each fails today, so each is skipped -----
 
 @test "LC-01: a setup killed while it mints the keys must end, after a re-run, with a recovery key that opens the store" {
-  skip "LC-01: cmd/setup.sh _key_ceremony resumes on age.key alone, so recovery.pub stays empty or is never minted"
   local n
   LC_B="$AGENT_SECRETS_HOME"
-  # age-keygen calls on a fresh setup: 3 derives age.pub, 5 derives recovery.pub.
-  for n in 3 5; do
+  # age-keygen calls on a fresh setup: 3 derives age.pub, 4 mints recovery.key, 5 derives recovery.pub.
+  for n in 3 4 5; do
     AGENT_SECRETS_HOME="$(mktemp -d "$BATS_TEST_TMPDIR/home.XXXXXX")"; export AGENT_SECRETS_HOME
     lc_machine_a
     local d; d="$(lc_kill_shim age-keygen "$n" before)"
