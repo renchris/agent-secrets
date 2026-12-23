@@ -88,5 +88,5 @@ Ordered by how much a user could lose. All 13 tests fail today and are skipped.
 ## Limits
 
 - **Not run on macOS.** This ran on Linux with bash 5.2, bats 1.10, age 1.4.0 and sops 3.13.2, plus small stand-ins for `base64 -D` and a `git` outside `/usr/bin`. CI's macOS run is still needed.
-- **The whole suite was not run.** Only the eight files nearest this flow were, before the new tests. Their failures there come from Linux differences (`script`, `date -v`, locale, `git` path); product code is unchanged.
+- **The whole suite was not run.** Only the eight files nearest this flow were, before the new tests. Their failures there come from Linux differences (`script`, `date -v`, `sed -i`, locale, `git` path); product code is unchanged.
 - **Disk full is simulated** with a file size limit, not a real full volume. The read-only tests skip as root; they were run as an ordinary user.
