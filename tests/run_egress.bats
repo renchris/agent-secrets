@@ -135,15 +135,17 @@ SH
   done
 }
 
-@test "RE-06 a caller's proxy set only as HTTP_PROXY or ALL_PROXY is not dropped silently" {
-  finding RE-06
+@test "RE-06 a caller's proxy set only as HTTP_PROXY or ALL_PROXY is replaced with a warning naming it" {
   run_store; bound on
   local v
   for v in HTTP_PROXY http_proxy ALL_PROXY all_proxy; do
-    run env "$v=http://corp.invalid:3128" python3 "$REPO_ROOT/tests/run_egress_lab.py" bound 40 "${RUN[@]}" printenv "$v"
+    run env "$v=http://user:made-up-pw@corp.invalid:3128" python3 "$REPO_ROOT/tests/run_egress_lab.py" bound 40 "${RUN[@]}" printenv "$v"
     [ "$status" -eq 0 ]
-    [[ "$output" == *corp.invalid* || "$output" == *"$v"* ]] || { echo "$v replaced without a word: $output"; return 1; }
+    [[ "$output" == *"replaces your $v for this run"* ]] || { echo "$v replaced without a word: $output"; return 1; }
+    [[ "$output" == *"http://127.0.0.1:"* && "$output" != *made-up-pw* ]] || { echo "$v: $output"; return 1; }
   done
+  run rn -- true
+  [[ "$output" != *"replaces your"* ]]
 }
 
 @test "RE-07 only AGENT_SECRETS_NO_EGRESS=1 switches the bound off, for run and for doctor" {
