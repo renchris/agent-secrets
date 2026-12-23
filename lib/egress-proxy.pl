@@ -72,18 +72,28 @@ sub host_allowed {
 
 sub refuse { my ($c, $code, $msg) = @_; print $c "HTTP/1.1 $code $msg\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"; }
 
-# Copy bytes both ways until one side ends, then deliver what it had already sent. Each direction has its own
-# buffer and neither socket ever blocks: a write that waited for one peer would stop this process reading
-# from it, and two ends that both send before they read would wait for each other for good.
+# Copy bytes both ways until both sides have ended. An end of input from one side is passed on as just that
+# (shutdown of the other's writing half): a client may finish sending and still wait for its answer. Each
+# direction has its own buffer and neither socket ever blocks: a write that waited for one peer would stop
+# this process reading from it, and two ends that both send before they read would wait for each other.
 use constant RELAY_BUF => 262144;   # per direction; a full buffer stops the reads that fill it
+use constant HALF_IDLE => 600;      # seconds without a byte before a connection with one side ended is dropped
 sub relay {
   my ($client, $remote) = @_;
   $_->blocking(0) for $client, $remote;
   my @dir = ({ from => $client, to => $remote, buf => '' }, { from => $remote, to => $client, buf => '' });
-  until (grep { $_->{ended} && $_->{buf} eq '' } @dir) {
+  while (1) {
+    for my $d (@dir) {
+      next if $d->{done} || !$d->{ended} || length $d->{buf};
+      shutdown($d->{to}, 1);
+      $d->{done} = 1;
+    }
+    my $done = grep { $_->{done} } @dir;
+    last if $done == 2;
     my $rd = IO::Select->new(map { $_->{from} } grep { !$_->{ended} && length($_->{buf}) < RELAY_BUF } @dir);
     my $wr = IO::Select->new(map { $_->{to} } grep { length $_->{buf} } @dir);
-    my ($r, $w) = IO::Select->select($rd, $wr);
+    my ($r, $w) = IO::Select->select($rd, $wr, undef, $done ? HALF_IDLE : undef);
+    last if $done && !$r;             # select returned nothing: one side ended long ago, the other is silent
     for my $d (@dir) {
       if (grep { $_ == $d->{to} } @{ $w || [] }) {
         my $n = syswrite($d->{to}, $d->{buf});
