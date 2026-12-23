@@ -16,4 +16,5 @@ AGENT_SECRETS_ROOT="${AGENT_SECRETS_ROOT:-$(cd -P "$(dirname "$_self")/.." >/dev
 # shellcheck source=lib/egress.sh
 . "$AGENT_SECRETS_ROOT/lib/egress.sh"
 [ -f "$(agsec_store_file)" ] || agsec_die "no store found — run: agent-secrets setup"
+egress_refuse_self "$_self" claude
 egress_run -- claude "$@"   # inject secrets + (if an allowlist is configured) bound egress
