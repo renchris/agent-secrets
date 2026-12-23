@@ -531,6 +531,8 @@ check_gates() {  # execution gates (c)/(d)/(e) — (c) degradation is a note, ne
     _row gate attn "(e) egress allowlist" "$(egress_rule_count) rule(s), but HTTPS_PROXY is set — run defers to that proxy, not the allowlist" optional
   elif egress_enabled && [ -x /usr/bin/perl ] && [ -f "$(egress_proxy_script)" ]; then
     _row gate ok "(e) egress allowlist" "active — $(egress_rule_count) rule(s); run bounds child HTTP(S) to them" optional
+  elif [ "$(egress_state)" = unreadable ]; then
+    _row gate attn "(e) egress allowlist" "$ef can't be read — run refuses to start until it is fixed or removed" optional
   elif [ -f "$ef" ]; then
     _row gate attn "(e) egress allowlist" "present but no rules — add hosts to $ef to bound run" optional
   else
