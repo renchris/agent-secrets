@@ -49,9 +49,9 @@ agsec_help_search() {
   if [ "$format" = json ]; then
     printf '%s\n' "$hits" | {   # a subshell: verb, summary and items do not leak
       items=""
-      while IFS=$'\t' read -r verb summary; do
-        [ -n "$verb" ] || continue
-        items="${items:+$items,}{\"path\":\"agent-secrets $(agsec_js "$verb")\",\"summary\":\"$(agsec_js "$summary")\"}"
+      while IFS=$'\t' read -r hit summary; do
+        [ -n "$hit" ] || continue
+        items="${items:+$items,}{\"path\":\"agent-secrets $(agsec_js "$hit")\",\"summary\":\"$(agsec_js "$summary")\"}"
       done
       printf '{"commands":[%s]}\n' "$items"
     } | agsec_json_out
@@ -62,8 +62,8 @@ agsec_help_search() {
     printf 'No commands match "%s"\n' "$(printf '%s' "$q" | tr -d '[:cntrl:]')"
     return 0
   fi
-  printf '%s\n' "$hits" | while IFS=$'\t' read -r verb summary; do
-    printf '  agent-secrets %s  %s\n' "$verb" "$summary"
+  printf '%s\n' "$hits" | while IFS=$'\t' read -r hit summary; do
+    printf '  agent-secrets %s  %s\n' "$hit" "$summary"
   done
   return 0
 }
