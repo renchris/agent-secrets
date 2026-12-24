@@ -223,7 +223,7 @@ _received() { printf '%s' "$2" | store_add "$1"; store_manifest_set_sharing "$1"
   # shellcheck disable=SC2016  # the values are literal
   for v in '$(shell true)x' '${HOME}' '#{1+1}' 'a b' 'a"b' "a'b" 'a;b' 'a`b' 'a|b' 'a\\b' $'caf\xc3\xa9' \
            'x.invalid/r.git#' 'x.invalid/r' 'a?b' 'a#b' 'u:1/r' 'u@h/r' '2130706433/r' '0x7f000001/r' '/x.invalid/r' '//x.invalid' $'a\rb' \
-           'pw@h.invalid:9,x' '9,2130706433/x' 'a,b' 'a@b' 'a%2Fb' 'a*b' 'a!b' 'a^b'; do
+           '9/x' '1//0gAbCd-xyz' '/AbC+x' 'pw@h.invalid:9,x' '9,2130706433/x' 'a,b' 'a@b' 'a%2Fb' 'a*b' 'a!b' 'a^b'; do
     _blob PEER_TOKEN "$v"
     run bash "$REPO_ROOT/bin/agent-secrets" receive --yes <"$BATS_TEST_TMPDIR/blob"
     [ "$status" -eq 2 ] || { echo "$v: exit $status: $output"; return 1; }
@@ -237,7 +237,7 @@ _received() { printf '%s' "$2" | store_add "$1"; store_manifest_set_sharing "$1"
   [ "$status" -eq 0 ]
   [ "$(store_extract PEER_TOKEN)" = "$v" ]
   local n=0     # the shapes real credentials have
-  for v in sk-ant-api03-AZ_09 eyJhbGciOi.eyJzdWIi.sig-_x wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY '1234:AAE-x_y' '1//0gAbCd-xyz' '/aB3xYz+Q9/Qw==' 'Zm9v+/=='; do
+  for v in sk-ant-api03-AZ_09 eyJhbGciOi.eyJzdWIi.sig-_x wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY '1234:AAE-x_y' 'Zm9v+/=='; do
     n=$((n + 1)); _blob "PLAIN_${n}_TOKEN" "$v"
     run bash "$REPO_ROOT/bin/agent-secrets" receive --yes <"$BATS_TEST_TMPDIR/blob"
     [ "$status" -eq 0 ] || { echo "$v: $output"; return 1; }

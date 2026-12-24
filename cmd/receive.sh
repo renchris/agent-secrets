@@ -286,10 +286,11 @@ _value_plain() {  # FILE
   # Counted, not `| grep -q`: under pipefail an early exit there would read as "nothing found".
   local odd; odd="$(LC_ALL=C tr -d 'A-Za-z0-9._~+/=:\n-' <"$1" | wc -c | tr -d ' ')" || return 1
   [ "$odd" = 0 ] || return 1
-  # With a / in it, the first part must not read as a host: a dot, a port, or an address written as one number
-  # (8 digits up: a smaller one is 0.x.x.x, which goes nowhere). Base64 keys and 1//0… tokens have none of those.
-  LC_ALL=C awk '{ v = $0; sub(/^\/+/, "", v); i = index(v, "/"); if (index($0, "/")) { h = i ? substr(v, 1, i - 1) : v
-      if (h ~ /[.:]/ || h ~ /^0[xX]/ || (h ~ /^[0-9]+$/ && length(h) >= 8)) bad = 1 } }
+  # With a / in it, what comes before the first one must not read as a host (a dot, a port, an address written as a
+  # number), nor be empty or all digits: after another secret in https://KEY:SECRET@host/…, that would end the
+  # address there and make KEY the host. So a 1//0… token or a base64 key that starts with / is asked about too.
+  LC_ALL=C awk '{ i = index($0, "/"); if (i) { h = substr($0, 1, i - 1)
+      if (h == "" || h ~ /[.:]/ || h ~ /^[0-9]+$/ || h ~ /^0[xX]/) bad = 1 } }
     END { exit bad ? 1 : 0 }' "$1"
 }
 value_plain=1; _value_plain "$pt" || value_plain=""

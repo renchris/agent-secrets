@@ -160,8 +160,8 @@ does **not** buy you:
   `receive` stores a secret without asking only when both are plain:
   - the name is shaped like a credential: all upper case, ending in `_KEY`, `_KEY_ID`, `_TOKEN`, `_SECRET`,
     `_PASSWORD`, `_PASSPHRASE`, `_PASS` or `_PAT`;
-  - the value has only the characters tokens use: letters, digits and `. _ ~ + / = : -`, with nothing that reads
-    as a host name before a `/`.
+  - the value has only the characters tokens use: letters, digits and `. _ ~ + / = : -`. If it has a `/`, what
+    comes before the first one must have no dot or colon and must not be empty or a number.
 
   Anything else is stored only when you type the name at the terminal, and `--yes` refuses it. A name known to
   be a setting is refused outright, `--rename` included. That refusal list is a convenience and is not
