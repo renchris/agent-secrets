@@ -68,7 +68,8 @@ AGENT_SECRETS_CANARY_PLACEHOLDER="canary-INERT-arm-me-with-a-real-tripwire-token
 # "returns a credential" check). Names-only: comparing against this known constant leaks nothing.
 AGENT_SECRETS_UNATTENDED_PLACEHOLDER="unattended-placeholder-value"
 AGENT_SECRETS_ROTATE_DAYS_DEFAULT=180                 # default rotate_by for each SECRET (days); not an age-key rotation
-AGSEC_SHARE_ENVELOPE_VERSION="v1"                     # colleague-share envelope; receive rejects unknown versions
+AGSEC_SHARE_ENVELOPE_VERSION="v2"                     # what share writes; receive also reads v1 and rejects the rest
+AGSEC_SHARE_SIGN_NS="share-v2@agent-secrets"          # its ssh-keygen -Y namespace (a v1 signature never verifies under it)
 AGENT_SECRETS_DISCOVERY_MARKER="agent-secrets"        # marker for the opt-in ~/.claude/CLAUDE.md discovery block (install writes, doctor greps, uninstall strips)
 # Private-key SHAPE (ERE), not a bare prefix: classical AGE-SECRET-KEY-1…, hybrid AGE-SECRET-KEY-PQ-1…,
 # and plugin identities. A bare "AGE-SECRET-KEY-" would match prose (a README) and refuse every backup.
@@ -245,6 +246,40 @@ agsec_parse_only_exit() { [ -z "${AGSEC_PARSE_ONLY:-}" ] || exit 0; }
 # for that). share/receive feed it the base64-DECODED age ciphertext bytes (the caller pipes
 # `base64 -D | agsec_digest`), never the armored text — reflow-stable across benign re-wrapping.
 agsec_digest() { shasum -a 256 2>/dev/null | awk '{print "sha256:"substr($1,1,12)}'; }
+# The digest of a v2 share envelope: the NAME, then the decoded ciphertext on STDIN. NAME is one line, so the
+# two parts cannot run into each other. (v1 digested the ciphertext alone, which left the name open to change.)
+agsec_share_digest() {  # NAME
+  { printf 'agent-secrets share v2\nname: %s\n' "$1"; cat; } | agsec_digest
+}
+
+# How far a NAME chosen by someone else can be trusted as an environment variable. `run` sets every stored
+# name for the program it launches, and many programs run, load or connect to what a variable says. Prints:
+#   credential  ends in a credential word, all upper case: received as is
+#   setting     known to steer programs: receive refuses it and share will not label an envelope with it
+#   other       everything else: receive stores it only after the recipient types it at the terminal
+# The shape rule is what makes this safe. The settings list cannot be complete and does not need to be: a name
+# missing from it is `other`, never `credential`. A new credential suffix, though, widens what is trusted, so
+# add one only if no program is known to act on such a variable. `add` does not ask: its caller chose the name.
+agsec_name_class() {  # NAME
+  local LC_ALL=C up; up="$(printf '%s' "${1:-}" | tr '[:lower:]' '[:upper:]')"
+  # Families that stay settings even when the name ends like a credential (GIT_CONFIG_KEY_0, SOPS_AGE_KEY).
+  case "$up" in
+    LD_*|DYLD_*|GIT_CONFIG*|NPM_CONFIG_*|SOPS_*|AGE_*|AGSEC_*|AGENT_SECRETS_*|BASH_*) printf 'setting\n'; return 0 ;;
+  esac
+  case "$1" in
+    ''|*[!A-Z0-9_]*) ;;
+    *_KEY|*_KEY_ID|*_TOKEN|*_SECRET|*_PASSWORD|*_PASSPHRASE|*_PASS|*_PAT) printf 'credential\n'; return 0 ;;
+  esac
+  case "$up" in
+    ENV|SHELL|SHELLOPTS|BASHOPTS|IFS|PS[0-9]|HOME|TMPDIR|ZDOTDIR|*PATH) printf 'setting\n' ;;
+    *PAGER|*EDITOR|*VISUAL|*BROWSER|LESS*|*ASKPASS) printf 'setting\n' ;;
+    *COMMAND|*_CMD|*_SHELL|*_HOOK|*_HELPER|*_WRAPPER|*_RUNNER|*_EXEC) printf 'setting\n' ;;
+    *OPTIONS|*OPTS|*OPT|*FLAGS|*STARTUP|*_PRELOAD) printf 'setting\n' ;;
+    GIT_*|PYTHON*|PERL*|RUBY*|NODE_*|CARGO_*|RUSTC*|MAVEN_*|GRADLE_*) printf 'setting\n' ;;
+    *PROXY|*_BASE_URL|*ENDPOINT|*ENDPOINT_URL|*CA_BUNDLE|*CA_CERTS|*CERT_FILE|*CERT_DIR) printf 'setting\n' ;;
+    *) printf 'other\n' ;;
+  esac
+}
 
 # --- Guards ---------------------------------------------------------------------
 agsec_have()    { command -v "$1" >/dev/null 2>&1; }

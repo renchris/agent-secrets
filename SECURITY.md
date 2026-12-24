@@ -140,12 +140,30 @@ does **not** buy you:
   authenticating. There is no expiry, no "burn after reading."
 - **Sender authentication is opt-in — and, in v0.1, emit-only.** A plain blob proves *nothing* about
   who produced it; an unsigned `receive` is trusting whoever pasted the text (it says so loudly:
-  "sender unverified"). The digest read-back catches an **accidental** paste/transport mismatch only;
-  it can **never** catch substitution — an attacker who swaps the blob swaps the digest with it. When
-  the sender's identity matters, `share --sign` attaches a detached `ssh-keygen -Y sign` signature
-  block; **`receive` does not auto-verify it in v0.1** — the recipient verifies it **manually** with
-  `ssh-keygen -Y verify` against their own `allowed_signers` roster. That opt-in sidecar is the sole
-  offline defense against substitution.
+  "sender unverified"). The digest covers the envelope's **name and ciphertext**, and `receive` refuses an
+  envelope whose digest does not match, but it is 48 bits and unkeyed: it catches an **accidental**
+  change, and it can **never** catch substitution — an attacker who swaps the blob or the name swaps the
+  digest with it. When the sender's identity matters, `share --sign` attaches a detached `ssh-keygen -Y sign`
+  signature over the **whole envelope**: name, digest and ciphertext. **`receive` does not auto-verify it
+  in v0.1** — the recipient saves the block to a file, verifies it **manually** with the `ssh-keygen -Y verify`
+  command `share` prints, against their own `allowed_signers` roster, and then receives **that same file**.
+  That opt-in sidecar is the sole offline defense against substitution.
+- **Envelopes made by 0.1.4 and earlier (`SHARE v1`) do not cover the name.** Their digest and signature
+  cover the ciphertext alone, so whoever relays one can change its name and both still check out. `receive`
+  still reads them, says so, and applies the name rule below. A v1 signature does not verify under the v2
+  namespace (`share-v2@agent-secrets`), and an envelope that was signed as v2 cannot be passed off as v1
+  with its signature intact. An older `receive` refuses a v2 envelope: the recipient needs 0.1.5 or later.
+- **A received secret's name is not trusted.** The sender chooses it, and `run` sets it as an environment
+  variable for every program it starts; many variables make a program run, load or connect to something.
+  `receive` therefore stores a name as is only when it is shaped like a credential (all upper case, ending
+  in `_KEY`, `_KEY_ID`, `_TOKEN`, `_SECRET`, `_PASSWORD`, `_PASSPHRASE`, `_PASS` or `_PAT`). A name it knows
+  programs read as a setting is refused, `--rename` included. Every other name has to be typed at the
+  terminal, and is refused under `--yes`. The refusal list is a convenience and is not complete; the shape
+  rule is the control. `run` and the wrappers do not start while the store still holds a *received* setting
+  (from 0.1.4 or earlier), and `doctor` names it. This relies on the manifest's record of where a value came
+  from, which `backup` and an `uninstall` that keeps the store both strip. What it does not cover: a
+  credential-shaped name can still carry the sender's own account (your program would then act in their
+  account), and `add`, `setup --import-env` and a restored store accept any name, because you chose those.
 - **No delivery proof.** The tool cannot tell you the blob arrived, was received once, or was received
   by the intended person. Delivery and its confidentiality in transit are the paste channel's problem.
 - **The manifest becomes a values-free social graph.** `share`/`receive` record a `shared_with` /
@@ -229,4 +247,6 @@ A new store gets **post-quantum hybrid** keys (ML-KEM-768 + X25519, `age1pq1…`
 Please report privately (open a **draft security advisory** on the repository, or email the
 maintainer) rather than a public issue. **Redact first:** never paste a real secret value, secret
 name set, username, hostname, or path. Run `agent-secrets doctor --redact` and share that output —
-it is designed to be safe to paste.
+it is designed to be safe to paste: secret names are replaced by numbers and the backup repository is left
+out, never printed as a digest, which could be matched against a list of likely names. It does still say
+whether `ANTHROPIC_API_KEY` is stored, and which tools are installed.

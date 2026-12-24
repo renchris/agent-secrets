@@ -105,7 +105,8 @@ can't leak and the provider can revoke. Only when a value genuinely has to trave
 the last rung: your colleague runs `agent-secrets pubkey` and gives you their `age1…` recipient
 string; you run `agent-secrets share <NAME>`, pick their key, and confirm on the terminal; the tool
 prints a fenced blob. Send them that whole block (chat, ticket, wherever). They paste it into
-`agent-secrets receive`, eyeball the digest read-back against the one you read aloud, and confirm —
+`agent-secrets receive` and eyeball the digest read-back against the one you read aloud. If the name does
+not look like a credential (`DATABASE_URL`, say), `receive` asks them to type it before it is stored —
 the secret lands in their store having never been shown or written to a plaintext file.
 
 ### Why can't I recall a shared secret?

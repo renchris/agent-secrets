@@ -90,14 +90,14 @@ run	env	AGENT_SECRETS_NO_EGRESS	1 = skip the egress allowlist for this run (same
 run	example	agent-secrets run -- printenv ANTHROPIC_API_KEY | wc -c	prove injection without displaying the value (counts bytes)
 run	example	agent-secrets run -- node server.js	run any tool with the secrets injected for that process only
 run	exit	0	the child's exit code (128+n if it died of a signal); a store that cannot be decrypted exits with sops's own non-zero code before <cmd> starts (run doctor)
-run	exit	1	no store (run setup)
+run	exit	1	no store (run setup), or the store holds a received NAME that programs read as a setting (store your own value over it with add)
 run	exit	2	usage error (missing `--`, no command, or an unknown option), or command not found
 run	namesonly	values enter the child env only; the tool never prints them
 doctor	synopsis	agent-secrets doctor [--json] [--redact] [--gates] [--summary] [--fix]
 doctor	summary	Health check across custody, toolchain, store, backup, injection, discovery, hygiene, maintenance, supply-chain, onboarding.
 doctor	desc	Each check reports ✓/⚠/✗ with NAMES and status only. Exit is 0 when there is no ✗, else 1 — so an agent can gate on it. Non-destructive by default; --fix applies only safe fixes.
 doctor	flag	--json	machine-readable object {"checks":[{category,status,check,detail}],"exit":0|1}; exit=1 iff any status is "bad"; parse with jq '.checks[]|select(.status=="bad")' (status ∈ ok|attn|bad); no values
-doctor	flag	--redact	digest secret names and the backup repository (sha256:), and print the home path as ~, so the output is safe to paste
+doctor	flag	--redact	replace secret names with numbers, leave out the backup repository, and print the home path as ~, so the output is safe to paste
 doctor	flag	--gates	also run the execution gates (c: Keychain read, d: sops exec-env, e: egress allowlist + firewall)
 doctor	flag	--summary	show only ✗ plus core custody/toolchain/store/injection status; hide optional hardening ⚠ (the quiet post-setup view — bare 'doctor' shows everything)
 doctor	flag	--fix	apply SAFE fixes only (never runs without this flag)
@@ -121,12 +121,12 @@ uninstall	exit	2	usage error (unknown option, or any argument — only --dry-run
 uninstall	namesonly	enumerates artifacts by name; never reads a secret value
 share	synopsis	agent-secrets share <NAME> --to <age1…|github:user|self> [--singleton] [--verify] [--sign] [--rename <NAME>]
 share	summary	Encrypt ONE secret to a colleague's key; ladder-gated, names-only. Refuses in an agent session.
-share	desc	The don't-share ladder runs FIRST (offer a scoped/least-privilege alternative before any value moves), then a single [y/N] recipient confirm showing the key fingerprint + NAME. Encrypts the one value with age to the recipient's public key and prints a paste-able v1 envelope (armored ciphertext + NAME + digest). The digest is advisory (an accidental-mismatch readback) unless --verify makes it a required out-of-band step. Never auto-rotates. Refuses inside an agent session (transcripts are secret-bearing) and without an interactive terminal (no flag skips that gate). The confirm names the recipient key class: a post-quantum key (age1pq1…, shown shortened) protects a blob that sits in chat history against a future quantum computer; a classical key (age1…, ssh-…, most github: keys) gets one informational line, never a refusal. Encrypting to a post-quantum key needs age >= 1.3.0 on the sending Mac (agent-secrets installs it).
+share	desc	The don't-share ladder runs FIRST (offer a scoped/least-privilege alternative before any value moves), then a single [y/N] recipient confirm showing the key fingerprint + NAME. Encrypts the one value with age to the recipient's public key and prints a paste-able v2 envelope (armored ciphertext + NAME + digest; the recipient needs agent-secrets 0.1.5 or later). A NAME that programs read as a setting (a pager, editor, proxy, path or interpreter option) is refused: label it with --rename. The digest covers the NAME and the ciphertext and is advisory (an accidental-mismatch readback) unless --verify makes it a required out-of-band step. Never auto-rotates. Refuses inside an agent session (transcripts are secret-bearing) and without an interactive terminal (no flag skips that gate). The confirm names the recipient key class: a post-quantum key (age1pq1…, shown shortened) protects a blob that sits in chat history against a future quantum computer; a classical key (age1…, ssh-…, most github: keys) gets one informational line, never a refusal. Encrypting to a post-quantum key needs age >= 1.3.0 on the sending Mac (agent-secrets installs it).
 share	arg	NAME	the secret to share (must already exist in your store)
 share	arg	--to <recipient>	age1… recipient string, github:USER (fetch their key), or self (re-encrypt to your own key)
 share	flag	--singleton	assert this is a true singleton (webhook/HMAC/account-only key) to bypass the R2 ladder rung
 share	flag	--verify	require the out-of-band digest readback before the envelope is emitted
-share	flag	--sign	attach a signature leg so the recipient can authenticate the sender
+share	flag	--sign	attach a signature over the whole envelope, NAME included, and print the command the recipient verifies it with
 share	flag	--rename <NAME>	label the envelope so the recipient stores it under this NAME instead of the original
 share	env	AGENT_SECRETS_UNATTENDED	1 = auto-answer the y/N confirm (CI); the interactive-terminal, ladder + canary hard-errors still apply
 share	example	agent-secrets share ANTHROPIC_API_KEY --to github:dana	encrypt to dana's GitHub age key; prints an envelope to paste
@@ -139,17 +139,17 @@ share	exit	130	canceled at the y/N confirm or the --verify digest check (nothing
 share	namesonly	the value is encrypted to the recipient and never printed; only ciphertext + the NAME leave
 receive	synopsis	agent-secrets receive [--rename <NAME>] [-y | --yes | --yes-i-reviewed]
 receive	summary	Ingest a pasted share envelope on STDIN, decrypt, store — never displayed. tty-gated.
-receive	desc	Reads a v1 envelope blob from STDIN and takes every confirm from /dev/tty (hard-refuses when no tty is present, except --yes-i-reviewed for CI which still runs the canary/collision hard errors). Recomputes the digest locally over the base64-decoded ciphertext (advisory) for an out-of-band voice-compare, rejects unknown envelope versions, hard-refuses the in-store canary name, and asks before overwriting an existing NAME (under --yes-i-reviewed it hard-stops; use --rename). The decrypted value is piped straight into the encrypted store. v0.1 stores SINGLE-LINE values only — a multi-line envelope (PEM/JSON blob) is refused (multi-line/file secrets are a v0.2 item). stdout: the stored NAME only.
+receive	desc	Reads a v2 or v1 envelope blob from STDIN and takes every confirm from /dev/tty (hard-refuses when no tty is present, except --yes-i-reviewed for CI which still runs the canary/collision hard errors). Recomputes the digest locally for an out-of-band voice-compare (v2: over the NAME and the ciphertext, and a mismatch is refused; v1: over the ciphertext only), rejects unknown envelope versions, hard-refuses the in-store canary name and any NAME that programs read as a setting (GIT_PAGER, NODE_OPTIONS, HTTPS_PROXY…), asks you to type back any other NAME that is not credential-shaped (…_KEY, _TOKEN, _SECRET, _PASSWORD), and asks before overwriting an existing NAME (under --yes-i-reviewed it hard-stops; use --rename). The decrypted value is piped straight into the encrypted store. v0.1 stores SINGLE-LINE values only — a multi-line envelope (PEM/JSON blob) is refused (multi-line/file secrets are a v0.2 item). stdout: the stored NAME only.
 receive	flag	--rename <NAME>	store the received secret under this NAME (use when the envelope's NAME collides or you prefer a local name)
-receive	flag	-y, --yes, --yes-i-reviewed	non-interactive ingest for CI; skips the tty prompts but keeps the canary/collision hard errors (the three spellings are the same flag)
+receive	flag	-y, --yes, --yes-i-reviewed	non-interactive ingest for CI; skips the tty prompts but keeps the canary/collision/setting-name hard errors and refuses a NAME that is not credential-shaped (the three spellings are the same flag)
 receive	env	AGENT_SECRETS_HOME	base dir for all state (default $HOME; empty = $HOME); set to an isolated dir for tests/CI
 receive	example	agent-secrets receive	run, then paste the envelope on STDIN and press Ctrl-D
-receive	reads	STDIN (the pasted v1 envelope)
+receive	reads	STDIN (the pasted v2 or v1 envelope)
 receive	writes	~/.config/secrets/secrets.env, manifest.toml (direction=received, source=received:peer)
 receive	exit	0	stored
-receive	exit	1	bad/unknown-version envelope, canary name, NAME collision under --yes-i-reviewed, no local age key, or the store can't be decrypted
-receive	exit	2	usage error, a MULTI-LINE value (v0.1 stores single-line secrets only), or no tty (without --yes-i-reviewed)
-receive	exit	130	canceled at the overwrite confirm (the existing NAME is left unchanged)
+receive	exit	1	bad/unknown-version envelope, a v2 envelope changed after it was made, canary or setting NAME, NAME collision under --yes-i-reviewed, no local age key, or the store can't be decrypted
+receive	exit	2	usage error, a MULTI-LINE value (v0.1 stores single-line secrets only), no tty (without --yes-i-reviewed), or a NAME that is not credential-shaped under --yes
+receive	exit	130	canceled at the typed-NAME or overwrite confirm (nothing stored)
 receive	namesonly	the decrypted value goes straight into the store, never to stdout/argv
 pubkey	synopsis	agent-secrets pubkey [--copy]
 pubkey	summary	Print your age recipient string + fingerprint — hand it to a sender. Safe (public key).

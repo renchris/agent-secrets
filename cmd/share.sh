@@ -68,6 +68,14 @@ case "$name" in
   [A-Za-z_]*[!A-Za-z0-9_]* | [!A-Za-z_]*) agsec_die "no such secret: $name" ;;
 esac
 
+# The recipient's receive refuses a label that programs read as a setting, and asks about one that is not
+# credential-shaped: say so here, before anything is shared.
+env_name="${rename:-$name}"
+case "$(agsec_name_class "$env_name")" in
+  setting) agsec_die "share: receive refuses the name $env_name, because programs read it as a setting. Label the envelope with a credential name: --rename NEW (ending in _KEY, _TOKEN, _SECRET or _PASSWORD)" 2 ;;
+  other)   agsec_note "$env_name does not look like a credential name, so the recipient has to type it to store it (--rename NEW labels it differently)" ;;
+esac
+
 # --- determine recipient kind (self vs other) for the ladder, cheaply -----------
 pubfile="$(agsec_age_pub_file)"
 self_key=""; [ -s "$pubfile" ] && self_key="$(tr -d '[:space:]' <"$pubfile")"
@@ -173,45 +181,46 @@ else
     || agsec_die "share: age encryption failed"
 fi
 
-# --- 9. digest over base64-DECODED ciphertext (reflow-stable) -------------------
+# --- 9. digest over the envelope's NAME + the base64-DECODED ciphertext (reflow-stable) ---
 digest="$(sed -n '/-----BEGIN AGE ENCRYPTED FILE-----/,/-----END AGE ENCRYPTED FILE-----/p' "$armor" \
-  | sed '1d;$d' | base64 -D 2>/dev/null | agsec_digest)"
+  | sed '1d;$d' | base64 -D 2>/dev/null | agsec_share_digest "$env_name")"
 
-# --- advisory --verify readback (a second y/N over the value-blob digest) -------
+# --- advisory --verify readback (a second y/N over the name + digest) ---------
 if [ -n "$verify" ] && [ -z "${AGENT_SECRETS_UNATTENDED:-}" ]; then
-  printf 'Read this digest to the recipient out-of-band; they must confirm it matches: %s\nDid the recipient confirm this digest matches? [y/N] ' "$digest" >&2
+  printf 'Read this name and digest to the recipient out-of-band; they must confirm both match: %s %s\nDid the recipient confirm this digest matches? [y/N] ' "$env_name" "$digest" >&2
   read -r _v < "$confirm_src" || _v=""
   case "$_v" in [yY]*) : ;; *) agsec_canceled "aborted — digest not confirmed (canceled; nothing was shared)" ;; esac
 fi
 
 # --- 10. emit the envelope inside a code fence ----------------------------------
-env_name="${rename:-$name}"
-printf 'Paste the WHOLE block below (including the ``` fences) into chat. The recipient runs:\n' >&2
-printf '  agent-secrets receive\n\n' >&2
+# Kept as a file because --sign signs exactly these lines: the name, the digest and the ciphertext together.
+envelope="$workdir/envelope"
 {
-  printf '```\n'
   printf -- '-----BEGIN AGENT-SECRETS SHARE %s-----\n' "$AGSEC_SHARE_ENVELOPE_VERSION"
   printf 'name: %s\n' "$env_name"
   printf 'direction: sent\n'
   printf 'digest: %s\n' "$digest"
   cat "$armor"
   printf -- '-----END AGENT-SECRETS SHARE %s-----\n' "$AGSEC_SHARE_ENVELOPE_VERSION"
-  printf '```\n'
-}
+} >"$envelope"
+printf 'Paste the WHOLE block below (including the ``` fences) into chat. The recipient runs:\n' >&2
+printf '  agent-secrets receive\n(agent-secrets 0.1.5 or later; an older one says "unknown or unsupported share envelope")\n\n' >&2
+{ printf '```\n'; cat "$envelope"; printf '```\n'; }
 
 # --- 12. --sign (opt-in, best-effort; no fail-closed) ---------------------------
 # The signature is a detached SSH sig leg (design §3.4). It is emitted as a SEPARATE labeled block so
-# it can never perturb the strict v1 envelope receive parses. Unavailable signing key → warn + proceed.
+# it can never perturb the strict envelope receive parses. Unavailable signing key → warn + proceed.
 if [ -n "$sign" ]; then
   sigkey="${AGSEC_SIGN_KEY:-$(agsec_home)/.ssh/id_ed25519}"
   if agsec_have ssh-keygen && [ -f "$sigkey" ]; then
     sigfile="$workdir/blob.sig"
-    if ssh-keygen -Y sign -n "share-v1@agent-secrets" -f "$sigkey" "$armor" >/dev/null 2>&1 \
-       && [ -f "$armor.sig" ]; then
-      mv -f "$armor.sig" "$sigfile"
-      # Name the signing namespace + the allowed_signers requirement so the recipient can actually verify:
-      #   ssh-keygen -Y verify -f allowed_signers -I <you> -n share-v1@agent-secrets -s blob.sig < blob.age
-      printf '\nSender signature (optional). Verify with:  ssh-keygen -Y verify -f <allowed_signers> -I <sender> -n share-v1@agent-secrets -s <this-sig> < <the-age-blob>\n' >&2
+    if ssh-keygen -Y sign -n "$AGSEC_SHARE_SIGN_NS" -f "$sigkey" "$envelope" >/dev/null 2>&1 \
+       && [ -f "$envelope.sig" ]; then
+      mv -f "$envelope.sig" "$sigfile"
+      # The sed takes the same lines receive reads, so the name that verifies is the name receive uses.
+      printf '\nSender signature (optional). It covers the whole envelope, name included. The recipient saves the block above to a file, checks it, then receives that same file:\n' >&2
+      printf "  sed -n '/^-----BEGIN AGENT-SECRETS SHARE /,/^-----END AGENT-SECRETS SHARE /p' <file> | tr -d '\\\\r' | ssh-keygen -Y verify -f <allowed_signers> -I <sender> -n %s -s <this-sig>\n" "$AGSEC_SHARE_SIGN_NS" >&2
+      printf '  agent-secrets receive < <file>\n' >&2
       printf '```\n'; cat "$sigfile"; printf '```\n'
     else
       agsec_warn "--sign: ssh-keygen -Y sign failed — proceeding UNSIGNED (recipient sees 'sender unverified')"

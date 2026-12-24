@@ -347,6 +347,8 @@ Wrappers `claude-agent` and `cursor-agent` launch those tools with the store inj
 *you* can't leak and the provider can revoke. Reach for `share` only when a value genuinely has to
 travel: your colleague runs `agent-secrets pubkey` and hands you their `age1…` recipient, you
 `agent-secrets share <NAME>` to encrypt to it, they paste the fenced blob into `agent-secrets receive`.
+You choose the name, so `receive` stores it as is only when it looks like a credential, refuses one that
+programs read as a setting, and asks about the rest.
 Nothing offline can revoke a shared copy — rotating the secret at the provider is the only take-back.
 Full stance → **[SECURITY.md](SECURITY.md)** → *Sharing*.
 

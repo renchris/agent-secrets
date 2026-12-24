@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# cmd/receive.sh — `receive [--rename NEW] [-y | --yes | --yes-i-reviewed]`: ingest a pasted v1 share envelope on
+# cmd/receive.sh — `receive [--rename NEW] [-y | --yes | --yes-i-reviewed]`: ingest a pasted share envelope (v1 or v2) on
 # STDIN, decrypt it to the local age key, and store it names-only. NOT env-gated (design §3.10): the
 # protection is the /dev/tty confirm seam (an agent with no tty hits a hard-refuse), never the env guard.
 # The blob occupies STDIN, so every confirm/re-prompt reads from ${AGSEC_CONFIRM_SRC:-/dev/tty} — an
@@ -37,11 +37,32 @@ agsec_parse_only_exit
 # Every human confirm reads from here — NOT STDIN (the blob occupies STDIN).
 CONFIRM_SRC="${AGSEC_CONFIRM_SRC:-/dev/tty}"
 
-# Read one y/N answer from the confirm source (never STDIN). No answer → treated as No.
-_receive_confirm_yes() {
-  local ans=""
-  IFS= read -r ans <"$CONFIRM_SRC" 2>/dev/null || true
-  case "$ans" in [Yy] | [Yy][Ee][Ss]) return 0 ;; *) return 1 ;; esac
+# Ask one question on the confirm source (never STDIN): _receive_ready, print the question, _receive_read. The
+# source is opened once, on fd 8, so two questions read two lines; no answer leaves REPLY empty.
+_receive_ready() {
+  if [ -z "${_confirm_open:-}" ]; then exec 8<"$CONFIRM_SRC"; _confirm_open=1; fi
+  _receive_drop_typeahead
+}
+_receive_read() { REPLY=""; IFS= read -r REPLY <&8 || true; }
+
+# A pasted block can contain a Ctrl-D. The terminal ends the envelope there and keeps the rest of the paste
+# waiting as if it had been typed, so it would answer the next question. Throw away whatever is waiting: read
+# without line mode until 0.3 s pass with nothing arriving. This runs before the question is printed, so an
+# answer to the question itself is never thrown away.
+_tty_saved=""
+_receive_tty_restore() { [ -z "$_tty_saved" ] || stty "$_tty_saved" <&8 2>/dev/null || true; _tty_saved=""; }
+_receive_drop_typeahead() {
+  [ -t 8 ] || return 0
+  local n=1 i=0
+  _tty_saved="$(stty -g <&8 2>/dev/null)" || _tty_saved=""
+  if [ -z "$_tty_saved" ] || ! stty -icanon -echo min 0 time 3 <&8 2>/dev/null; then
+    agsec_die "could not prepare the terminal for a confirmation — nothing stored"
+  fi
+  while [ "$n" -gt 0 ]; do
+    i=$((i + 1)); [ "$i" -le 4096 ] || agsec_die "the terminal keeps sending input — nothing stored"
+    n="$(dd bs=4096 count=1 <&8 2>/dev/null | wc -c | tr -d ' ')"
+  done
+  _receive_tty_restore
 }
 
 # No CONTROLLING TERMINAL and no CI escape → hard-refuse (never auto-default the gate). A genuine tty is
@@ -78,24 +99,40 @@ raw_bytes="$(printf '%s' "$blob" | wc -c | tr -d ' ')"
 # Every pipe reader below consumes its whole input (sed -n 1p; never head): under pipefail an early exit
 # kills the writer with SIGPIPE, which failed a valid ~56 KB envelope at random on CI (2026-12-06), and
 # inside $(…) under set -e aborts with no message. The grep checks take a here-string, not a pipe: the
-# grep on PATH may stop at the first match (ugrep does) even with stdout on /dev/null.
-ver="$(printf '%s\n' "$blob" | sed -n 's/^-----BEGIN AGENT-SECRETS SHARE \(.*\)-----$/\1/p' | sed -n 1p)"
-[ -n "$ver" ] || agsec_die "unknown or unsupported share envelope"
-[ "$ver" = "$AGSEC_SHARE_ENVELOPE_VERSION" ] || agsec_die "unknown or unsupported share envelope"
-grep -q '^-----END AGENT-SECRETS SHARE '"$AGSEC_SHARE_ENVELOPE_VERSION"'-----$' <<<"$blob" \
+# grep on PATH may stop at the first match (ugrep does) even with stdout on /dev/null. LC_ALL=C: a pasted
+# byte that is not valid UTF-8 must not stop a tool part-way.
+_count() { LC_ALL=C grep -c -- "$1" <<<"$2" || true; }   # REGEX TEXT -> matching lines
+# Everything is read from between ONE pair of markers, the lines `share --sign` tells the recipient to
+# verify: a name taken from anywhere else in the paste would be a name nobody signed.
+begins="$(_count '^-----BEGIN AGENT-SECRETS SHARE ' "$blob")"
+ends="$(_count '^-----END AGENT-SECRETS SHARE ' "$blob")"
+if [ "$begins" -gt 1 ] || [ "$ends" -gt 1 ]; then
+  agsec_die "the pasted text holds more than one share envelope — paste one block at a time"
+fi
+envelope="$(LC_ALL=C sed -n '/^-----BEGIN AGENT-SECRETS SHARE /,/^-----END AGENT-SECRETS SHARE /p' <<<"$blob")"
+ver="$(LC_ALL=C sed -n 's/^-----BEGIN AGENT-SECRETS SHARE \(.*\)-----$/\1/p' <<<"$envelope")"
+case "$ver" in v1 | "$AGSEC_SHARE_ENVELOPE_VERSION") ;; *) agsec_die "unknown or unsupported share envelope" ;; esac
+[ "$(_count "^-----END AGENT-SECRETS SHARE $ver-----\$" "$envelope")" -eq 1 ] \
   || agsec_die "unknown or unsupported share envelope"
-
-env_name="$(printf '%s\n' "$blob" | sed -n 's/^name: //p' | sed -n 1p)"
-embedded_digest="$(printf '%s\n' "$blob" | sed -n 's/^digest: //p' | sed -n 1p)"
 
 # Age armor WITH its BEGIN/END markers (age -d needs them) + the base64 body alone (for the digest).
-armor="$(printf '%s\n' "$blob" | sed -n '/^-----BEGIN AGE ENCRYPTED FILE-----$/,/^-----END AGE ENCRYPTED FILE-----$/p')"
-grep -q '^-----BEGIN AGE ENCRYPTED FILE-----$' <<<"$armor" \
+[ "$(_count '^-----BEGIN AGE ENCRYPTED FILE-----$' "$envelope")" -eq 1 ] \
+  && [ "$(_count '^-----END AGE ENCRYPTED FILE-----$' "$envelope")" -eq 1 ] \
   || agsec_die "unknown or unsupported share envelope"
-grep -q '^-----END AGE ENCRYPTED FILE-----$' <<<"$armor" \
+armor="$(LC_ALL=C sed -n '/^-----BEGIN AGE ENCRYPTED FILE-----$/,/^-----END AGE ENCRYPTED FILE-----$/p' <<<"$envelope")"
+[ "$(_count '^-----END AGE ENCRYPTED FILE-----$' "$armor")" -eq 1 ] \
   || agsec_die "unknown or unsupported share envelope"
 # base64 body alone = the armor with its BEGIN/END markers stripped (first + last line).
-body="$(printf '%s\n' "$armor" | sed '1d;$d')"
+body="$(LC_ALL=C sed '1d;$d' <<<"$armor")"
+
+# The fields sit above the armor, once each: with two `name:` lines the sender and the recipient could each
+# be looking at a different one.
+header="$(LC_ALL=C sed '/^-----BEGIN AGE ENCRYPTED FILE-----$/,$d' <<<"$envelope")"
+if [ "$(_count '^name: ' "$header")" -gt 1 ] || [ "$(_count '^digest: ' "$header")" -gt 1 ]; then
+  agsec_die "the envelope repeats its name or digest line — ask the sender for it again"
+fi
+env_name="$(LC_ALL=C sed -n 's/^name: //p' <<<"$header")"
+embedded_digest="$(LC_ALL=C sed -n 's/^digest: //p' <<<"$header")"
 
 # Effective NAME: --rename wins, else the envelope name.
 name="${rename:-$env_name}"
@@ -113,7 +150,7 @@ esac
 # on disk. mktemp lands them in the 0700 config dir under a 0077 umask.
 agsec_secure_umask
 dbody=""; idf=""; armor_tmp=""; pt=""
-trap 'rm -f "$dbody" "$idf" "$armor_tmp" "$pt" 2>/dev/null' EXIT
+trap '_receive_tty_restore; rm -f "$dbody" "$idf" "$armor_tmp" "$pt" 2>/dev/null' EXIT
 # bash 3.2 runs no EXIT trap when an untrapped SIGQUIT (Ctrl-\) kills it, which left the key copy and the
 # value on disk (RQ-r9): every fatal signal exits through the EXIT trap instead.
 trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; trap 'exit 131' QUIT
@@ -132,10 +169,15 @@ printf '%s\n' "$body" | base64 -D >"$dbody" 2>/dev/null \
 # --- local digest recompute (design §3.4) over the decoded ciphertext bytes -----
 # Reflow-stable, advisory ONLY: compare it to the block's own `digest:` line (a paste-integrity
 # check); a sender running `share --verify` reads this same value to you out-of-band.
-local_digest="$(agsec_digest <"$dbody")"
+# v2 covers the envelope's name too, so a changed name is a mismatch like a changed byte.
+if [ "$ver" = v1 ]; then local_digest="$(agsec_digest <"$dbody")"
+else local_digest="$(agsec_share_digest "$env_name" <"$dbody")"; fi
 # Only claim a match when the in-band digest actually equals the local one — the old note asserted
 # "matches" unconditionally, contradicting the mismatch warning below on a corrupt envelope.
-if [ -z "$embedded_digest" ]; then
+# A v2 mismatch is refused: nothing a chat client does to the line breaks causes one.
+if [ "$ver" != v1 ] && [ "$embedded_digest" != "$local_digest" ]; then
+  agsec_die "the envelope was changed or damaged after it was made: its digest does not match its name and contents (local value $local_digest) — ask the sender for it again"
+elif [ -z "$embedded_digest" ]; then
   agsec_plan "digest $local_digest — no in-band 'digest:' line to compare; have the sender read theirs to you (share --verify)"
 elif [ "$embedded_digest" = "$local_digest" ]; then
   agsec_plan "digest $local_digest — matches the 'digest:' line in the block you pasted (a --verify sender reads it aloud)"
@@ -153,10 +195,28 @@ dec_bytes="$(wc -c <"$dbody" | tr -d ' ')"
 
 # --- sender-auth (design §3.4; unsigned allowed, loud warning) ------------------
 agsec_warn "sender unverified — you are trusting whoever pasted this"
+[ "$ver" != v1 ] || [ -n "$rename" ] \
+  || agsec_warn "older envelope: its digest and any signature do not cover the name — check with the sender that it is $name"
 
 # --- canary refuse (hard, no confirm — runs even under --yes-i-reviewed) --------
 [ "$name" != "$AGENT_SECRETS_CANARY_NAME" ] \
   || agsec_die "refusing to receive the in-store canary name ($AGENT_SECRETS_CANARY_NAME) — sharing the tripwire poisons whole-store-sweep detection"
+
+# --- the name's class (agsec_name_class) ----------------------------------------
+# Whoever made the envelope chose this name, and `run` will set it for every program it launches. --rename
+# is checked the same way, because the message that brings an envelope can also say which name to give it.
+case "$(agsec_name_class "$name")" in
+  credential) ;;
+  setting)
+    agsec_die "refusing to receive a secret named $name: programs read that variable as a setting, and some settings make them run or load something. Store it under a credential name with --rename NEW (ending in _KEY, _TOKEN, _SECRET or _PASSWORD)" ;;
+  *)
+    [ -z "$yes_reviewed" ] || agsec_fail confirmation_required "$name does not look like a credential name, so receive stores it only when you type it at a terminal. Without one, give it a credential name with --rename NEW (ending in _KEY, _TOKEN, _SECRET or _PASSWORD)"
+    _receive_ready
+    agsec_warn "$name does not look like a credential name (…_KEY, _TOKEN, _SECRET, _PASSWORD). Programs started by agent-secrets run may read it as a setting, and some settings run commands. Store it only if you expected exactly this name."
+    printf 'Type the name to store it, or press Enter to cancel: ' >&2
+    _receive_read
+    [ "$REPLY" = "$name" ] || agsec_canceled "aborted — the name was not typed, nothing stored (--rename NEW gives it another name)" ;;
+esac
 
 # --- existing-NAME hard-stop (design §3.7) --------------------------------------
 rc=0; store_has "$name" || rc=$?
@@ -165,8 +225,13 @@ if [ "$rc" -eq 0 ]; then
   if [ -n "$yes_reviewed" ]; then
     agsec_die "$name already exists — refusing to overwrite under --yes-i-reviewed (use --rename NEW)"
   fi
+  _receive_ready
   agsec_warn "$name already exists in your store — overwrite?"
-  _receive_confirm_yes || agsec_canceled "aborted — $name left unchanged (use --rename NEW to keep both)"
+  _receive_read
+  case "$REPLY" in
+    [Yy] | [Yy][Ee][Ss]) ;;
+    *) agsec_canceled "aborted — $name left unchanged (use --rename NEW to keep both)" ;;
+  esac
 fi
 
 # --- decrypt → store (names-only; value never in a shell var/argv) --------------

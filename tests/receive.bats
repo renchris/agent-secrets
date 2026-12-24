@@ -93,11 +93,11 @@ EOF
   local flag n=0
   for flag in -y --yes; do
     n=$((n + 1))
-    make_blob "CI_ALIAS_$n" "ci-alias-$n" > "$BATS_TEST_TMPDIR/blob"
+    make_blob "CI_ALIAS_${n}_TOKEN" "ci-alias-$n" > "$BATS_TEST_TMPDIR/blob"
     run env AGSEC_CONFIRM_SRC="$BATS_TEST_TMPDIR/does-not-exist" bash "$(receive_bin)" receive "$flag" < "$BATS_TEST_TMPDIR/blob"
     [ "$status" -eq 0 ] || { echo "$flag: exit $status"; return 1; }
     [[ "$output" != *"deprecated"* ]] || return 1
-    run store_extract "CI_ALIAS_$n"
+    run store_extract "CI_ALIAS_${n}_TOKEN"
     [ "$output" = "ci-alias-$n" ] || { echo "$flag: not stored"; return 1; }
   done
 }
@@ -123,12 +123,12 @@ EOF
 
 @test "--yes-i-reviewed treats a NAME collision as a HARD error (never a silent overwrite)" {
   setup_store
-  printf 'original-value' | store_add COLLIDE
-  make_blob COLLIDE 'attacker-value' > "$BATS_TEST_TMPDIR/blob"
+  printf 'original-value' | store_add COLLIDE_TOKEN
+  make_blob COLLIDE_TOKEN 'attacker-value' > "$BATS_TEST_TMPDIR/blob"
   run env AGSEC_CONFIRM_SRC="$BATS_TEST_TMPDIR/does-not-exist" bash "$(receive_bin)" receive --yes-i-reviewed < "$BATS_TEST_TMPDIR/blob"
   [ "$status" -ne 0 ]
   [[ "$output" == *"already exists"* ]] || return 1
-  run store_extract COLLIDE
+  run store_extract COLLIDE_TOKEN
   [ "$output" = "original-value" ]            # untouched
 }
 
@@ -150,24 +150,24 @@ EOF
 
 @test "existing-NAME hard-stop: confirm honored (a 'no' aborts, value unchanged)" {
   setup_store
-  printf 'keep-me' | store_add DUPE
-  make_blob DUPE 'incoming' > "$BATS_TEST_TMPDIR/blob"
+  printf 'keep-me' | store_add DUPE_TOKEN
+  make_blob DUPE_TOKEN 'incoming' > "$BATS_TEST_TMPDIR/blob"
   printf 'n\n' > "$BATS_TEST_TMPDIR/confirm"
   run env AGSEC_CONFIRM_SRC="$BATS_TEST_TMPDIR/confirm" bash "$(receive_bin)" receive < "$BATS_TEST_TMPDIR/blob"
   [ "$status" -eq 130 ]
   [[ "$output" == *"aborted"* ]] || return 1
-  run store_extract DUPE
+  run store_extract DUPE_TOKEN
   [ "$output" = "keep-me" ]                    # confirm was HONORED, not defaulted to yes
 }
 
 @test "existing-NAME hard-stop: confirm 'y' overwrites" {
   setup_store
-  printf 'keep-me' | store_add DUPE
-  make_blob DUPE 'incoming-new' > "$BATS_TEST_TMPDIR/blob"
+  printf 'keep-me' | store_add DUPE_TOKEN
+  make_blob DUPE_TOKEN 'incoming-new' > "$BATS_TEST_TMPDIR/blob"
   printf 'y\n' > "$BATS_TEST_TMPDIR/confirm"
   run env AGSEC_CONFIRM_SRC="$BATS_TEST_TMPDIR/confirm" bash "$(receive_bin)" receive < "$BATS_TEST_TMPDIR/blob"
   [ "$status" -eq 0 ]
-  run store_extract DUPE
+  run store_extract DUPE_TOKEN
   [ "$output" = "incoming-new" ]
 }
 
@@ -176,9 +176,9 @@ EOF
   printf 'orig' | store_add TAKEN
   make_blob TAKEN 'renamed-value' > "$BATS_TEST_TMPDIR/blob"
   printf 'y\n' > "$BATS_TEST_TMPDIR/confirm"
-  run env AGSEC_CONFIRM_SRC="$BATS_TEST_TMPDIR/confirm" bash "$(receive_bin)" receive --rename FRESH < "$BATS_TEST_TMPDIR/blob"
+  run env AGSEC_CONFIRM_SRC="$BATS_TEST_TMPDIR/confirm" bash "$(receive_bin)" receive --rename FRESH_TOKEN < "$BATS_TEST_TMPDIR/blob"
   [ "$status" -eq 0 ]
-  run store_extract FRESH
+  run store_extract FRESH_TOKEN
   [ "$output" = "renamed-value" ]
   run store_extract TAKEN
   [ "$output" = "orig" ]                       # original left intact
@@ -197,13 +197,13 @@ EOF
   setup_store
   local pem
   pem="$(printf -- '-----BEGIN PRIVATE KEY-----\nAAAA1111\nBBBB2222\n-----END PRIVATE KEY-----')"
-  make_blob MY_PEM "$pem" > "$BATS_TEST_TMPDIR/blob"
+  make_blob MY_PEM_KEY "$pem" > "$BATS_TEST_TMPDIR/blob"
   printf 'y\n' > "$BATS_TEST_TMPDIR/confirm"
   run env AGSEC_CONFIRM_SRC="$BATS_TEST_TMPDIR/confirm" bash "$(receive_bin)" receive < "$BATS_TEST_TMPDIR/blob"
   [ "$status" -eq 2 ]                         # refused (multi-line unsupported in v0.1)
   [[ "$output" == *"MULTI-LINE"* || "$output" == *"single-line"* ]] || return 1
   [[ "$output" != *"AAAA1111"* ]] || return 1            # the refusal never echoes the value
-  ! store_has MY_PEM                          # nothing stored
+  ! store_has MY_PEM_KEY                          # nothing stored
 }
 
 @test "value never appears in argv (age shim records \$@)" {
@@ -250,7 +250,7 @@ EOF
 
 @test "unsigned blob proceeds with a loud 'sender unverified' warning" {
   setup_store
-  make_blob UNS 'unsigned-val' > "$BATS_TEST_TMPDIR/blob"
+  make_blob UNS_TOKEN 'unsigned-val' > "$BATS_TEST_TMPDIR/blob"
   printf 'y\n' > "$BATS_TEST_TMPDIR/confirm"
   run env AGSEC_CONFIRM_SRC="$BATS_TEST_TMPDIR/confirm" bash "$(receive_bin)" receive < "$BATS_TEST_TMPDIR/blob"
   [ "$status" -eq 0 ]
@@ -259,7 +259,7 @@ EOF
 
 @test "the locally-recomputed digest is displayed, pointed at the in-band 'digest:' line" {
   setup_store
-  make_blob DIG 'digest-me' > "$BATS_TEST_TMPDIR/blob"
+  make_blob DIG_TOKEN 'digest-me' > "$BATS_TEST_TMPDIR/blob"
   # what receive should recompute, independently:
   local expect
   expect="$(sed '1,4d;$d' "$BATS_TEST_TMPDIR/blob" | sed '1d;$d' | base64 -D | agsec_digest)"
@@ -277,7 +277,7 @@ EOF
   # not a diagnostic-free set -e crash (the bare-assignment pipefail hazard).
   {
     printf -- '-----BEGIN AGENT-SECRETS SHARE v1-----\n'
-    printf 'name: MANGLED\ndirection: sent\ndigest: sha256:deadbeef0000\n'
+    printf 'name: MANGLED_TOKEN\ndirection: sent\ndigest: sha256:deadbeef0000\n'
     printf -- '-----BEGIN AGE ENCRYPTED FILE-----\n'
     printf 'AAAA\xc2\xa0BBBB\n'
     printf -- '-----END AGE ENCRYPTED FILE-----\n'
@@ -288,13 +288,13 @@ EOF
   [ "$status" -ne 0 ]
   [ -n "$output" ]                                       # NOT a silent zero-output abort
   [[ "$output" == *"could not decrypt"* ]] || return 1
-  run store_has MANGLED
+  run store_has MANGLED_TOKEN
   [ "$status" -ne 0 ]                                    # nothing stored
 }
 
 @test "a store-write failure AFTER decrypt leaves no plaintext temp behind (EXIT trap shreds it)" {
   setup_store
-  make_blob TRAPPED 'plaintext-must-not-persist-9x' > "$BATS_TEST_TMPDIR/blob"
+  make_blob TRAPPED_TOKEN 'plaintext-must-not-persist-9x' > "$BATS_TEST_TMPDIR/blob"
   printf 'y\n' > "$BATS_TEST_TMPDIR/confirm"
   # Shadow sops so the store write fails AFTER receive has already decrypted the value into its temp.
   local shim="$BATS_TEST_TMPDIR/shim"; mkdir -p "$shim"
@@ -315,7 +315,7 @@ EOF
   armor="$(printf '%s' 'unreachable' | age -r "$otherpub" -a)"
   {
     printf -- '-----BEGIN AGENT-SECRETS SHARE v1-----\n'
-    printf 'name: WRONGKEY\ndirection: sent\ndigest: sha256:aaaaaaaaaaaa\n'
+    printf 'name: WRONG_KEY\ndirection: sent\ndigest: sha256:aaaaaaaaaaaa\n'
     printf '%s\n' "$armor"
     printf -- '-----END AGENT-SECRETS SHARE v1-----\n'
   } > "$BATS_TEST_TMPDIR/blob"
@@ -354,7 +354,7 @@ EOF
   [ "$status" -ne 0 ]
   [[ "$output" == *"--rename NEW"* ]] || return 1
   [[ "$output" != *$'\e'* ]] || return 1
-  blob="$(make_blob DIGEST_ESC 'fake-placeholder')"
+  blob="$(make_blob DIGEST_ESC_TOKEN 'fake-placeholder')"
   printf '%s\n' "${blob/digest: sha256:/digest: sha256:${esc}[2J}" > "$BATS_TEST_TMPDIR/blob"
   run bash "$(receive_bin)" receive --yes-i-reviewed < "$BATS_TEST_TMPDIR/blob"
   [ "$status" -eq 0 ]
@@ -372,7 +372,7 @@ EOF
 
 @test "receive on an undecryptable store stops before age decrypt" {
   setup_store
-  make_blob UNREADABLE 'fake-placeholder' > "$BATS_TEST_TMPDIR/blob"
+  make_blob UNREADABLE_TOKEN 'fake-placeholder' > "$BATS_TEST_TMPDIR/blob"
   printf 'NOT_A_SOPS_FILE=1\n' > "$(agsec_store_file)"
   local real_age shim="$BATS_TEST_TMPDIR/shim" log="$BATS_TEST_TMPDIR/age-argv.log"
   real_age="$(command -v age)"
@@ -396,26 +396,26 @@ EOF
 # --- mode matrix around the overwrite prompt ---------------------------------------
 @test "receive overwrite prompt, mode matrix: only a real terminal is asked; every other mode refuses" {
   setup_store
-  printf 'keep-me' | store_add DUPE
-  make_blob DUPE 'fake-incoming' > "$BATS_TEST_TMPDIR/blob"
+  printf 'keep-me' | store_add DUPE_TOKEN
+  make_blob DUPE_TOKEN 'fake-incoming' > "$BATS_TEST_TMPDIR/blob"
   local sh="exec bash \"\$REPO_ROOT/bin/agent-secrets\" receive"
   local out="$BATS_TEST_TMPDIR/receive.out"
 
   _drive "$BATS_TEST_TMPDIR/blob" 'overwrite?' y "$sh"        # tty, answered y
   [ "$status" -eq 0 ]
-  [[ "$output" == *"DUPE already exists in your store — overwrite?"* ]] || return 1
-  run store_extract DUPE
+  [[ "$output" == *"DUPE_TOKEN already exists in your store — overwrite?"* ]] || return 1
+  run store_extract DUPE_TOKEN
   [ "$output" = fake-incoming ]
 
-  printf 'keep-me' | store_add DUPE
+  printf 'keep-me' | store_add DUPE_TOKEN
   _drive "$BATS_TEST_TMPDIR/blob" 'overwrite?' y "$sh >\"$out\""   # stdout-redirected, answered y
   [ "$status" -eq 0 ]
   [[ "$output" == *"overwrite?"* ]] || return 1
-  [ "$(cat "$out")" = DUPE ]
-  run store_extract DUPE
+  [ "$(cat "$out")" = DUPE_TOKEN ]
+  run store_extract DUPE_TOKEN
   [ "$output" = fake-incoming ]
 
-  printf 'keep-me' | store_add DUPE
+  printf 'keep-me' | store_add DUPE_TOKEN
   local cmd=(bash "$REPO_ROOT/bin/agent-secrets" receive) mode
   # receive is not env-gated (design §3.10), so the agent row refuses at the terminal gate: exit 2.
   for mode in stdin-piped ci-tty noninteractive-tty agent; do
@@ -429,7 +429,7 @@ EOF
   mm_run json-tty -- "${cmd[@]}" --json
   [ "$mm_status" -eq 2 ]
   [[ "$mm_pty" != *"overwrite?"* ]] || return 1
-  run store_extract DUPE
+  run store_extract DUPE_TOKEN
   [ "$output" = keep-me ]
 }
 
@@ -438,7 +438,7 @@ EOF
 # it. /bin/bash first on PATH (the dispatcher execs `bash`), and QUIT put back to default for the background job.
 @test "receive leaves no key copy or value on disk when SIGQUIT lands during the decrypt (RQ-r9)" {
   setup_store
-  make_blob QUIT_NAME 'v-quit-secret-77' >"$BATS_TEST_TMPDIR/blob"
+  make_blob QUIT_TOKEN 'v-quit-secret-77' >"$BATS_TEST_TMPDIR/blob"
   local cfg sb real; cfg="$(agsec_config_dir)"; sb="$BATS_TEST_TMPDIR/slow"; mkdir -p "$sb"; real="$(command -v age)"
   printf '#!/bin/sh\ncase " $* " in *" -d "*|*" --decrypt "*) : >"%s/decrypting"; sleep 3 ;; esac\nexec "%s" "$@"\n' "$sb" "$real" >"$sb/age"
   chmod +x "$sb/age"; ln -s /bin/bash "$sb/bash"
@@ -468,7 +468,7 @@ EOF
   run bash "$REPO_ROOT/bin/agent-secrets" doctor --summary
   [[ "$output" == *"receive leftover"* ]] || { echo "$output"; return 1; }
   [[ "$output" != *"AGE-SECRET-KEY"* ]] || return 1
-  make_blob SWEEP_NAME 'v-sweep' >"$BATS_TEST_TMPDIR/blob"
+  make_blob SWEEP_TOKEN 'v-sweep' >"$BATS_TEST_TMPDIR/blob"
   env AGSEC_CONFIRM_SRC="$BATS_TEST_TMPDIR/none" bash "$(receive_bin)" receive --yes-i-reviewed <"$BATS_TEST_TMPDIR/blob" >/dev/null 2>&1
   [ ! -e "$cfg/.agsec-recv.Kk1Ll2" ]
   [ -e "$cfg/.agsec-recv.Fresh1" ]
@@ -479,12 +479,12 @@ EOF
 @test "receive refuses a NAME collision even after a stored value that is not valid UTF-8 (R11-X1)" {
   setup_store
   printf 'caf\351' | agsec add BAD_BYTES >/dev/null 2>&1
-  printf 'v-original' | agsec add KEEP_ME >/dev/null 2>&1
-  make_blob KEEP_ME 'v-attacker' >"$BATS_TEST_TMPDIR/blob"
+  printf 'v-original' | agsec add KEEP_ME_TOKEN >/dev/null 2>&1
+  make_blob KEEP_ME_TOKEN 'v-attacker' >"$BATS_TEST_TMPDIR/blob"
   run env LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8 AGSEC_CONFIRM_SRC="$BATS_TEST_TMPDIR/none" \
     bash "$(receive_bin)" receive --yes-i-reviewed <"$BATS_TEST_TMPDIR/blob"
   [ "$status" -ne 0 ] || { echo "overwrote: $output"; return 1; }
-  run bash -c ". '$REPO_ROOT/lib/common.sh'; . '$REPO_ROOT/lib/store.sh'; store_extract KEEP_ME"
+  run bash -c ". '$REPO_ROOT/lib/common.sh'; . '$REPO_ROOT/lib/store.sh'; store_extract KEEP_ME_TOKEN"
   [ "$output" = "v-original" ]
 }
 

@@ -230,6 +230,28 @@ _scan_rotate() {  # manifest.toml rotate_by scan — names + days only, never va
   if [ "$flagged" = 0 ]; then _row store ok "rotation scan" "none due ≤14d" optional; fi
 }
 
+# Received names that are not credential-shaped (agsec_name_class). A setting's name is ✗: receive refuses one now,
+# but an older store can hold it, and run will not start until it is replaced. Any other is worth a look.
+_scan_received() {
+  local n c what steer="" odd="" nsteer=0 nodd=0
+  while IFS= read -r n; do
+    [ -n "$n" ] || continue
+    c="$(agsec_name_class "$n")"
+    case "$c" in
+      setting) nsteer=$((nsteer + 1)); steer="${steer:+$steer, }$n" ;;
+      other)   nodd=$((nodd + 1)); odd="${odd:+$odd, }$n" ;;
+    esac
+  done <<<"$(store_received_names)"
+  if [ "$nsteer" -gt 0 ]; then
+    what="$steer"; [ "$REDACT" = 0 ] || what="$nsteer name(s) not shown"
+    _row store bad "received settings" "programs read these as settings, so run refuses to start: $what. Store your own value over each with agent-secrets add"
+  fi
+  if [ "$nodd" -gt 0 ]; then
+    what="$odd"; [ "$REDACT" = 0 ] || what="$nodd name(s) not shown"
+    _row store attn "received names" "not credential-shaped, and programs started by run may act on them: $what. If you did not expect one, store your own value over it with agent-secrets add" optional
+  fi
+}
+
 # Key class of the store, from the recipients recorded in the file itself (public; no key needed).
 _check_key_class() {
   local r n=0 pq=0 cl=0 f pub
@@ -346,6 +368,7 @@ check_store() {
     _row store attn "ANTHROPIC_API_KEY" "holds the unattended TEST placeholder — replace it" core "agent-secrets add ANTHROPIC_API_KEY"
   fi
   pv=""
+  _scan_received
   _scan_rotate
 }
 

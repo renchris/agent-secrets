@@ -65,14 +65,14 @@ _share_fixture() {
   _share_fixture; _confirm y
   _sh ANTHROPIC_API_KEY --to "$RECIP" --singleton
   [ "$status" -eq 0 ]
-  [[ "$output" == *"BEGIN AGENT-SECRETS SHARE v1"* ]] || return 1
+  [[ "$output" == *"BEGIN AGENT-SECRETS SHARE v2"* ]] || return 1
 }
 
 @test "a symmetric-by-construction (WEBHOOK) name takes R3 and proceeds without --singleton" {
   _share_fixture; _confirm y
   _sh TEAM_WEBHOOK_SECRET --to "$RECIP"
   [ "$status" -eq 0 ]
-  [[ "$output" == *"BEGIN AGENT-SECRETS SHARE v1"* ]] || return 1
+  [[ "$output" == *"BEGIN AGENT-SECRETS SHARE v2"* ]] || return 1
 }
 
 # --- self (R0) ----------------------------------------------------------------
@@ -80,7 +80,7 @@ _share_fixture() {
   _share_fixture; _confirm y
   _sh ANTHROPIC_API_KEY --to self
   [ "$status" -eq 0 ]
-  [[ "$output" == *"BEGIN AGENT-SECRETS SHARE v1"* ]] || return 1
+  [[ "$output" == *"BEGIN AGENT-SECRETS SHARE v2"* ]] || return 1
   run grep -c 'shared_with' "$AGENT_SECRETS_HOME/.config/secrets/manifest.toml"
   [ "$output" -eq 0 ]
 }
@@ -129,7 +129,7 @@ EOF
   [[ "$output" == *"name: ANTHROPIC_API_KEY"* ]] || return 1
   [[ "$output" == *"direction: sent"* ]] || return 1
   [[ "$output" == *"digest: sha256:"* ]] || return 1
-  [[ "$output" == *"-----END AGENT-SECRETS SHARE v1-----"* ]] || return 1
+  [[ "$output" == *"-----END AGENT-SECRETS SHARE v2-----"* ]] || return 1
 }
 
 @test "--rename relabels the envelope name field" {
@@ -147,8 +147,8 @@ EOF
   local emb body d1 d2
   emb="$(printf '%s\n' "$output" | sed -n 's/^digest: //p')"
   body="$(printf '%s\n' "$output" | sed -n '/-----BEGIN AGE ENCRYPTED FILE-----/,/-----END AGE ENCRYPTED FILE-----/p' | sed '1d;$d')"
-  d1="$(printf '%s\n' "$body" | base64 -D | agsec_digest)"
-  d2="$(printf '%s\n' "$body" | base64 -D | base64 | fold -w 24 | base64 -D | agsec_digest)"
+  d1="$(printf '%s\n' "$body" | base64 -D | agsec_share_digest ANTHROPIC_API_KEY)"
+  d2="$(printf '%s\n' "$body" | base64 -D | base64 | fold -w 24 | base64 -D | agsec_share_digest ANTHROPIC_API_KEY)"
   [ "$d1" = "$d2" ]
   [ "$emb" = "$d1" ]
 }
@@ -183,7 +183,7 @@ EOF
   local other; other="$(_gen_recip "$AGENT_SECRETS_HOME/dana.key")"
   AGSEC_MOCK_KEYS="$other" _sh TEAM_WEBHOOK_SECRET --to github:dana
   [ "$status" -eq 0 ]
-  [[ "$output" == *"BEGIN AGENT-SECRETS SHARE v1"* ]] || return 1
+  [[ "$output" == *"BEGIN AGENT-SECRETS SHARE v2"* ]] || return 1
   [[ "$output" == *'name: TEAM_WEBHOOK_SECRET'* ]] || return 1
 }
 
@@ -261,7 +261,7 @@ EOF
   export AGENT_SECRETS_UNATTENDED=1
   _sh ANTHROPIC_API_KEY --to "$RECIP" --singleton
   [ "$status" -eq 0 ]
-  [[ "$output" == *"BEGIN AGENT-SECRETS SHARE v1"* ]] || return 1
+  [[ "$output" == *"BEGIN AGENT-SECRETS SHARE v2"* ]] || return 1
 }
 
 @test "AGENT_SECRETS_UNATTENDED=1 does NOT bypass the interactive-terminal gate (agent-exfil boundary)" {
@@ -291,7 +291,7 @@ EOF
   _share_fixture; _confirm y                        # test_helper exports AGSEC_TEST_CONFIRM=1
   _sh ANTHROPIC_API_KEY --to "$RECIP" --singleton
   [ "$status" -eq 0 ]
-  [[ "$output" == *"BEGIN AGENT-SECRETS SHARE v1"* ]] || return 1
+  [[ "$output" == *"BEGIN AGENT-SECRETS SHARE v2"* ]] || return 1
 }
 
 # --- SH4: --rename is grammar-checked at parse (fail-fast, not fail-late at recipient) ---
@@ -371,13 +371,13 @@ EOF
   _drive '[y/N]' y "$sh"                                  # tty, answered y
   [ "$status" -eq 0 ]
   [[ "$output" == *"Share the VALUE of TEAM_WEBHOOK_SECRET"* ]] || return 1
-  [[ "$output" == *"BEGIN AGENT-SECRETS SHARE v1"* ]] || return 1
+  [[ "$output" == *"BEGIN AGENT-SECRETS SHARE v2"* ]] || return 1
 
   _drive '[y/N]' y "$sh >\"$out\""                        # stdout-redirected, answered y
   [ "$status" -eq 0 ]
   [[ "$output" == *"Share the VALUE of TEAM_WEBHOOK_SECRET"* ]] || return 1
   [[ "$output" != *"BEGIN AGE ENCRYPTED FILE"* ]] || return 1
-  grep -q 'BEGIN AGENT-SECRETS SHARE v1' "$out"
+  grep -q 'BEGIN AGENT-SECRETS SHARE v2' "$out"
   if grep -q 'Share the VALUE' "$out"; then return 1; fi
 
   local mode
@@ -412,7 +412,7 @@ EOF
   [[ "$output" == *"\"age1pq1…${RECIP: -8}\""* ]] || return 1
   [[ "$output" != *"$RECIP"* ]] || return 1                   # the 1959-char key is not echoed whole
   [[ "$output" != *"classical (not post-quantum)"* ]] || return 1
-  [[ "$output" == *"BEGIN AGENT-SECRETS SHARE v1"* ]] || return 1
+  [[ "$output" == *"BEGIN AGENT-SECRETS SHARE v2"* ]] || return 1
 }
 
 @test "a classical recipient: one informational line, the confirm says classical, still shared" {
@@ -424,7 +424,7 @@ EOF
   [[ "$output" == *"classical key)? [y/N]"* ]] || return 1
   [ "$(printf '%s\n' "$output" | grep -c 'classical (not post-quantum)')" -eq 1 ]
   [[ "$output" != *"age: warning"* ]] || return 1             # age >= 1.4.0's duplicate is silenced
-  [[ "$output" == *"BEGIN AGENT-SECRETS SHARE v1"* ]] || return 1
+  [[ "$output" == *"BEGIN AGENT-SECRETS SHARE v2"* ]] || return 1
 }
 
 @test "a post-quantum recipient with an age that cannot use it fails before the confirm" {
@@ -447,7 +447,7 @@ EOF
   chmod +x "$shim/age-keygen"
   PATH="$shim:$PATH" _sh TEAM_WEBHOOK_SECRET --to "$RECIP"
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-  [[ "$output" == *"BEGIN AGENT-SECRETS SHARE v1"* ]] || return 1
+  [[ "$output" == *"BEGIN AGENT-SECRETS SHARE v2"* ]] || return 1
 }
 
 # The silencing above is live only under age >= 1.4.0 (1.3.x never warns). This shim warns as 1.4.0
@@ -461,7 +461,7 @@ EOF
   PATH="$shim:$PATH" _sh TEAM_WEBHOOK_SECRET --to "$classical"
   [ "$status" -eq 0 ]
   [[ "$output" != *"age: warning"* ]] || return 1
-  [[ "$output" == *"BEGIN AGENT-SECRETS SHARE v1"* ]] || return 1
+  [[ "$output" == *"BEGIN AGENT-SECRETS SHARE v2"* ]] || return 1
 }
 
 @test "a truncated post-quantum recipient is named malformed, not blamed on age's version (S6)" {

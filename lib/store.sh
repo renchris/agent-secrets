@@ -394,6 +394,12 @@ _store_manifest_upsert() {
   man="$(agsec_manifest_toml)"; [ -f "$man" ] || return 0
   rotate="$(date -v+"${AGENT_SECRETS_ROTATE_DAYS_DEFAULT}"d +%F 2>/dev/null || echo unknown)"
   if grep -q "name = \"$name\"" "$man" 2>/dev/null; then
+    # A value written here replaces a received one, so the row stops saying it came from a peer (receive
+    # records that itself, after its own store_add).
+    if grep -qxF -- "$name" <<<"$(store_received_names)"; then
+      _store_manifest_set_fields "$name" "source=sops:secrets.env" "direction=" \
+        || agsec_warn "could not update the source of $name in $(basename "$man")"
+    fi
     [ "$rotate" != unknown ] || return 0
     _store_manifest_set_fields "$name" "rotate_by=$rotate" \
       || agsec_warn "could not refresh rotate_by for $name in $(basename "$man")"
@@ -401,6 +407,22 @@ _store_manifest_upsert() {
   fi
   { printf '\n[[credential]]\nname = "%s"\nplatform = ""\nsource = "sops:secrets.env"\n' "$name"
     printf 'scope = ""\nrotate_by = "%s"\nused_by = []\nsurface = ""\n' "$rotate"; } >>"$man"
+}
+
+# Names whose value came from a colleague's envelope, one per line (names only; no key needed).
+store_received_names() {
+  local man; man="$(agsec_manifest_toml)"; [ -f "$man" ] || return 0
+  LC_ALL=C awk '/^\[\[credential\]\]/{n=""} /^name = "/{n=$0; sub(/^name = "/,"",n); sub(/".*$/,"",n)}
+    /^source = "received:/{if(n!="") print n}' "$man"
+}
+
+# The received names that programs read as a setting (agsec_name_class). receive refuses them, so only a store
+# filled before it did (0.1.4 and earlier) holds one.
+store_received_settings() {
+  local n
+  while IFS= read -r n; do
+    if [ -n "$n" ] && [ "$(agsec_name_class "$n")" = setting ]; then printf '%s\n' "$n"; fi
+  done <<<"$(store_received_names)"
 }
 
 # In-place updater for the [[credential]] block whose `name = "NAME"`. For each FIELD=VALUE arg
