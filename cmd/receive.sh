@@ -39,30 +39,30 @@ CONFIRM_SRC="${AGSEC_CONFIRM_SRC:-/dev/tty}"
 
 # Ask one question on the confirm source (never STDIN): _receive_ready, print the question, _receive_read. The
 # source is opened once, on fd 8, so two questions read two lines; no answer leaves REPLY empty.
+_confirm_open=""   # never from the environment: a set value would skip the open and read the caller's fd 8
 _receive_ready() {
-  if [ -z "${_confirm_open:-}" ]; then exec 8<"$CONFIRM_SRC"; _confirm_open=1; fi
-  _receive_drop_typeahead
+  if [ -z "$_confirm_open" ]; then exec 8<"$CONFIRM_SRC"; _confirm_open=1; fi
+  [ ! -t 8 ] || _drop_typeahead 8 \
+    || agsec_die "could not clear the terminal's pending input before a question — nothing stored"
 }
 _receive_read() { REPLY=""; IFS= read -r REPLY <&8 || true; }
 
 # A pasted block can contain a Ctrl-D. The terminal ends the envelope there and keeps the rest of the paste
-# waiting as if it had been typed, so it would answer the next question. Throw away whatever is waiting: read
-# without line mode until 0.3 s pass with nothing arriving. This runs before the question is printed, so an
-# answer to the question itself is never thrown away.
-_tty_saved=""
-_receive_tty_restore() { [ -z "$_tty_saved" ] || stty "$_tty_saved" <&8 2>/dev/null || true; _tty_saved=""; }
-_receive_drop_typeahead() {
-  [ -t 8 ] || return 0
+# waiting as if it had been typed: it would answer the next question, or be run by the shell after receive
+# exits. Throw away whatever is waiting: read without line mode until 0.5 s pass with nothing arriving. Before a
+# question this runs before it is printed, so an answer to the question itself is never thrown away.
+_tty_saved=""; _tty_fd=""
+_tty_restore() { [ -z "$_tty_saved" ] || stty "$_tty_saved" <&"$_tty_fd" 2>/dev/null || true; _tty_saved=""; }
+_drop_typeahead() {  # FD of a terminal; rc 1 = it could not be cleared
   local n=1 i=0
-  _tty_saved="$(stty -g <&8 2>/dev/null)" || _tty_saved=""
-  if [ -z "$_tty_saved" ] || ! stty -icanon -echo min 0 time 3 <&8 2>/dev/null; then
-    agsec_die "could not prepare the terminal for a confirmation — nothing stored"
-  fi
-  while [ "$n" -gt 0 ]; do
-    i=$((i + 1)); [ "$i" -le 4096 ] || agsec_die "the terminal keeps sending input — nothing stored"
-    n="$(dd bs=4096 count=1 <&8 2>/dev/null | wc -c | tr -d ' ')"
+  _tty_fd="$1"; _tty_saved="$(stty -g <&"$1" 2>/dev/null)" || _tty_saved=""
+  [ -n "$_tty_saved" ] || return 1
+  stty -icanon -echo min 0 time 5 <&"$1" 2>/dev/null || { _tty_restore; return 1; }
+  while [ "$n" -gt 0 ] && [ "$i" -lt 4096 ]; do
+    i=$((i + 1)); n="$(dd bs=4096 count=1 <&"$1" 2>/dev/null | wc -c | tr -d ' ')"
   done
-  _receive_tty_restore
+  _tty_restore
+  [ "$n" -eq 0 ]
 }
 
 # No CONTROLLING TERMINAL and no CI escape → hard-refuse (never auto-default the gate). A genuine tty is
@@ -73,6 +73,25 @@ if [ -z "$yes_reviewed" ] && { agsec_noninteractive_requested || ! agsec_src_is_
   agsec_fail missing_input "receive needs a controlling terminal (or pass --yes-i-reviewed for CI)"
 fi
 
+# --- secure temps + shred-on-every-exit (design §3.7: value/key never persist) --
+# Register the plaintext/key temps with an EXIT trap up front: a SIGINT or a store_add agsec_die
+# (sops-encrypt failure, custody race) must never strand the decrypted VALUE or the age private key
+# on disk. mktemp lands them in the 0700 config dir under a 0077 umask.
+agsec_secure_umask
+rawf=""; dbody=""; idf=""; armor_tmp=""; pt=""; _paste_tty=""
+_receive_exit() {
+  rm -f "$rawf" "$dbody" "$idf" "$armor_tmp" "$pt" 2>/dev/null || true
+  _tty_restore
+  [ -z "$_paste_tty" ] || _drop_typeahead 0 || true   # what is left of the paste must not reach the shell
+}
+trap _receive_exit EXIT
+# bash 3.2 runs no EXIT trap when an untrapped SIGQUIT (Ctrl-\) kills it, which left the key copy and the
+# value on disk (RQ-r9): every fatal signal exits through the EXIT trap instead.
+trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; trap 'exit 131' QUIT
+# An uncatchable death (SIGKILL, a crash) still leaves them: they have their own prefix, a receive takes
+# seconds, so one older than 10 minutes is a leftover; sweep those now (doctor reports them too, M2-r10).
+/usr/bin/find -H "$(agsec_config_dir)" -maxdepth 1 -name '.agsec-recv.*' -type f -mmin +10 -exec rm -f {} + 2>/dev/null || true
+
 # --- ingest the blob from STDIN (mirror restore.sh:21-25) -----------------------
 # The blob is envelope TEXT (not a secret value), so holding it in a var is fine; the decrypted VALUE
 # is what must stay out of vars/argv (below). tty-vs-cat branch survives bracketed-paste corruption.
@@ -80,12 +99,20 @@ fi
 # 2× because a CRLF chat paste can exceed the cap raw yet fit under it once normalized (cap 1 below).
 read_max=$((AGSEC_RECEIVE_MAX_ENVELOPE * 2))
 if agsec_stdin_is_tty; then
+  _paste_tty=1
   printf 'Paste the share envelope, then press Ctrl-D:\n' >&2
 fi
-blob="$(head -c "$((read_max + 1))")"
-read_bytes="$(printf '%s' "$blob" | wc -c | tr -d ' ')"
+# Into a file, so the size and the NUL check see every byte: $(…) drops NULs and trailing newlines, and an
+# envelope cut off by the cap while padding hid that would be a different one from the file that was verified.
+rawf="$(mktemp "$(agsec_config_dir)/.agsec-recv.XXXXXX")"; chmod 600 "$rawf"
+head -c "$((read_max + 1))" >"$rawf"
+read_bytes="$(wc -c <"$rawf" | tr -d ' ')"
 [ "$read_bytes" -le "$read_max" ] \
   || agsec_die "envelope too large (more than $read_max bytes) — refusing before decode"
+[ "$(LC_ALL=C tr -d '\000' <"$rawf" | wc -c | tr -d ' ')" -eq "$read_bytes" ] \
+  || agsec_die "the pasted text holds NUL bytes, which no share envelope has — ask the sender for it again"
+blob="$(cat "$rawf")"
+rm -f "$rawf"; rawf=""
 # Normalize CRLF: a Windows/cross-platform chat paste carries \r, which the anchored `^…-----$` parses
 # below would reject outright (the whole flow is "paste through chat"). Strip carriage returns.
 blob="${blob//$'\r'/}"
@@ -144,20 +171,6 @@ case "$name" in
     agsec_die "invalid name '$name' — use letters, digits, underscore (start with a letter/_)";;
 esac
 
-# --- secure temps + shred-on-every-exit (design §3.7: value/key never persist) --
-# Register the plaintext/key temps with an EXIT trap up front: a SIGINT or a store_add agsec_die
-# (sops-encrypt failure, custody race) must never strand the decrypted VALUE or the age private key
-# on disk. mktemp lands them in the 0700 config dir under a 0077 umask.
-agsec_secure_umask
-dbody=""; idf=""; armor_tmp=""; pt=""
-trap '_receive_tty_restore; rm -f "$dbody" "$idf" "$armor_tmp" "$pt" 2>/dev/null' EXIT
-# bash 3.2 runs no EXIT trap when an untrapped SIGQUIT (Ctrl-\) kills it, which left the key copy and the
-# value on disk (RQ-r9): every fatal signal exits through the EXIT trap instead.
-trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; trap 'exit 131' QUIT
-# An uncatchable death (SIGKILL, a crash) still leaves them: they have their own prefix, a receive takes
-# seconds, so one older than 10 minutes is a leftover; sweep those now (doctor reports them too, M2-r10).
-/usr/bin/find -H "$(agsec_config_dir)" -maxdepth 1 -name '.agsec-recv.*' -type f -mmin +10 -exec rm -f {} + 2>/dev/null || true
-
 # --- decode the age body ONCE (binary → temp; NUL-safe single decode) -----------
 # base64 -D fails on chat-mangled armor (a stray non-base64 byte); route THAT to the same curated
 # fail-closed message age -d emits — never a silent `set -e` abort (a bare command-substitution
@@ -194,7 +207,7 @@ dec_bytes="$(wc -c <"$dbody" | tr -d ' ')"
   || agsec_die "ciphertext too large ($dec_bytes bytes > $AGSEC_RECEIVE_MAX_CIPHERTEXT) — refusing before decrypt"
 
 # --- sender-auth (design §3.4; unsigned allowed, loud warning) ------------------
-agsec_warn "sender unverified — you are trusting whoever pasted this"
+agsec_warn "sender unverified — you are trusting whoever pasted this (how to check a --sign signature: agent-secrets receive --help)"
 [ "$ver" != v1 ] || [ -n "$rename" ] \
   || agsec_warn "older envelope: its digest and any signature do not cover the name — check with the sender that it is $name"
 
@@ -205,6 +218,7 @@ agsec_warn "sender unverified — you are trusting whoever pasted this"
 # --- the name's class (agsec_name_class) ----------------------------------------
 # Whoever made the envelope chose this name, and `run` will set it for every program it launches. --rename
 # is checked the same way, because the message that brings an envelope can also say which name to give it.
+typed=""
 case "$(agsec_name_class "$name")" in
   credential) ;;
   setting)
@@ -215,7 +229,8 @@ case "$(agsec_name_class "$name")" in
     agsec_warn "$name does not look like a credential name (…_KEY, _TOKEN, _SECRET, _PASSWORD). Programs started by agent-secrets run may read it as a setting, and some settings run commands. Store it only if you expected exactly this name."
     printf 'Type the name to store it, or press Enter to cancel: ' >&2
     _receive_read
-    [ "$REPLY" = "$name" ] || agsec_canceled "aborted — the name was not typed, nothing stored (--rename NEW gives it another name)" ;;
+    [ "$REPLY" = "$name" ] || agsec_canceled "aborted — the name was not typed, nothing stored (--rename NEW gives it another name)"
+    typed=1 ;;
 esac
 
 # --- existing-NAME hard-stop (design §3.7) --------------------------------------
@@ -259,6 +274,21 @@ effective_nl=$(( nl_count - trailing ))
 if [ "$effective_nl" -ge 1 ]; then
   agsec_die "this envelope carries a MULTI-LINE value (e.g. a PEM/JSON blob); agent-secrets ${AGENT_SECRETS_VERSION} stores single-line secrets only — they inject as env vars and multi-line values don't round-trip through run/share. Ask the sender for a single-line secret, or handle this key outside agent-secrets for now." 2
 fi
+
+# The value is the sender's too. make expands an environment variable like its own, so $(…) in it runs a command,
+# and quotes, spaces or semicolons escape into any script that pastes the variable into a command line. Tokens and
+# most passwords use none of that, so anything beyond their characters needs the same typed yes as an odd name.
+# (Counted, not `| grep -q`: under pipefail an early exit there would read as "nothing found".)
+odd_bytes="$(LC_ALL=C tr -d 'A-Za-z0-9._~+/=:@%,^!?*#\r\n-' <"$pt" | wc -c | tr -d ' ')"
+if [ -z "$typed" ] && [ "$odd_bytes" -gt 0 ]; then
+  [ -z "$yes_reviewed" ] || agsec_fail confirmation_required "the value of $name has characters that some programs run as code (spaces, quotes, \$, ;, brackets…), so receive stores it only when you type its name at a terminal"
+  _receive_ready
+  agsec_warn "the value of $name (not shown) has characters that some programs run as code: spaces, quotes, \$, ;, brackets or similar. A password or connection string can have them; an API key or token does not. Store it only if you trust the sender."
+  printf 'Type the name to store it, or press Enter to cancel: ' >&2
+  _receive_read
+  [ "$REPLY" = "$name" ] || agsec_canceled "aborted — the name was not typed, nothing stored"
+  typed=1
+fi
 store_add "$name" <"$pt"
 rm -f "$pt"; pt=""
 
@@ -266,7 +296,7 @@ rm -f "$pt"; pt=""
 # Provenance is best-effort: the secret is already stored above, so a manifest-rewrite hiccup must not
 # make receive exit non-zero (a caller would retry and hit the NAME-collision refusal). The updater exits
 # its shell on lock contention, so it runs in a subshell and contention is a warning. Match share's guard.
-( store_manifest_set_sharing "$name" direction="received" source="received:peer" ) 2>/dev/null \
+( store_manifest_set_sharing "$name" direction="received" source="received:${typed:+typed-}peer" ) 2>/dev/null \
   || agsec_warn "stored $name, but could not record it as received in the manifest (another agent-secrets run held the store)"
 
 agsec_receipt "received $name (value never shown)"

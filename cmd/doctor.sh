@@ -233,15 +233,19 @@ _scan_rotate() {  # manifest.toml rotate_by scan — names + days only, never va
 # Received names that are not credential-shaped (agsec_name_class). A setting's name is ✗: receive refuses one now,
 # but an older store can hold it, and run will not start until it is replaced. Any other is worth a look.
 _scan_received() {
-  local n c what steer="" odd="" nsteer=0 nodd=0
+  local n c what names untyped steer="" odd="" nsteer=0 nodd=0
+  if ! names="$(store_received_names)" || ! untyped="$(store_received_names untyped)"; then
+    _row store bad "received names" "manifest.toml cannot be read, so run refuses to start"; return 0
+  fi
   while IFS= read -r n; do
     [ -n "$n" ] || continue
     c="$(agsec_name_class "$n")"
     case "$c" in
       setting) nsteer=$((nsteer + 1)); steer="${steer:+$steer, }$n" ;;
-      other)   nodd=$((nodd + 1)); odd="${odd:+$odd, }$n" ;;
+      other)   grep -qxF -- "$n" <<<"$untyped" || continue   # the user typed this one at receive
+               nodd=$((nodd + 1)); odd="${odd:+$odd, }$n" ;;
     esac
-  done <<<"$(store_received_names)"
+  done <<<"$names"
   if [ "$nsteer" -gt 0 ]; then
     what="$steer"; [ "$REDACT" = 0 ] || what="$nsteer name(s) not shown"
     _row store bad "received settings" "programs read these as settings, so run refuses to start: $what. Store your own value over each with agent-secrets add"
@@ -542,7 +546,8 @@ check_gates() {  # execution gates (c)/(d)/(e) — (c) degradation is a note, ne
   else
     _row gate attn "(c) keychain read" "unavailable (not set up)" optional
   fi
-  if _guard store_exec -- true; then _row gate ok "(d) sops exec-env" "works" optional
+  if ! _guard _store_exec_guard true; then _row gate attn "(d) sops exec-env" "not run: see the received names above" optional
+  elif _guard store_exec -- true; then _row gate ok "(d) sops exec-env" "works" optional
   else _row gate attn "(d) sops exec-env" "unavailable (fallback: apiKeyHelper-only)" optional; fi
   # (e) egress: OUR process-scoped allowlist (the bound `run` applies) is primary; a system-wide
   # firewall app is reported as defense-in-depth. perl + the proxy script present ⇒ the bound can start.

@@ -1835,6 +1835,9 @@ Owner: `lib/common.sh`, `lib/store.sh`, `lib/egress.sh`, `cmd/run.sh`, `cmd/add.
   envelope with a setting's name.
 - **At injection:** `run` and the wrappers refuse to start while the store holds a *received* setting; a local
   `add` over it settles it. Names added locally are injected as before, and `add` accepts any valid name.
+- The value is checked as well: one with characters beyond those of a token needs the same typed name, because
+  `make` and scripts run what they expand from the environment. The manifest records a typed name
+  (`received:typed-peer`), so `doctor` lists only the ones nobody confirmed.
 - Not built: `--allow-env`, the parent-value snapshot, and a refusal in `store_add`.
 
 **D4 (operator decision, as first asked):** the denylist's contents; skip-with-warning versus refuse at injection; whether `--allow-env` ships now; and the extra receive confirmation prompt (C2).

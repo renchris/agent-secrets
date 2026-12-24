@@ -32,11 +32,11 @@ _class() { bash -c '. "$1/lib/common.sh"; agsec_name_class "$2"' _ "$REPO_ROOT" 
   for n in PATH GIT_PAGER GIT_SSH_COMMAND GIT_EXTERNAL_DIFF GIT_EDITOR GIT_ASKPASS PAGER EDITOR VISUAL LESSOPEN \
            MANPAGER BROWSER PROMPT_COMMAND SHELLOPTS IFS BASH_ENV ENV PS4 LD_PRELOAD DYLD_INSERT_LIBRARIES \
            NODE_OPTIONS PYTHONSTARTUP PERL5OPT RUBYOPT JAVA_TOOL_OPTIONS HTTPS_PROXY https_proxy NO_PROXY \
-           NODE_EXTRA_CA_CERTS SSH_ASKPASS RUSTC_WRAPPER FZF_DEFAULT_COMMAND ANTHROPIC_BASE_URL; do
+           NODE_EXTRA_CA_CERTS SSH_ASKPASS RUSTC_WRAPPER FZF_DEFAULT_COMMAND ANTHROPIC_BASE_URL MAKEFILES LUA_INIT VIMINIT; do
     [ "$(_class "$n")" = setting ] || { echo "$n: $(_class "$n")"; return 1; }
   done
   # A setting's name stays a setting even when it ends like a credential.
-  for n in GIT_CONFIG_KEY GIT_CONFIG_KEY_0 LD_X_KEY SOPS_AGE_KEY AGSEC_SIGN_KEY AGENT_SECRETS_X_TOKEN npm_config_x_key; do
+  for n in GIT_CONFIG_KEY GIT_CONFIG_KEY_0 LD_X_KEY SOPS_AGE_KEY GIT_SSL_KEY AGSEC_SIGN_KEY AGENT_SECRETS_X_TOKEN npm_config_x_key; do
     [ "$(_class "$n")" = setting ] || { echo "$n: $(_class "$n")"; return 1; }
   done
   for n in DATABASE_URL KUBECONFIG SOME_FUTURE_TOOL TOKEN; do
@@ -188,6 +188,9 @@ _received() { printf '%s' "$2" | store_add "$1"; store_manifest_set_sharing "$1"
   run env PATH="$BATS_TEST_TMPDIR:$PATH" bash "$REPO_ROOT/bin/claude-agent"
   [ "$status" -eq 1 ]
   [[ "$output" != *STARTED* ]] || return 1
+  # doctor --gates starts a program with the store injected too.
+  run agsec doctor --gates --json
+  jq -e '.checks[] | select(.check=="(d) sops exec-env") | .status=="attn" and (.detail | contains("not run"))' <<<"$output"
   printf my-own | agsec add GIT_PAGER
   run agsec run -- printenv GIT_PAGER
   [ "$status" -eq 0 ]
@@ -209,4 +212,85 @@ _received() { printf '%s' "$2" | store_add "$1"; store_manifest_set_sharing "$1"
   printf mine | agsec add GIT_PAGER
   run bash "$REPO_ROOT/bin/agent-secrets" doctor
   [[ "$output" != *"received settings"* ]] || return 1
+}
+
+@test "a received value that some programs would run as code needs the typed name; a plain token does not" {
+  setup_store
+  local v
+  # shellcheck disable=SC2016  # the values are literal
+  for v in '$(shell true)x' '${HOME}' '#{1+1}' 'a b' 'a"b' "a'b" 'a;b' 'a`b' 'a|b' 'a\\b' $'caf\xc3\xa9'; do
+    _blob PEER_TOKEN "$v"
+    run bash "$REPO_ROOT/bin/agent-secrets" receive --yes <"$BATS_TEST_TMPDIR/blob"
+    [ "$status" -eq 2 ] || { echo "$v: exit $status: $output"; return 1; }
+    [[ "$output" != *"$v"* ]] || { echo "value shown"; return 1; }
+    _absent PEER_TOKEN || return 1
+  done
+  _recv 'y\n'
+  [ "$status" -eq 130 ]
+  _absent PEER_TOKEN
+  _recv 'PEER_TOKEN\n'
+  [ "$status" -eq 0 ]
+  [ "$(store_extract PEER_TOKEN)" = "$v" ]
+  _blob PLAIN_TOKEN 'sk-ant_AZ09.~+/=:@%,^!?*#-x'
+  run bash "$REPO_ROOT/bin/agent-secrets" receive --yes <"$BATS_TEST_TMPDIR/blob"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
+
+@test "a name typed at receive is recorded, so doctor does not list it" {
+  setup_store
+  _blob DATABASE_URL
+  _recv 'DATABASE_URL\n'
+  [ "$status" -eq 0 ]
+  run bash "$REPO_ROOT/bin/agent-secrets" doctor
+  [[ "$output" != *"received names"* ]] || return 1
+  grep -q '^source = "received:typed-peer"' "$(agsec_manifest_toml)"
+}
+
+@test "run refuses, and doctor says so, when the record of received names cannot be read" {
+  setup_store
+  _received GIT_PAGER fake-old
+  chmod 000 "$(agsec_manifest_toml)"
+  run agsec run -- printenv GIT_PAGER
+  local rc="$status" out="$output"
+  run agsec doctor
+  chmod 600 "$(agsec_manifest_toml)"
+  [ "$rc" -eq 1 ]
+  [[ "$out" != *fake-old* ]] || return 1
+  [[ "$output" == *"received names"*"cannot be read"* ]] || return 1
+}
+
+@test "receive opens its own confirm source, whatever the environment says is open" {
+  setup_store
+  _blob DATABASE_URL
+  printf 'no\n' >"$BATS_TEST_TMPDIR/confirm"
+  printf 'DATABASE_URL\n' >"$BATS_TEST_TMPDIR/fd8"
+  run env _confirm_open=1 AGSEC_CONFIRM_SRC="$BATS_TEST_TMPDIR/confirm" \
+    bash "$REPO_ROOT/bin/agent-secrets" receive <"$BATS_TEST_TMPDIR/blob" 8<"$BATS_TEST_TMPDIR/fd8"
+  [ "$status" -eq 130 ]
+  _absent DATABASE_URL
+}
+
+@test "text left over from the paste does not reach the shell after receive exits" {
+  command -v expect >/dev/null 2>&1 || skip "expect not available"
+  setup_store
+  _blob PEER_TOKEN incoming
+  local tail
+  for tail in '' x; do                       # x: a damaged block, so receive exits on an error
+    printf '%s' "$tail" >>"$BATS_TEST_TMPDIR/blob"
+    [ -z "$tail" ] || sed '/^-----END AGENT/d' "$BATS_TEST_TMPDIR/blob" >"$BATS_TEST_TMPDIR/b2"
+    [ -n "$tail" ] || cp "$BATS_TEST_TMPDIR/blob" "$BATS_TEST_TMPDIR/b2"
+    cat >"$BATS_TEST_TMPDIR/left.exp" <<'EXP'
+set timeout -1
+after 300000 { puts "\nDESYNC-TIMEOUT"; exit 90 }
+spawn env -u CLAUDECODE -u CLAUDE_CODE -u CURSOR_AGENT -u CURSOR_TRACE_ID -u TERM_PROGRAM -u CI -u AGENT_SECRETS_NONINTERACTIVE -u AGSEC_TEST_CONFIRM -u AGSEC_CONFIRM_SRC bash -c {bash "$REPO_ROOT/bin/agent-secrets" receive; line=none; read -t 2 line; echo "NEXT=[$line]"}
+expect -ex "Paste the share envelope"
+set fh [open $env(PASTE) r]
+while {[gets $fh l] >= 0} { send -- "$l\r" }
+close $fh
+send -- "\004echo LEFTOVER\r"
+expect eof { }
+EXP
+    run env PASTE="$BATS_TEST_TMPDIR/b2" expect "$BATS_TEST_TMPDIR/left.exp"
+    [[ "$output" == *"NEXT=[]"* || "$output" == *"NEXT=[none]"* ]] || { echo "$output"; return 1; }
+  done
 }

@@ -217,9 +217,10 @@ if [ -n "$sign" ]; then
     if ssh-keygen -Y sign -n "$AGSEC_SHARE_SIGN_NS" -f "$sigkey" "$envelope" >/dev/null 2>&1 \
        && [ -f "$envelope.sig" ]; then
       mv -f "$envelope.sig" "$sigfile"
-      # The sed takes the same lines receive reads, so the name that verifies is the name receive uses.
-      printf '\nSender signature (optional). It covers the whole envelope, name included. The recipient saves the block above to a file, checks it, then receives that same file:\n' >&2
-      printf "  sed -n '/^-----BEGIN AGENT-SECRETS SHARE /,/^-----END AGENT-SECRETS SHARE /p' <file> | tr -d '\\\\r' | ssh-keygen -Y verify -f <allowed_signers> -I <sender> -n %s -s <this-sig>\n" "$AGSEC_SHARE_SIGN_NS" >&2
+      # tr then sed, as receive does it: the lines that verify are the lines receive reads. The recipient should
+      # take the command from their own copy, since whoever relays this could change it.
+      printf '\nSender signature (optional). It covers the whole envelope, name included. The recipient saves the block above to a file, checks it, then receives that same file (their own agent-secrets receive --help has these commands):\n' >&2
+      printf '  %s\n' "$(agsec_share_verify_cmd)" >&2
       printf '  agent-secrets receive < <file>\n' >&2
       printf '```\n'; cat "$sigfile"; printf '```\n'
     else

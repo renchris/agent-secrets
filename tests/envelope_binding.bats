@@ -5,7 +5,6 @@
 bats_require_minimum_version 1.5.0
 load test_helper
 
-NS=share-v2@agent-secrets
 _real_ssh_keygen() {
   [ -x /usr/bin/ssh-keygen ] || skip "ssh-keygen not available"
   mkdir -p "$BATS_TEST_TMPDIR/bin"; ln -sf /usr/bin/ssh-keygen "$BATS_TEST_TMPDIR/bin/ssh-keygen"
@@ -25,10 +24,14 @@ _share_self() {
 }
 _recv() { run bash "$REPO_ROOT/bin/agent-secrets" receive --yes <"$1"; }
 _absent() { local rc=0; store_has "$1" || rc=$?; [ "$rc" -eq 1 ]; }
-# What the printed instructions tell the recipient to verify: the envelope's own lines, read on stdin.
-_block() { LC_ALL=C sed -n '/^-----BEGIN AGENT-SECRETS SHARE /,/^-----END AGENT-SECRETS SHARE /p' | tr -d '\r'; }
+# The recipient's check, run exactly as `receive --help` prints it.
 _sig() { sed -n '/^-----BEGIN SSH SIGNATURE-----$/,/^-----END SSH SIGNATURE-----$/p' "$BATS_TEST_TMPDIR/out" >"$BATS_TEST_TMPDIR/sig"; }
-_verify() { _block <"$1" | ssh-keygen -Y verify -f "$BATS_TEST_TMPDIR/allowed" -I dana -n "$NS" -s "$BATS_TEST_TMPDIR/sig" >/dev/null 2>&1; }
+_verify() {
+  local cmd; cmd="$(agsec_share_verify_cmd)"
+  cmd="${cmd/<file>/$1}"; cmd="${cmd/<allowed_signers>/$BATS_TEST_TMPDIR/allowed}"
+  cmd="${cmd/<sender>/dana}"; cmd="${cmd/<signature-file>/$BATS_TEST_TMPDIR/sig}"
+  bash -o pipefail -c "$cmd" >/dev/null 2>&1
+}
 
 @test "a signature from share --sign verifies over the pasted block, and not after the name is changed" {
   _real_ssh_keygen
@@ -38,8 +41,9 @@ _verify() { _block <"$1" | ssh-keygen -Y verify -f "$BATS_TEST_TMPDIR/allowed" -
   sed 's/^name: .*/name: OTHER_TOKEN/' "$BATS_TEST_TMPDIR/out" >"$BATS_TEST_TMPDIR/relabeled"
   run _verify "$BATS_TEST_TMPDIR/relabeled"
   [ "$status" -ne 0 ]
-  # The command share prints is the one checked here.
-  grep -qF -- "-n $NS" "$BATS_TEST_TMPDIR/err"
+  # share and the recipient's own help print the command checked here.
+  grep -qF -- "$(agsec_share_verify_cmd)" "$BATS_TEST_TMPDIR/err"
+  agsec help --json | jq -e --arg c "$(agsec_share_verify_cmd)" '.commands[] | select(.name=="receive") | .description | contains($c)'
 }
 
 @test "a v2 envelope round-trips, reflowed and with CRLF line ends" {
@@ -106,4 +110,33 @@ _verify() { _block <"$1" | ssh-keygen -Y verify -f "$BATS_TEST_TMPDIR/allowed" -
   cat "$BATS_TEST_TMPDIR/out" "$BATS_TEST_TMPDIR/out" >"$BATS_TEST_TMPDIR/b"
   _recv "$BATS_TEST_TMPDIR/b"; [ "$status" -eq 1 ]
   _absent OTHER_TOKEN
+}
+
+# The signature check and receive must read the same envelope out of one file. Padding past receive's size cap,
+# or a marker that only one of the two recognizes, must not let them differ.
+@test "a file whose signed block verifies never makes receive store a different envelope" {
+  _real_ssh_keygen
+  _share_self --sign
+  _sig
+  local arm d pad
+  arm="$(printf 'other-value' | age -r "$(cat "$(agsec_age_pub_file)")" -a)"
+  d="$(sed '1d;$d' <<<"$arm" | base64 -D | agsec_share_digest OTHER_TOKEN)"
+  printf -- '\r-----BEGIN AGENT-SECRETS SHARE v2-----\nname: OTHER_TOKEN\ndirection: sent\ndigest: %s\n%s\n-----END AGENT-SECRETS SHARE v2-----\n' "$d" "$arm" >"$BATS_TEST_TMPDIR/front"
+  for pad in '\n' '\0'; do
+    { cat "$BATS_TEST_TMPDIR/front"; head -c 140000 /dev/zero | tr '\0' "$pad"; sed '/SSH SIGNATURE/,$d' "$BATS_TEST_TMPDIR/out"; } >"$BATS_TEST_TMPDIR/b"
+    _recv "$BATS_TEST_TMPDIR/b"
+    [ "$status" -eq 1 ] || { echo "$output"; return 1; }
+    _absent OTHER_TOKEN || return 1
+  done
+  # Without the padding: verify and receive both see two envelopes, so neither accepts the file.
+  cat "$BATS_TEST_TMPDIR/front" "$BATS_TEST_TMPDIR/out" >"$BATS_TEST_TMPDIR/b"
+  run _verify "$BATS_TEST_TMPDIR/b"
+  [ "$status" -ne 0 ]
+  _recv "$BATS_TEST_TMPDIR/b"
+  [ "$status" -eq 1 ]
+  # A NUL inside the block is refused too.
+  { cat "$BATS_TEST_TMPDIR/out"; printf '\0'; } >"$BATS_TEST_TMPDIR/b"
+  _recv "$BATS_TEST_TMPDIR/b"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *NUL* ]] || return 1
 }

@@ -409,20 +409,26 @@ _store_manifest_upsert() {
     printf 'scope = ""\nrotate_by = "%s"\nused_by = []\nsurface = ""\n' "$rotate"; } >>"$man"
 }
 
-# Names whose value came from a colleague's envelope, one per line (names only; no key needed).
-store_received_names() {
-  local man; man="$(agsec_manifest_toml)"; [ -f "$man" ] || return 0
-  LC_ALL=C awk '/^\[\[credential\]\]/{n=""} /^name = "/{n=$0; sub(/^name = "/,"",n); sub(/".*$/,"",n)}
-    /^source = "received:/{if(n!="") print n}' "$man"
+# Names whose value came from a colleague's envelope, one per line (names only; no key needed). `untyped` leaves
+# out those the user typed at receive's prompt. rc 1 = the manifest is there but cannot be read.
+store_received_names() {  # [untyped]
+  local man; man="$(agsec_manifest_toml)"; [ -e "$man" ] || return 0
+  [ -r "$man" ] || return 1
+  LC_ALL=C awk -v untyped="${1:-}" '/^\[\[credential\]\]/{n=""} /^name = "/{n=$0; sub(/^name = "/,"",n); sub(/".*$/,"",n)}
+    /^source = "received:typed-/{if(untyped!="") next} /^source = "received:/{if(n!="") print n}' "$man"
 }
 
-# The received names that programs read as a setting (agsec_name_class). receive refuses them, so only a store
-# filled before it did (0.1.4 and earlier) holds one.
-store_received_settings() {
-  local n
+# Every launch goes through store_exec or store_exec_managed, and each calls this first: a colleague chose the
+# name and value of a received setting (agsec_name_class), and the program would act on it. receive refuses them,
+# so only a store filled before it did (0.1.4 and earlier) holds one. A manifest that cannot be read is refused too.
+_store_exec_guard() {  # CMD
+  local names n
+  names="$(store_received_names)" \
+    || agsec_die "not starting $1: cannot read $(agsec_manifest_toml), which says which secrets came from a colleague"
   while IFS= read -r n; do
-    if [ -n "$n" ] && [ "$(agsec_name_class "$n")" = setting ]; then printf '%s\n' "$n"; fi
-  done <<<"$(store_received_names)"
+    [ -n "$n" ] && [ "$(agsec_name_class "$n")" = setting ] || continue
+    agsec_die "not starting $1: the store holds $n, received from a colleague, and programs read that variable as a setting. Store your own value over it first (then run works again)" 1 "agent-secrets add $n"
+  done <<<"$names"
 }
 
 # In-place updater for the [[credential]] block whose `name = "NAME"`. For each FIELD=VALUE arg
@@ -553,6 +559,7 @@ _store_shquote() {
 store_exec() {
   [ "${1:-}" = "--" ] && shift
   [ "$#" -ge 1 ] || agsec_die "store_exec: usage: store_exec -- <cmd> [args...]"
+  _store_exec_guard "$1"
   _store_export_key
   local cmd; cmd="exec $(_store_shquote "$@")"
   exec sops --config /dev/null exec-env --same-process "$(agsec_store_file)" "$cmd"
@@ -568,6 +575,7 @@ store_exec() {
 store_exec_managed() {
   [ "${1:-}" = "--" ] && shift
   [ "$#" -ge 1 ] || agsec_die "store_exec_managed: usage: store_exec_managed -- <cmd> [args...]"
+  _store_exec_guard "$1"
   _store_export_key
   local cmd; cmd="exec $(_store_shquote "$@")"
   # shellcheck disable=SC2016  # $SIG and @ARGV belong to perl

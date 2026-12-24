@@ -252,6 +252,12 @@ agsec_share_digest() {  # NAME
   { printf 'agent-secrets share v2\nname: %s\n' "$1"; cat; } | agsec_digest
 }
 
+# The command a recipient checks a --sign signature with. It normalizes first and then takes the lines between the
+# markers, in receive's order: the other way round, a marker behind a CR is seen by one of the two and not the other.
+agsec_share_verify_cmd() {
+  printf '%s' "tr -d '\\r' < <file> | LC_ALL=C sed -n '/^-----BEGIN AGENT-SECRETS SHARE /,/^-----END AGENT-SECRETS SHARE /p' | ssh-keygen -Y verify -f <allowed_signers> -I <sender> -n $AGSEC_SHARE_SIGN_NS -s <signature-file>"
+}
+
 # How far a NAME chosen by someone else can be trusted as an environment variable. `run` sets every stored
 # name for the program it launches, and many programs run, load or connect to what a variable says. Prints:
 #   credential  ends in a credential word, all upper case: received as is
@@ -264,7 +270,7 @@ agsec_name_class() {  # NAME
   local LC_ALL=C up; up="$(printf '%s' "${1:-}" | tr '[:lower:]' '[:upper:]')"
   # Families that stay settings even when the name ends like a credential (GIT_CONFIG_KEY_0, SOPS_AGE_KEY).
   case "$up" in
-    LD_*|DYLD_*|GIT_CONFIG*|NPM_CONFIG_*|SOPS_*|AGE_*|AGSEC_*|AGENT_SECRETS_*|BASH_*) printf 'setting\n'; return 0 ;;
+    LD_*|DYLD_*|GIT_CONFIG*|GIT_SSL_*|NPM_CONFIG_*|SOPS_*|AGE_*|AGSEC_*|AGENT_SECRETS_*|BASH_*) printf 'setting\n'; return 0 ;;
   esac
   case "$1" in
     ''|*[!A-Z0-9_]*) ;;
@@ -274,7 +280,7 @@ agsec_name_class() {  # NAME
     ENV|SHELL|SHELLOPTS|BASHOPTS|IFS|PS[0-9]|HOME|TMPDIR|ZDOTDIR|*PATH) printf 'setting\n' ;;
     *PAGER|*EDITOR|*VISUAL|*BROWSER|LESS*|*ASKPASS) printf 'setting\n' ;;
     *COMMAND|*_CMD|*_SHELL|*_HOOK|*_HELPER|*_WRAPPER|*_RUNNER|*_EXEC) printf 'setting\n' ;;
-    *OPTIONS|*OPTS|*OPT|*FLAGS|*STARTUP|*_PRELOAD) printf 'setting\n' ;;
+    *OPTIONS|*OPTS|*OPT|*FLAGS|*STARTUP|*_PRELOAD|*INIT|LUA_*|*RC|MAKEFILES|*_HOME) printf 'setting\n' ;;
     GIT_*|PYTHON*|PERL*|RUBY*|NODE_*|CARGO_*|RUSTC*|MAVEN_*|GRADLE_*) printf 'setting\n' ;;
     *PROXY|*_BASE_URL|*ENDPOINT|*ENDPOINT_URL|*CA_BUNDLE|*CA_CERTS|*CERT_FILE|*CERT_DIR) printf 'setting\n' ;;
     *) printf 'other\n' ;;

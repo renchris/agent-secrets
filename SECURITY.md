@@ -145,25 +145,34 @@ does **not** buy you:
   change, and it can **never** catch substitution — an attacker who swaps the blob or the name swaps the
   digest with it. When the sender's identity matters, `share --sign` attaches a detached `ssh-keygen -Y sign`
   signature over the **whole envelope**: name, digest and ciphertext. **`receive` does not auto-verify it
-  in v0.1** — the recipient saves the block to a file, verifies it **manually** with the `ssh-keygen -Y verify`
-  command `share` prints, against their own `allowed_signers` roster, and then receives **that same file**.
+  in v0.1** — the recipient saves the block to a file, verifies it **manually** with the command in their own
+  `agent-secrets receive --help` (not one pasted beside the envelope, which its relay could change), against their own `allowed_signers` roster, and then receives **that same file**.
   That opt-in sidecar is the sole offline defense against substitution.
 - **Envelopes made by 0.1.4 and earlier (`SHARE v1`) do not cover the name.** Their digest and signature
   cover the ciphertext alone, so whoever relays one can change its name and both still check out. `receive`
   still reads them, says so, and applies the name rule below. A v1 signature does not verify under the v2
   namespace (`share-v2@agent-secrets`), and an envelope that was signed as v2 cannot be passed off as v1
   with its signature intact. An older `receive` refuses a v2 envelope: the recipient needs 0.1.5 or later.
-- **A received secret's name is not trusted.** The sender chooses it, and `run` sets it as an environment
-  variable for every program it starts; many variables make a program run, load or connect to something.
-  `receive` therefore stores a name as is only when it is shaped like a credential (all upper case, ending
-  in `_KEY`, `_KEY_ID`, `_TOKEN`, `_SECRET`, `_PASSWORD`, `_PASSPHRASE`, `_PASS` or `_PAT`). A name it knows
-  programs read as a setting is refused, `--rename` included. Every other name has to be typed at the
-  terminal, and is refused under `--yes`. The refusal list is a convenience and is not complete; the shape
-  rule is the control. `run` and the wrappers do not start while the store still holds a *received* setting
-  (from 0.1.4 or earlier), and `doctor` names it. This relies on the manifest's record of where a value came
-  from, which `backup` and an `uninstall` that keeps the store both strip. What it does not cover: a
-  credential-shaped name can still carry the sender's own account (your program would then act in their
-  account), and `add`, `setup --import-env` and a restored store accept any name, because you chose those.
+- **A received secret's name and value are not trusted.** The sender chooses both, and `run` sets the name as
+  an environment variable for every program it starts. Many variables make a program run, load or connect to
+  something, and some programs act on the value too: `make` runs a `$(…)` it finds in the environment. So
+  `receive` stores a secret without asking only when both are plain:
+  - the name is shaped like a credential: all upper case, ending in `_KEY`, `_KEY_ID`, `_TOKEN`, `_SECRET`,
+    `_PASSWORD`, `_PASSPHRASE`, `_PASS` or `_PAT`;
+  - the value has only the characters tokens use: no spaces, quotes, `$`, `;` or brackets.
+
+  Anything else is stored only when you type the name at the terminal, and `--yes` refuses it. A name known to
+  be a setting is refused outright, `--rename` included. That refusal list is a convenience and is not
+  complete; the two shape rules are the control.
+- **Secrets received by 0.1.4 and earlier did not pass those checks.** `run` and the wrappers do not start
+  while the store holds a received name known to be a setting, and `doctor` names it. `doctor` also lists other
+  received names that are not credential-shaped, for you to judge; `run` still passes those on, and old values
+  are not checked. All of this reads the manifest's record of where a value came from, which `backup` and an
+  `uninstall` that keeps the store both strip.
+- **What the checks do not cover.** A plain token under a credential name can still be the sender's own
+  account: your program then acts there, and some tokens also choose the server (a Sentry token carries its
+  URL) or supply cached build output (an Nx Cloud token). Receive secrets only from people you trust with that.
+  `add`, `setup --import-env` and a restored store accept any name and value, because you chose those.
 - **No delivery proof.** The tool cannot tell you the blob arrived, was received once, or was received
   by the intended person. Delivery and its confidentiality in transit are the paste channel's problem.
 - **The manifest becomes a values-free social graph.** `share`/`receive` record a `shared_with` /

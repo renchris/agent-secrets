@@ -85,9 +85,6 @@ egress_run() {
   # Before any launch, so `run` and both wrappers report a typo'd command the same way, and before a
   # proxy starts that would only have to be torn down again.
   command -v "$1" >/dev/null 2>&1 || agsec_fail missing_command "Can't run $1: command not found."
-  # A colleague chose this name and its value, and the program would act on it. Your own `add` over it settles it.
-  local steer; steer="$(store_received_settings | sed -n 1p)"
-  [ -z "$steer" ] || agsec_die "not starting $1: the store holds $steer, received from a colleague, and programs read that variable as a setting. Store your own value over it first (then run works again)" 1 "agent-secrets add $steer"
   if [ -n "${AGENT_SECRETS_NO_EGRESS:-}" ] || ! egress_enabled; then
     store_exec -- "$@"                       # exec; unchanged behavior when no bound is configured / opted out
   fi
