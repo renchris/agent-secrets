@@ -161,7 +161,7 @@ does **not** buy you:
   - the name is shaped like a credential: all upper case, ending in `_KEY`, `_KEY_ID`, `_TOKEN`, `_SECRET`,
     `_PASSWORD`, `_PASSPHRASE`, `_PASS` or `_PAT`;
   - the value has only the characters tokens use: letters, digits and `. _ ~ + / = : -`. If it has a `/`, what
-    comes before the first one must have no dot or colon and must not be empty or a number.
+    comes before the first one must have a letter and no dot or colon, and must not be a `0x` number.
 
   Anything else is stored only when you type the name at the terminal, and `--yes` refuses it. A name known to
   be a setting is refused outright, `--rename` included. That refusal list is a convenience and is not
