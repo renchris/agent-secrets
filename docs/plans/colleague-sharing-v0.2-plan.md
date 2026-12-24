@@ -63,6 +63,9 @@ purged in uninstall keep-mode.
   edited it via `git show` + Bash (`/tmp/agsec-dispatcher-edit.sh`), not the Edit tool.
 
 **Known limitations (documented, not bugs — consistent with design §3.4/§10):**
+- **Envelope v2 (2026-12-24).** The digest and the `--sign` signature now cover the envelope's name as well as
+  the ciphertext, under the namespace `share-v2@agent-secrets`; `receive` still reads v1. The v1 references
+  below describe the format as first built.
 - **`--sign` is best-effort emit-only.** `share --sign` attaches a detached `ssh-keygen -Y sign` sidecar as
   a SEPARATE fenced block (never inside the v1 envelope), and warns+proceeds unsigned when no key. `receive`
   does NOT auto-verify it (the v1 envelope carries no `sig:` line) — it always prints "sender unverified".

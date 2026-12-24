@@ -1826,7 +1826,18 @@ Owner: `lib/common.sh`, `lib/store.sh`, `lib/egress.sh`, `cmd/run.sh`, `cmd/add.
 - `@test "--allow-env HTTPS_PROXY injects it"`.
 - `@test "store_exec -- true still returns 0 with a reserved name stored"`.
 
-**D4 (operator decision):** the denylist's contents; skip-with-warning versus refuse at injection; whether `--allow-env` ships now; and the extra receive confirmation prompt (C2).
+**D4 update (2026-12-24, decision `d44e4f53a1a5`; replaces the F9 design above, whose list was a denylist only):**
+- `agsec_name_class` in lib/common.sh sorts a name into credential, setting or other. A list alone missed most of
+  the names that matter (pagers, editors, git's command variables), so the control is the credential **shape**;
+  the settings list only turns a prompt nobody should accept into a refusal.
+- `receive` stores a credential-shaped name as before, refuses a setting (exit 1, `--rename` included), and
+  stores any other name only when it is typed at the terminal (exit 2 under `--yes`). `share` refuses to label an
+  envelope with a setting's name.
+- **At injection:** `run` and the wrappers refuse to start while the store holds a *received* setting; a local
+  `add` over it settles it. Names added locally are injected as before, and `add` accepts any valid name.
+- Not built: `--allow-env`, the parent-value snapshot, and a refusal in `store_add`.
+
+**D4 (operator decision, as first asked):** the denylist's contents; skip-with-warning versus refuse at injection; whether `--allow-env` ships now; and the extra receive confirmation prompt (C2).
 
 **D6 (operator decision):** adopt R182's `!` for warnings in place of ⚠, and `✗`/`Error:` in place of `ERROR`. help.sh:90 currently tells agents that the ✓/⚠/✗ text glyphs are something they can gate on.
 
@@ -2674,9 +2685,9 @@ Each item below stays as it is, by the default course of 8825ca436960 (D1-D26 ke
 | Item | Kept behavior | Decision |
 |---|---|---|
 | C1 uninstall consent and preview | No `--yes`/`--purge-data`, no new prompt or refusal; the purge stays interactive-only with "no --force bypass" (lib/help.sh). | D1 |
-| C2, the rest | share gets no `--yes`; `AGENT_SECRETS_UNATTENDED` still grants consent to share and backup with no deprecation warning; `--yes-i-reviewed` is not deprecated or hidden; no extra receive confirmation (F9); share and backup headlines unchanged (F20). Only receive's alias landed, per ad226c7513ea. | D2, D3, D4, D6 |
+| C2, the rest | share gets no `--yes`; `AGENT_SECRETS_UNATTENDED` still grants consent to share and backup with no deprecation warning; `--yes-i-reviewed` is not deprecated or hidden; receive confirms only a name that is not credential-shaped (F9, D4 update of 2026-12-24); share and backup headlines unchanged (F20). Only receive's alias landed, per ad226c7513ea. | D2, D3, D4, D6 |
 | C3 F8 | Headless setup still writes the agent rules by default; install forwards no `--discovery`. | D5 |
-| C4 | No reserved-name denylist, no `--allow-env`; `agsec_die` keeps `ERROR`, warnings keep ⚠; no plural helper; doctor gets no `--fields`. | D4, D6, D7 |
+| C4 | Reserved names: changed on 2026-12-24 for received secrets (D4 update in C4). `add` still takes any name; no `--allow-env`; `agsec_die` keeps `ERROR`, warnings keep ⚠; no plural helper; doctor gets no `--fields`. | D4, D6, D7 |
 | C5 | `list --json` stays an array; no `--fields`, no `--legacy-array`. | D7 |
 | C6, the rest | No glossary or banned-synonym lint (D16); no CHANGELOG (D8); no help rows for unlanded items. | D8, D16 |
 | C7.1 prefix | `ERROR:` stays in install.sh (`_die`, `_usage_die`, the POSIX guard, `_fetch_die`, the lock and preflight messages), lib/common.sh and scripts/release.sh:24. | D6 |
