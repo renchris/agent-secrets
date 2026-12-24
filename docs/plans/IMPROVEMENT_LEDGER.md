@@ -49,12 +49,15 @@ Report for this pass: [`EXHAUST_IMPROVEMENTS_2026-12-10.md`](EXHAUST_IMPROVEMENT
 | 2026-12-15 | `a9b9dde`, `a95188d` | `add` shreds its plaintext temp, drops its signal traps and releases the store lock when it cannot write its decrypted copy | F (held privately until fixed) |
 | 2026-12-15 | `d696f95`, `8f9bc0f`, `df9fac3`, `746a960` | a lock records its owner's start time (read in UTC, best effort); a pid now held by a process started at another time reads as stale; a waiter judges the owner record it read and steals only that lock | F (held privately until fixed); review fixes from a GPT Sol pass |
 | 2026-12-15 | `662ecb9` | test: R9-R1 holds the decrypt on a signal file instead of a fixed 4 s sleep (it failed on trunk at high load) | this pass |
+| 2026-12-24 | `12faa19` | `doctor --redact` numbers secret names and leaves out the backup repository; the short digests it printed could be matched against a word list | outside review |
+| 2026-12-24 | `a0cad59`, `6bf8a36`, `aa27a86`, `619209a` | share envelope v2 binds the name into the digest and the signature; `receive` stores a secret unasked only when its name and value are plain, refuses names known to be settings, and clears what is left of a paste; `run` refuses a received setting from an older version (decision `d44e4f53a1a5`: which received names to refuse or ask about) | outside review, F, four rounds of independent review |
+| 2026-12-24 | `6aca1f8`, `e9ad5fa` | trunk lints clean under shellcheck 0.12 (SC2031); the concurrent manifest test no longer depends on machine load | CI |
 
 ## Open
 
-**5 open findings are held privately** (security or privacy in character; all 5 wait on 3 maintainer
-decisions because they touch how secrets are encrypted, injected or allowed out). 7 more were fixed (3 in
-pass 4, 4 in the 2026-12-15 follow-ups) and are named in the landed table.
+**4 open findings are held privately** (security or privacy in character; all 4 wait on 2 maintainer
+decisions because they touch how secrets are encrypted or allowed out). 8 more were fixed (3 in
+pass 4, 4 in the 2026-12-15 follow-ups, 1 on 2026-12-24) and are named in the landed table.
 
 Open and public. Fix plan: [`exhaust-followups-2026-12-10-plan.md`](exhaust-followups-2026-12-10-plan.md)
 (Q1-Q7, Q9 and Q10 landed, see above).
