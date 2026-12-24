@@ -140,8 +140,8 @@ does **not** buy you:
   authenticating. There is no expiry, no "burn after reading."
 - **Sender authentication is opt-in — and, in v0.1, emit-only.** A plain blob proves *nothing* about
   who produced it; an unsigned `receive` is trusting whoever pasted the text (it says so loudly:
-  "sender unverified"). The digest covers the envelope's **name and ciphertext**, and `receive` refuses an
-  envelope whose digest does not match, but it is 48 bits and unkeyed: it catches an **accidental**
+  "sender unverified"). The digest covers the envelope's **name and ciphertext**, and `receive` refuses
+  one whose digest does not match, but it is 48 bits and unkeyed: it catches an **accidental**
   change, and it can **never** catch substitution — an attacker who swaps the blob or the name swaps the
   digest with it. When the sender's identity matters, `share --sign` attaches a detached `ssh-keygen -Y sign`
   signature over the **whole envelope**: name, digest and ciphertext. **`receive` does not auto-verify it
@@ -150,17 +150,18 @@ does **not** buy you:
   That opt-in sidecar is the sole offline defense against substitution.
 - **Envelopes made by 0.1.4 and earlier (`SHARE v1`) do not cover the name.** Their digest and signature
   cover the ciphertext alone, so whoever relays one can change its name and both still check out. `receive`
-  still reads them, says so, and applies the name rule below. A v1 signature does not verify under the v2
+  still reads them, says so, only warns when their digest does not match, and applies the name rule below. A v1 signature does not verify under the v2
   namespace (`share-v2@agent-secrets`), and an envelope that was signed as v2 cannot be passed off as v1
   with its signature intact. An older `receive` refuses a v2 envelope: the recipient needs 0.1.5 or later.
 - **A received secret's name and value are not trusted.** The sender chooses both, and `run` sets the name as
   an environment variable for every program it starts. Many variables make a program run, load or connect to
   something, and some programs act on the value too: `make` runs a `$(…)` it finds in the environment, and
-  a token used as `https://TOKEN@host/…` can bring its own host. So `receive` stores a secret without asking only when both are plain:
+  a value pasted into `https://TOKEN@host/…` or `postgresql://app:PASSWORD@host/…` can bring its own host. So
+  `receive` stores a secret without asking only when both are plain:
   - the name is shaped like a credential: all upper case, ending in `_KEY`, `_KEY_ID`, `_TOKEN`, `_SECRET`,
     `_PASSWORD`, `_PASSPHRASE`, `_PASS` or `_PAT`;
-  - the value has only the characters tokens use: no spaces, quotes, `$`, `;`, `?`, `#` or
-    brackets, and nothing that reads as a host name before a `/`.
+  - the value has only the characters tokens use: letters, digits and `. _ ~ + / = : -`, with nothing that reads
+    as a host name before a `/`.
 
   Anything else is stored only when you type the name at the terminal, and `--yes` refuses it. A name known to
   be a setting is refused outright, `--rename` included. That refusal list is a convenience and is not

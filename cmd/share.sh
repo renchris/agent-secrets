@@ -220,7 +220,7 @@ if [ -n "$sign" ]; then
       # tr then sed, as receive does it: the lines that verify are the lines receive reads. The recipient should
       # take the command from their own copy, since whoever relays this could change it.
       printf '\nSender signature (optional). It covers the whole envelope, name included. The recipient saves the block above to a file, checks it, then receives that same file (their own agent-secrets receive --help has these commands):\n' >&2
-      printf '  %s\n' "$(agsec_share_verify_cmd)" >&2
+      agsec_share_verify_cmd | sed 's/^/  /' >&2
       printf '  agent-secrets receive < <file>\n' >&2
       printf '```\n'; cat "$sigfile"; printf '```\n'
     else

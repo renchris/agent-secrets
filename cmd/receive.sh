@@ -55,10 +55,12 @@ _tty_saved=""; _tty_fd=""
 _tty_restore() { [ -z "$_tty_saved" ] || stty "$_tty_saved" <&"$_tty_fd" 2>/dev/null || true; _tty_saved=""; }
 _drop_typeahead() {  # FD of a terminal; rc 1 = it could not be cleared
   local n=1 i=0
+  # Ctrl-O in the paste makes the terminal hide all output (flusho): undo it before the settings are saved.
+  stty -flusho <&"$1" 2>/dev/null || true
   # -isig: a control byte in the paste must not interrupt or suspend the clearing itself.
   _tty_fd="$1"; _tty_saved="$(stty -g <&"$1" 2>/dev/null)" || _tty_saved=""
   [ -n "$_tty_saved" ] || return 1
-  stty -icanon -isig -echo min 0 time 5 <&"$1" 2>/dev/null || { _tty_restore; return 1; }
+  stty -icanon -isig -iexten -echo min 0 time 5 <&"$1" 2>/dev/null || { _tty_restore; return 1; }
   while [ "$n" -gt 0 ] && [ "$i" -lt 4096 ]; do
     i=$((i + 1)); n="$(dd bs=4096 count=1 <&"$1" 2>/dev/null | wc -c | tr -d ' ')"
   done
@@ -110,6 +112,7 @@ fi
 # envelope cut off by the cap while padding hid that would be a different one from the file that was verified.
 rawf="$(mktemp "$(agsec_config_dir)/.agsec-recv.XXXXXX")"; chmod 600 "$rawf"
 head -c "$((read_max + 1))" >"$rawf"
+[ -z "$_paste_tty" ] || stty -flusho 2>/dev/null || true   # so the warnings below are seen (see _drop_typeahead)
 read_bytes="$(wc -c <"$rawf" | tr -d ' ')"
 [ "$read_bytes" -le "$read_max" ] \
   || agsec_die "envelope too large (more than $read_max bytes) — refusing before decode"
@@ -276,26 +279,27 @@ fi
 
 # The value is the sender's too. make expands an environment variable like its own, so $(…) in it runs a command;
 # quotes, spaces or semicolons escape into a script that pastes it into a command line; and in a URL such as
-# https://TOKEN@host/…, a value with its own host and then / ? or # sends the request (a git clone, a pip install)
-# to that host instead. Tokens and most passwords have none of that. rc 1 = not plain, or the check could not run.
+# https://TOKEN@host/… or postgresql://app:PASSWORD@host/…, a value with its own host sends the request (a git clone,
+# a pip install, a database login) there instead. So only the characters tokens are made of pass unasked.
+# rc 1 = not plain, or the check could not run.
 _value_plain() {  # FILE
   # Counted, not `| grep -q`: under pipefail an early exit there would read as "nothing found".
-  local odd; odd="$(LC_ALL=C tr -d 'A-Za-z0-9._~+/=:@%,^!*\n-' <"$1" | wc -c | tr -d ' ')" || return 1
+  local odd; odd="$(LC_ALL=C tr -d 'A-Za-z0-9._~+/=:\n-' <"$1" | wc -c | tr -d ' ')" || return 1
   [ "$odd" = 0 ] || return 1
-  # What is before the first / must not read as a host: a dot, a port, a login, an address written as one
-  # number, or nothing at all (https:///host). Base64 keys contain / but none of those.
-  LC_ALL=C awk '{ i = index($0, "/"); if (i) { h = substr($0, 1, i - 1)
-      if (h == "" || h ~ /[.:@%]/ || h ~ /^[0-9]+$/ || h ~ /^0[xX]/) bad = 1 } }
+  # With a / in it, the first part must not read as a host: a dot, a port, or an address written as one number
+  # (8 digits up: a smaller one is 0.x.x.x, which goes nowhere). Base64 keys and 1//0… tokens have none of those.
+  LC_ALL=C awk '{ v = $0; sub(/^\/+/, "", v); i = index(v, "/"); if (index($0, "/")) { h = i ? substr(v, 1, i - 1) : v
+      if (h ~ /[.:]/ || h ~ /^0[xX]/ || (h ~ /^[0-9]+$/ && length(h) >= 8)) bad = 1 } }
     END { exit bad ? 1 : 0 }' "$1"
 }
 value_plain=1; _value_plain "$pt" || value_plain=""
 typed=""
 if [ -z "$name_plain" ] || [ -z "$value_plain" ]; then
   # Under --yes only the value gets here; an odd name was refused above.
-  [ -z "$yes_reviewed" ] || agsec_fail confirmation_required "the value of $name has characters that some programs act on (spaces, quotes, \$, ;, brackets, or a web address), so receive stores it only when you type its name at a terminal"
+  [ -z "$yes_reviewed" ] || agsec_fail confirmation_required "the value of $name has characters that a token does not (punctuation, spaces, or a web address), and some programs act on them, so receive stores it only when you type its name at a terminal"
   _receive_ready
   [ -n "$name_plain" ] || agsec_warn "$name does not look like a credential name (…_KEY, _TOKEN, _SECRET, _PASSWORD). Programs started by agent-secrets run may read it as a setting, and some settings run commands. Store it only if you expected exactly this name."
-  [ -n "$value_plain" ] || agsec_warn "the value of $name (not shown) has characters that some programs act on: spaces, quotes, \$, ;, brackets, or a web address. It could run a command or send your requests elsewhere. A password or connection string can have them; an API key or token does not. Store it only if you trust the sender."
+  [ -n "$value_plain" ] || agsec_warn "the value of $name (not shown) has characters that a token does not: punctuation, spaces, or a web address. Some programs act on them, so it could run a command or send your requests elsewhere. A password or connection string can have them; an API key or token does not. Store it only if you trust the sender."
   printf 'Type the name to store it, or press Enter to cancel: ' >&2
   _receive_read
   [ "$REPLY" = "$name" ] || agsec_canceled "aborted — the name was not typed, nothing stored (--rename NEW gives it another name)"

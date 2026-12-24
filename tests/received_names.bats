@@ -222,7 +222,8 @@ _received() { printf '%s' "$2" | store_add "$1"; store_manifest_set_sharing "$1"
   local v
   # shellcheck disable=SC2016  # the values are literal
   for v in '$(shell true)x' '${HOME}' '#{1+1}' 'a b' 'a"b' "a'b" 'a;b' 'a`b' 'a|b' 'a\\b' $'caf\xc3\xa9' \
-           'x.invalid/r.git#' 'x.invalid/r' 'a?b' 'a#b' 'u:1/r' 'u@h/r' '2130706433/r' '0x7f000001/r' '/x.invalid/r' $'a\rb'; do
+           'x.invalid/r.git#' 'x.invalid/r' 'a?b' 'a#b' 'u:1/r' 'u@h/r' '2130706433/r' '0x7f000001/r' '/x.invalid/r' '//x.invalid' $'a\rb' \
+           'pw@h.invalid:9,x' '9,2130706433/x' 'a,b' 'a@b' 'a%2Fb' 'a*b' 'a!b' 'a^b'; do
     _blob PEER_TOKEN "$v"
     run bash "$REPO_ROOT/bin/agent-secrets" receive --yes <"$BATS_TEST_TMPDIR/blob"
     [ "$status" -eq 2 ] || { echo "$v: exit $status: $output"; return 1; }
@@ -236,7 +237,7 @@ _received() { printf '%s' "$2" | store_add "$1"; store_manifest_set_sharing "$1"
   [ "$status" -eq 0 ]
   [ "$(store_extract PEER_TOKEN)" = "$v" ]
   local n=0     # the shapes real credentials have
-  for v in sk-ant-api03-AZ_09 eyJhbGciOi.eyJzdWIi.sig-_x wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY '1234:AAE-x_y' 'Pa55,w^rd!*~' 'Zm9v+/=='; do
+  for v in sk-ant-api03-AZ_09 eyJhbGciOi.eyJzdWIi.sig-_x wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY '1234:AAE-x_y' '1//0gAbCd-xyz' '/aB3xYz+Q9/Qw==' 'Zm9v+/=='; do
     n=$((n + 1)); _blob "PLAIN_${n}_TOKEN" "$v"
     run bash "$REPO_ROOT/bin/agent-secrets" receive --yes <"$BATS_TEST_TMPDIR/blob"
     [ "$status" -eq 0 ] || { echo "$v: $output"; return 1; }
@@ -281,6 +282,12 @@ _received() { printf '%s' "$2" | store_add "$1"; store_manifest_set_sharing "$1"
   done
   printf '\n[[credential]]\nname = "GIT_PAGER"\nsource = "sops:secrets.env"\n' >>"$man"
   [ -z "$(store_received_names)" ]
+  # `add` is what run tells the user to do, so it settles an edited row too.
+  for row in '  name = "GIT_PAGER"' "name = 'GIT_PAGER'  # was name = \"GIT_PAGER\""; do
+    printf '[[credential]]\n%s\nsource = "received:peer"\n' "$row" >"$man"
+    printf mine | agsec add GIT_PAGER >/dev/null 2>&1
+    [ -z "$(store_received_names)" ] || { echo "add did not settle: $row"; return 1; }
+  done
 }
 
 @test "receive opens its own confirm source, whatever the environment says is open" {
@@ -315,6 +322,7 @@ switch $env(KIND) {
   eof     { append all "\004$line" }
   damaged { append all "\004$line" }
   susp    { append all "\032[string repeat $line 6]\004" }
+  output  { append all "\004\017" }
   intr    { append all "\004[string repeat "padding padding\r" 60]\003[string repeat $line 6]" }
 }
 send -- $all
@@ -327,12 +335,14 @@ send -- "exit\r"
 expect eof { }
 EXP
   local kind
-  for kind in eof damaged susp intr; do
+  for kind in eof damaged susp intr output; do
     _blob "$(printf 'LEFT_%s_TOKEN' "$kind" | tr '[:lower:]' '[:upper:]')" incoming
     if [ "$kind" = damaged ]; then sed '/^-----END AGENT/d' "$BATS_TEST_TMPDIR/blob" >"$BATS_TEST_TMPDIR/b2"
     else cp "$BATS_TEST_TMPDIR/blob" "$BATS_TEST_TMPDIR/b2"; fi
     run env KIND="$kind" LEAK="$BATS_TEST_TMPDIR/leak-$kind" PASTE="$BATS_TEST_TMPDIR/b2" expect "$BATS_TEST_TMPDIR/left.exp"
     [ ! -e "$BATS_TEST_TMPDIR/leak-$kind" ] || { echo "$kind reached the shell: $output"; return 1; }
+    case "$kind" in eof | output) ;; *) [[ "$output" == *RAW=1* ]] || return 1; continue ;; esac
+    [[ "$output" == *"sender unverified"* ]] || { echo "$kind: warning hidden"; return 1; }
     [[ "$output" == *RAW=1* ]] || { echo "$kind: terminal not restored: $output"; return 1; }
   done
 }

@@ -393,7 +393,8 @@ _store_manifest_upsert() {
   local name="$1" man rotate
   man="$(agsec_manifest_toml)"; [ -f "$man" ] || return 0
   rotate="$(date -v+"${AGENT_SECRETS_ROTATE_DAYS_DEFAULT}"d +%F 2>/dev/null || echo unknown)"
-  if grep -q "name = \"$name\"" "$man" 2>/dev/null; then
+  # The whole line, as the row updater reads it: a hand-edited row it cannot change gets a new row after it.
+  if grep -qxF -- "name = \"$name\"" "$man" 2>/dev/null; then
     # A value written here replaces a received one, so the row stops saying it came from a peer (receive
     # records that itself, after its own store_add).
     if grep -qxF -- "$name" <<<"$(store_received_names)"; then

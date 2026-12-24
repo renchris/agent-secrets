@@ -139,13 +139,11 @@ share	exit	130	canceled at the y/N confirm or the --verify digest check (nothing
 share	namesonly	the value is encrypted to the recipient and never printed; only ciphertext + the NAME leave
 receive	synopsis	agent-secrets receive [--rename <NAME>] [-y | --yes | --yes-i-reviewed]
 receive	summary	Ingest a pasted share envelope on STDIN, decrypt, store — never displayed. tty-gated.
-receive	desc	Reads a v2 or v1 envelope blob from STDIN and takes every confirm from /dev/tty (hard-refuses when no tty is present, except --yes-i-reviewed for CI which still runs the canary/collision hard errors). Recomputes the digest locally for an out-of-band voice-compare (v2: over the NAME and the ciphertext, and a mismatch is refused; v1: over the ciphertext only), rejects unknown envelope versions, hard-refuses the in-store canary name and any NAME that programs read as a setting (GIT_PAGER, NODE_OPTIONS, HTTPS_PROXY…), asks you to type back any other NAME that is not credential-shaped (…_KEY, _TOKEN, _SECRET, _PASSWORD) or whose value has characters some programs act on (spaces, quotes, $, ;, brackets, a web address), and asks before overwriting an existing NAME (under --yes-i-reviewed it hard-stops; use --rename). The decrypted value is piped straight into the encrypted store. v0.1 stores SINGLE-LINE values only — a multi-line envelope (PEM/JSON blob) is refused (multi-line/file secrets are a v0.2 item). stdout: the stored NAME only. To check a --sign signature, save the pasted block and the signature to files, run the second example below, and if it says Good signature, receive that same file (third example).
+receive	desc	Reads a v2 or v1 envelope blob from STDIN and takes every confirm from /dev/tty (hard-refuses when no tty is present, except --yes-i-reviewed for CI which still runs the canary/collision hard errors). Recomputes the digest locally for an out-of-band voice-compare (v2: over the NAME and the ciphertext, and a mismatch is refused; v1: over the ciphertext only), rejects unknown envelope versions, hard-refuses the in-store canary name and any NAME that programs read as a setting (GIT_PAGER, NODE_OPTIONS, HTTPS_PROXY…), asks you to type back any other NAME that is not credential-shaped (…_KEY, _TOKEN, _SECRET, _PASSWORD) or whose value has characters a token does not (punctuation, spaces, a web address), and asks before overwriting an existing NAME (under --yes-i-reviewed it hard-stops; use --rename). The decrypted value is piped straight into the encrypted store. v0.1 stores SINGLE-LINE values only — a multi-line envelope (PEM/JSON blob) is refused (multi-line/file secrets are a v0.2 item). stdout: the stored NAME only. To check a --sign signature, save the pasted block and the signature to files, run the commands `agent-secrets receive --help` prints under "Checking a --sign signature", and receive that same file only if they say Good signature.
 receive	flag	--rename <NAME>	store the received secret under this NAME (use when the envelope's NAME collides or you prefer a local name)
 receive	flag	-y, --yes, --yes-i-reviewed	non-interactive ingest for CI; skips the tty prompts but keeps the canary/collision/setting-name hard errors and refuses whatever would need a typed NAME (the three spellings are the same flag)
 receive	env	AGENT_SECRETS_HOME	base dir for all state (default $HOME; empty = $HOME); set to an isolated dir for tests/CI
 receive	example	agent-secrets receive	run, then paste the envelope on STDIN and press Ctrl-D
-receive	example	LC_ALL=C tr -d '\r' < <file> | LC_ALL=C sed -n '/^-----BEGIN AGENT-SECRETS SHARE /,/^-----END AGENT-SECRETS SHARE /p' | ssh-keygen -Y verify -f <allowed_signers> -I <sender> -n share-v2@agent-secrets -s <signature-file>	check the sender's --sign signature over a saved envelope
-receive	example	agent-secrets receive < <file>	receive the file whose signature you checked
 receive	reads	STDIN (the pasted v2 or v1 envelope)
 receive	writes	~/.config/secrets/secrets.env, manifest.toml (direction=received, source=received:peer)
 receive	exit	0	stored
@@ -394,6 +392,11 @@ agsec_help_render() {
   fi
   _agsec_help_heading "Examples:"
   _kv example | while IFS=$'\t' read -r k d; do _agsec_help_example "$k" "$d"; done
+  if [ "$want" = receive ]; then
+    # Lines a recipient copies, so they are printed as they are, never folded.
+    _agsec_help_heading "Checking a --sign signature (receive the file only if this says Good):"
+    agsec_share_verify_cmd | sed 's/^/  /'
+  fi
   _agsec_help_heading "Notes:"
   printf '  Exit codes:\n'
   _kv exit | while IFS=$'\t' read -r k d; do _agsec_help_row 4 7 "$k" "$d"; done

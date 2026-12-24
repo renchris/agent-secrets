@@ -41,11 +41,11 @@ _verify() {
   sed 's/^name: .*/name: OTHER_TOKEN/' "$BATS_TEST_TMPDIR/out" >"$BATS_TEST_TMPDIR/relabeled"
   run _verify "$BATS_TEST_TMPDIR/relabeled"
   [ "$status" -ne 0 ]
-  # share and the recipient's own help print the command checked here.
-  grep -qF -- "$(agsec_share_verify_cmd)" "$BATS_TEST_TMPDIR/err"
-  # In the text help it is one unbroken line, so it can be copied.
+  # share and the recipient's own help print the commands checked here, each on its own unbroken lines.
   run agsec receive --help
-  grep -qF -- "$(agsec_share_verify_cmd)" <<<"$output"
+  local want; want="$(agsec_share_verify_cmd | sed 's/^/  /')"
+  [[ "$output" == *"$want"* ]] || return 1
+  [[ "$(cat "$BATS_TEST_TMPDIR/err")" == *"$want"* ]] || return 1
 }
 
 @test "a v2 envelope round-trips, reflowed and with CRLF line ends" {
