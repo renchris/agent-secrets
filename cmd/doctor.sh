@@ -208,7 +208,7 @@ check_toolchain() {  # age + sops present; sops NEW ENOUGH for SOPS_AGE_KEY_CMD 
 _scan_rotate() {  # manifest.toml rotate_by scan — names + days only, never values
   local mf; mf=$(agsec_manifest_toml)
   if [ ! -f "$mf" ]; then _row store attn "rotation scan" "no manifest" optional; return 0; fi
-  local today line name rb due days dname flagged=0
+  local today line name rb due days dname nth=0 flagged=0
   today=$(date +%s); name=""
   while IFS= read -r line; do
     case "$line" in
@@ -218,7 +218,8 @@ _scan_rotate() {  # manifest.toml rotate_by scan — names + days only, never va
         due=$(date -j -f %Y-%m-%d "$rb" +%s 2>/dev/null) || continue
         days=$(( (due - today) / 86400 ))
         if [ "$days" -le 14 ]; then
-          dname=$name; if [ "$REDACT" = 1 ]; then dname=$(printf '%s' "$name" | agsec_digest); fi
+          # Numbered, not digested: a digest of a name can be matched against a list of likely names.
+          nth=$((nth + 1)); dname=$name; if [ "$REDACT" = 1 ]; then dname="secret $nth"; fi
           # A past rotate_by yields negative days; "in -30d" reads wrong — say "overdue by 30d".
           if [ "$days" -lt 0 ]; then _row store attn "rotation due" "$dname overdue by $(( -days ))d" optional
           else _row store attn "rotation due" "$dname in ${days}d" optional; fi
@@ -403,9 +404,9 @@ check_backup() {  # is an off-machine second copy configured? (makes disaster re
   local marker; marker="$(agsec_config_dir)/backup-repo"
   if [ -f "$marker" ] && [ -s "$marker" ]; then
     # First line only, control bytes dropped: the marker is user-editable and this lands in a terminal.
-    # Under --redact the repository (it names the owner) is digested like a rotation-row name.
+    # Under --redact the repository (it names the owner) is left out: a digest of it could be guessed.
     local repo; repo="$(head -n1 "$marker" | tr -d '[:cntrl:]')"
-    if [ "$REDACT" = 1 ]; then repo=$(printf '%s' "$repo" | agsec_digest); fi
+    if [ "$REDACT" = 1 ]; then repo="repository not shown"; fi
     _row backup ok "off-machine backup" "configured ($repo)" optional
   elif ! agsec_have_devtool git; then
     # backup stages the ciphertext in a git repo. On a Mac without Apple's developer tools,

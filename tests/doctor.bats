@@ -67,6 +67,29 @@ load mode_matrix
   [[ "$output" != *"$AGENT_SECRETS_HOME"* ]] || return 1
 }
 
+# A digest of a name or a repository can be matched against a word list, so --redact prints none.
+@test "doctor --redact prints no secret name and nothing derived from one, in text and in JSON" {
+  setup_store
+  printf 'owner/repo\n' > "$(agsec_config_dir)/backup-repo"
+  printf 'fake-1' | store_add STRIPE_API_KEY
+  printf 'fake-2' | store_add TWILIO_AUTH_TOKEN
+  local man d1 d2 d3 fmt; man="$(agsec_manifest_toml)"
+  sed 's/^rotate_by = .*/rotate_by = "2020-01-01"/' "$man" > "$man.new"; mv "$man.new" "$man"
+  d1="$(printf STRIPE_API_KEY | shasum -a 256 | cut -c1-8)"
+  d2="$(printf TWILIO_AUTH_TOKEN | shasum -a 256 | cut -c1-8)"
+  d3="$(printf owner/repo | shasum -a 256 | cut -c1-8)"
+  for fmt in "" --json; do
+    run bash -c "bash '$REPO_ROOT/bin/agent-secrets' doctor --redact $fmt 2>&1"
+    [[ "$output" == *"rotation due"* ]] || return 1
+    [[ "$output" == *"off-machine backup"* ]] || return 1
+    [[ "$output" != *STRIPE_API_KEY* && "$output" != *TWILIO_AUTH_TOKEN* && "$output" != *owner/repo* ]] || return 1
+    [[ "$output" != *"$d1"* && "$output" != *"$d2"* && "$output" != *"$d3"* ]] || { echo "digest shown: $output"; return 1; }
+    [[ "$output" != *sha256:* ]] || return 1
+    # Two rows stay tellable apart.
+    [[ "$output" == *"secret 1 "* && "$output" == *"secret 2 "* ]] || return 1
+  done
+}
+
 @test "doctor --json equals doctor --format=json" {
   setup_store
   run --separate-stderr bash "$REPO_ROOT/bin/agent-secrets" doctor --json
