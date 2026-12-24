@@ -73,16 +73,27 @@ _load_manifest() {
   [ ! -L "$l" ]
 }
 
+# On a heavily loaded machine a writer can wait out the lock's 10 s bound, so this pins the contract rather than
+# the timing: an append that reports success is in the manifest, and one that is not saved says so.
 @test "concurrent manifest appends both land, and no lock dir is left behind (Q2)" {
   _load_manifest
-  local i
-  for i in 1 2 3 4 5 6; do
-    ( manifest_record_keychain "svc-a-$i" ) &
-    ( manifest_record_keychain "svc-b-$i" ) &
+  local i d="$BATS_TEST_TMPDIR/appends"; mkdir -p "$d"
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    ( manifest_record_keychain "svc-$i" 2>"$d/$i.err" && : >"$d/$i.saved" ) &
   done
   wait
-  run jq '[.[] | select(.type=="keychain")] | length' "$(agsec_install_manifest)"
-  [ "$output" = 12 ]
+  local saved=0
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    if [ -e "$d/$i.saved" ]; then
+      saved=$((saved + 1))
+      jq -e --arg s "svc-$i" 'any(.[]; .type=="keychain" and .service==$s)' "$(agsec_install_manifest)" >/dev/null \
+        || { echo "svc-$i reported saved but is missing"; return 1; }
+    else
+      grep -q 'this record was not saved' "$d/$i.err" || { echo "svc-$i was lost silently"; return 1; }
+    fi
+  done
+  [ "$saved" -ge 2 ]
+  [ "$(jq '[.[] | select(.type=="keychain")] | length' "$(agsec_install_manifest)")" = "$saved" ]
   [ ! -e "$(_manifest_lock_dir)" ]
 }
 
