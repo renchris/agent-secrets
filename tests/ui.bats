@@ -179,7 +179,7 @@ echo "env=${CLAUDECODE:-}|${CLAUDE_CODE:-}|${CURSOR_AGENT:-}|${CURSOR_TRACE_ID:-
 }
 
 @test "mode_matrix: a second read on the pty is killed by MM_TIMEOUT instead of hanging the suite" {
-  MM_TIMEOUT=60 mm_run tty -- sh -c 'read -r a; read -r b; echo unreachable'
+  MM_TIMEOUT=10 mm_run tty -- sh -c 'read -r a; read -r b; echo unreachable'
   [ "$mm_status" -eq 142 ]
   [[ "$mm_pty" != *unreachable* ]] || return 1
 }
