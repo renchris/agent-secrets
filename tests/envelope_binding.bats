@@ -43,7 +43,9 @@ _verify() {
   [ "$status" -ne 0 ]
   # share and the recipient's own help print the command checked here.
   grep -qF -- "$(agsec_share_verify_cmd)" "$BATS_TEST_TMPDIR/err"
-  agsec help --json | jq -e --arg c "$(agsec_share_verify_cmd)" '.commands[] | select(.name=="receive") | .description | contains($c)'
+  # In the text help it is one unbroken line, so it can be copied.
+  run agsec receive --help
+  grep -qF -- "$(agsec_share_verify_cmd)" <<<"$output"
 }
 
 @test "a v2 envelope round-trips, reflowed and with CRLF line ends" {

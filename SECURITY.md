@@ -155,15 +155,17 @@ does **not** buy you:
   with its signature intact. An older `receive` refuses a v2 envelope: the recipient needs 0.1.5 or later.
 - **A received secret's name and value are not trusted.** The sender chooses both, and `run` sets the name as
   an environment variable for every program it starts. Many variables make a program run, load or connect to
-  something, and some programs act on the value too: `make` runs a `$(…)` it finds in the environment. So
-  `receive` stores a secret without asking only when both are plain:
+  something, and some programs act on the value too: `make` runs a `$(…)` it finds in the environment, and
+  a token used as `https://TOKEN@host/…` can bring its own host. So `receive` stores a secret without asking only when both are plain:
   - the name is shaped like a credential: all upper case, ending in `_KEY`, `_KEY_ID`, `_TOKEN`, `_SECRET`,
     `_PASSWORD`, `_PASSPHRASE`, `_PASS` or `_PAT`;
-  - the value has only the characters tokens use: no spaces, quotes, `$`, `;` or brackets.
+  - the value has only the characters tokens use: no spaces, quotes, `$`, `;`, `?`, `#` or
+    brackets, and nothing that reads as a host name before a `/`.
 
   Anything else is stored only when you type the name at the terminal, and `--yes` refuses it. A name known to
   be a setting is refused outright, `--rename` included. That refusal list is a convenience and is not
-  complete; the two shape rules are the control.
+  complete; the two shape rules do the work. They remove the ways we know a plain-looking secret can steer a
+  program, and they cannot promise there is no other.
 - **Secrets received by 0.1.4 and earlier did not pass those checks.** `run` and the wrappers do not start
   while the store holds a received name known to be a setting, and `doctor` names it. `doctor` also lists other
   received names that are not credential-shaped, for you to judge; `run` still passes those on, and old values
@@ -175,15 +177,17 @@ does **not** buy you:
   `add`, `setup --import-env` and a restored store accept any name and value, because you chose those.
 - **No delivery proof.** The tool cannot tell you the blob arrived, was received once, or was received
   by the intended person. Delivery and its confidentiality in transit are the paste channel's problem.
-- **The manifest becomes a values-free social graph.** `share`/`receive` record a `shared_with` /
-  `source` **fingerprint** (never a value) plus a direction and timestamp. That leaks *relationships* —
+- **The manifest becomes a values-free social graph.** `share` records the recipient key's
+  **fingerprint**, a direction and a date; `receive` records that the secret came from a peer, and whether you
+  typed its name. Neither records a value. That leaks *relationships* —
   who you shared which named secret with — even though it never leaks the secret. It is purged with the
   rest of the manifest on `uninstall`, **including keep-mode** (the store may be kept; the relationship
   graph is not).
 - **The canary is hard-refused in both verbs.** You cannot `share` the decoy honeytoken and a `receive`
   cannot overwrite or import it — a hard error, never a confirm-through — so the detection guarantee
   can't be defeated or defused through the sharing path.
-- **Both verbs require a real controlling terminal.** `share` (which extracts a plaintext value) and
+- **Both verbs require a real controlling terminal** (except `receive --yes`, which asks nothing and refuses
+  whatever would need an answer). `share` (which extracts a plaintext value) and
   `receive` (which confirms an import) each demand a genuine tty for their confirm — the gate tests
   `[ -t ]` on the opened fd, not mere file-openability, so a *compliant* agent or an unattended pipe
   with no terminal cannot slip the boundary and print ciphertext into a transcript. The file-based

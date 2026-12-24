@@ -255,7 +255,7 @@ agsec_share_digest() {  # NAME
 # The command a recipient checks a --sign signature with. It normalizes first and then takes the lines between the
 # markers, in receive's order: the other way round, a marker behind a CR is seen by one of the two and not the other.
 agsec_share_verify_cmd() {
-  printf '%s' "tr -d '\\r' < <file> | LC_ALL=C sed -n '/^-----BEGIN AGENT-SECRETS SHARE /,/^-----END AGENT-SECRETS SHARE /p' | ssh-keygen -Y verify -f <allowed_signers> -I <sender> -n $AGSEC_SHARE_SIGN_NS -s <signature-file>"
+  printf '%s' "LC_ALL=C tr -d '\\r' < <file> | LC_ALL=C sed -n '/^-----BEGIN AGENT-SECRETS SHARE /,/^-----END AGENT-SECRETS SHARE /p' | ssh-keygen -Y verify -f <allowed_signers> -I <sender> -n $AGSEC_SHARE_SIGN_NS -s <signature-file>"
 }
 
 # How far a NAME chosen by someone else can be trusted as an environment variable. `run` sets every stored

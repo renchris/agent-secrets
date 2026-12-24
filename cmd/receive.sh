@@ -55,9 +55,10 @@ _tty_saved=""; _tty_fd=""
 _tty_restore() { [ -z "$_tty_saved" ] || stty "$_tty_saved" <&"$_tty_fd" 2>/dev/null || true; _tty_saved=""; }
 _drop_typeahead() {  # FD of a terminal; rc 1 = it could not be cleared
   local n=1 i=0
+  # -isig: a control byte in the paste must not interrupt or suspend the clearing itself.
   _tty_fd="$1"; _tty_saved="$(stty -g <&"$1" 2>/dev/null)" || _tty_saved=""
   [ -n "$_tty_saved" ] || return 1
-  stty -icanon -echo min 0 time 5 <&"$1" 2>/dev/null || { _tty_restore; return 1; }
+  stty -icanon -isig -echo min 0 time 5 <&"$1" 2>/dev/null || { _tty_restore; return 1; }
   while [ "$n" -gt 0 ] && [ "$i" -lt 4096 ]; do
     i=$((i + 1)); n="$(dd bs=4096 count=1 <&"$1" 2>/dev/null | wc -c | tr -d ' ')"
   done
@@ -80,6 +81,7 @@ fi
 agsec_secure_umask
 rawf=""; dbody=""; idf=""; armor_tmp=""; pt=""; _paste_tty=""
 _receive_exit() {
+  trap '' INT TERM HUP QUIT TSTP   # a second signal must not cut this short: the terminal is put back below
   rm -f "$rawf" "$dbody" "$idf" "$armor_tmp" "$pt" 2>/dev/null || true
   _tty_restore
   [ -z "$_paste_tty" ] || _drop_typeahead 0 || true   # what is left of the paste must not reach the shell
@@ -100,6 +102,8 @@ trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; trap 'exit 131' 
 read_max=$((AGSEC_RECEIVE_MAX_ENVELOPE * 2))
 if agsec_stdin_is_tty; then
   _paste_tty=1
+  # A Ctrl-Z in the paste would stop receive with no trap run, and the shell would then run the rest of it.
+  trap '' TSTP
   printf 'Paste the share envelope, then press Ctrl-D:\n' >&2
 fi
 # Into a file, so the size and the NUL check see every byte: $(…) drops NULs and trailing newlines, and an
@@ -218,19 +222,14 @@ agsec_warn "sender unverified — you are trusting whoever pasted this (how to c
 # --- the name's class (agsec_name_class) ----------------------------------------
 # Whoever made the envelope chose this name, and `run` will set it for every program it launches. --rename
 # is checked the same way, because the message that brings an envelope can also say which name to give it.
-typed=""
+name_plain=1
 case "$(agsec_name_class "$name")" in
   credential) ;;
   setting)
     agsec_die "refusing to receive a secret named $name: programs read that variable as a setting, and some settings make them run or load something. Store it under a credential name with --rename NEW (ending in _KEY, _TOKEN, _SECRET or _PASSWORD)" ;;
   *)
     [ -z "$yes_reviewed" ] || agsec_fail confirmation_required "$name does not look like a credential name, so receive stores it only when you type it at a terminal. Without one, give it a credential name with --rename NEW (ending in _KEY, _TOKEN, _SECRET or _PASSWORD)"
-    _receive_ready
-    agsec_warn "$name does not look like a credential name (…_KEY, _TOKEN, _SECRET, _PASSWORD). Programs started by agent-secrets run may read it as a setting, and some settings run commands. Store it only if you expected exactly this name."
-    printf 'Type the name to store it, or press Enter to cancel: ' >&2
-    _receive_read
-    [ "$REPLY" = "$name" ] || agsec_canceled "aborted — the name was not typed, nothing stored (--rename NEW gives it another name)"
-    typed=1 ;;
+    name_plain="" ;;   # asked about below, together with the value
 esac
 
 # --- existing-NAME hard-stop (design §3.7) --------------------------------------
@@ -275,18 +274,31 @@ if [ "$effective_nl" -ge 1 ]; then
   agsec_die "this envelope carries a MULTI-LINE value (e.g. a PEM/JSON blob); agent-secrets ${AGENT_SECRETS_VERSION} stores single-line secrets only — they inject as env vars and multi-line values don't round-trip through run/share. Ask the sender for a single-line secret, or handle this key outside agent-secrets for now." 2
 fi
 
-# The value is the sender's too. make expands an environment variable like its own, so $(…) in it runs a command,
-# and quotes, spaces or semicolons escape into any script that pastes the variable into a command line. Tokens and
-# most passwords use none of that, so anything beyond their characters needs the same typed yes as an odd name.
-# (Counted, not `| grep -q`: under pipefail an early exit there would read as "nothing found".)
-odd_bytes="$(LC_ALL=C tr -d 'A-Za-z0-9._~+/=:@%,^!?*#\r\n-' <"$pt" | wc -c | tr -d ' ')"
-if [ -z "$typed" ] && [ "$odd_bytes" -gt 0 ]; then
-  [ -z "$yes_reviewed" ] || agsec_fail confirmation_required "the value of $name has characters that some programs run as code (spaces, quotes, \$, ;, brackets…), so receive stores it only when you type its name at a terminal"
+# The value is the sender's too. make expands an environment variable like its own, so $(…) in it runs a command;
+# quotes, spaces or semicolons escape into a script that pastes it into a command line; and in a URL such as
+# https://TOKEN@host/…, a value with its own host and then / ? or # sends the request (a git clone, a pip install)
+# to that host instead. Tokens and most passwords have none of that. rc 1 = not plain, or the check could not run.
+_value_plain() {  # FILE
+  # Counted, not `| grep -q`: under pipefail an early exit there would read as "nothing found".
+  local odd; odd="$(LC_ALL=C tr -d 'A-Za-z0-9._~+/=:@%,^!*\n-' <"$1" | wc -c | tr -d ' ')" || return 1
+  [ "$odd" = 0 ] || return 1
+  # What is before the first / must not read as a host: a dot, a port, a login, an address written as one
+  # number, or nothing at all (https:///host). Base64 keys contain / but none of those.
+  LC_ALL=C awk '{ i = index($0, "/"); if (i) { h = substr($0, 1, i - 1)
+      if (h == "" || h ~ /[.:@%]/ || h ~ /^[0-9]+$/ || h ~ /^0[xX]/) bad = 1 } }
+    END { exit bad ? 1 : 0 }' "$1"
+}
+value_plain=1; _value_plain "$pt" || value_plain=""
+typed=""
+if [ -z "$name_plain" ] || [ -z "$value_plain" ]; then
+  # Under --yes only the value gets here; an odd name was refused above.
+  [ -z "$yes_reviewed" ] || agsec_fail confirmation_required "the value of $name has characters that some programs act on (spaces, quotes, \$, ;, brackets, or a web address), so receive stores it only when you type its name at a terminal"
   _receive_ready
-  agsec_warn "the value of $name (not shown) has characters that some programs run as code: spaces, quotes, \$, ;, brackets or similar. A password or connection string can have them; an API key or token does not. Store it only if you trust the sender."
+  [ -n "$name_plain" ] || agsec_warn "$name does not look like a credential name (…_KEY, _TOKEN, _SECRET, _PASSWORD). Programs started by agent-secrets run may read it as a setting, and some settings run commands. Store it only if you expected exactly this name."
+  [ -n "$value_plain" ] || agsec_warn "the value of $name (not shown) has characters that some programs act on: spaces, quotes, \$, ;, brackets, or a web address. It could run a command or send your requests elsewhere. A password or connection string can have them; an API key or token does not. Store it only if you trust the sender."
   printf 'Type the name to store it, or press Enter to cancel: ' >&2
   _receive_read
-  [ "$REPLY" = "$name" ] || agsec_canceled "aborted — the name was not typed, nothing stored"
+  [ "$REPLY" = "$name" ] || agsec_canceled "aborted — the name was not typed, nothing stored (--rename NEW gives it another name)"
   typed=1
 fi
 store_add "$name" <"$pt"

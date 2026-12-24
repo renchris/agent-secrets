@@ -414,8 +414,16 @@ _store_manifest_upsert() {
 store_received_names() {  # [untyped]
   local man; man="$(agsec_manifest_toml)"; [ -e "$man" ] || return 0
   [ -r "$man" ] || return 1
-  LC_ALL=C awk -v untyped="${1:-}" '/^\[\[credential\]\]/{n=""} /^name = "/{n=$0; sub(/^name = "/,"",n); sub(/".*$/,"",n)}
-    /^source = "received:typed-/{if(untyped!="") next} /^source = "received:/{if(n!="") print n}' "$man"
+  # Read as TOML allows it (indented, either quote, any key order), so a hand-edited row is not missed. The last
+  # row of a name counts: that is the one `add` writes when it does not recognize an edited row.
+  LC_ALL=C awk -v untyped="${1:-}" '
+    function val(s) { sub(/^[^=]*=[[:space:]]*["\047]/, "", s); sub(/["\047].*$/, "", s); return s }
+    function flush() { if (n != "") { if (!(n in src)) order[++c] = n; src[n] = f }; n = ""; f = "" }
+    /^[[:space:]]*\[\[/ { flush() }
+    /^[[:space:]]*["\047]?name["\047]?[[:space:]]*=/ { n = val($0) }
+    /^[[:space:]]*["\047]?source["\047]?[[:space:]]*=/ { f = val($0) }
+    END { flush(); for (i = 1; i <= c; i++) { f = src[order[i]]
+      if (f ~ /^received:/ && !(untyped != "" && f ~ /^received:typed-/)) print order[i] } }' "$man"
 }
 
 # Every launch goes through store_exec or store_exec_managed, and each calls this first: a colleague chose the

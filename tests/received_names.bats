@@ -114,10 +114,13 @@ _class() { bash -c '. "$1/lib/common.sh"; agsec_name_class "$2"' _ "$REPO_ROOT" 
   setup_store
   printf keep-me | store_add DATABASE_URL
   _blob DATABASE_URL incoming
-  _recv 'DATABASE_URL\nn\n'
+  _recv 'y\nn\n'
   [ "$status" -eq 130 ]
   [ "$(store_extract DATABASE_URL)" = keep-me ]
-  _recv 'DATABASE_URL\ny\n'
+  _recv 'n\nDATABASE_URL\n'
+  [ "$status" -eq 130 ]
+  [ "$(store_extract DATABASE_URL)" = keep-me ]
+  _recv 'y\nDATABASE_URL\n'
   [ "$status" -eq 0 ]
   [ "$(store_extract DATABASE_URL)" = incoming ]
 }
@@ -218,7 +221,8 @@ _received() { printf '%s' "$2" | store_add "$1"; store_manifest_set_sharing "$1"
   setup_store
   local v
   # shellcheck disable=SC2016  # the values are literal
-  for v in '$(shell true)x' '${HOME}' '#{1+1}' 'a b' 'a"b' "a'b" 'a;b' 'a`b' 'a|b' 'a\\b' $'caf\xc3\xa9'; do
+  for v in '$(shell true)x' '${HOME}' '#{1+1}' 'a b' 'a"b' "a'b" 'a;b' 'a`b' 'a|b' 'a\\b' $'caf\xc3\xa9' \
+           'x.invalid/r.git#' 'x.invalid/r' 'a?b' 'a#b' 'u:1/r' 'u@h/r' '2130706433/r' '0x7f000001/r' '/x.invalid/r' $'a\rb'; do
     _blob PEER_TOKEN "$v"
     run bash "$REPO_ROOT/bin/agent-secrets" receive --yes <"$BATS_TEST_TMPDIR/blob"
     [ "$status" -eq 2 ] || { echo "$v: exit $status: $output"; return 1; }
@@ -231,9 +235,17 @@ _received() { printf '%s' "$2" | store_add "$1"; store_manifest_set_sharing "$1"
   _recv 'PEER_TOKEN\n'
   [ "$status" -eq 0 ]
   [ "$(store_extract PEER_TOKEN)" = "$v" ]
-  _blob PLAIN_TOKEN 'sk-ant_AZ09.~+/=:@%,^!?*#-x'
-  run bash "$REPO_ROOT/bin/agent-secrets" receive --yes <"$BATS_TEST_TMPDIR/blob"
-  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  local n=0     # the shapes real credentials have
+  for v in sk-ant-api03-AZ_09 eyJhbGciOi.eyJzdWIi.sig-_x wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY '1234:AAE-x_y' 'Pa55,w^rd!*~' 'Zm9v+/=='; do
+    n=$((n + 1)); _blob "PLAIN_${n}_TOKEN" "$v"
+    run bash "$REPO_ROOT/bin/agent-secrets" receive --yes <"$BATS_TEST_TMPDIR/blob"
+    [ "$status" -eq 0 ] || { echo "$v: $output"; return 1; }
+  done
+  # An odd name and an odd value are both named before the one question.
+  _blob DATABASE_URL 'postgres://h/$(x)'
+  _recv 'DATABASE_URL\n'
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"does not look like a credential name"*"the value of DATABASE_URL"* ]] || return 1
 }
 
 @test "a name typed at receive is recorded, so doctor does not list it" {
@@ -259,6 +271,18 @@ _received() { printf '%s' "$2" | store_add "$1"; store_manifest_set_sharing "$1"
   [[ "$output" == *"received names"*"cannot be read"* ]] || return 1
 }
 
+@test "a hand-edited manifest row still counts as received, and the last row of a name decides" {
+  setup_store
+  printf v | store_add GIT_PAGER
+  local man row; man="$(agsec_manifest_toml)"
+  for row in "  name = 'GIT_PAGER'" 'name="GIT_PAGER"' '"name" = "GIT_PAGER"  # mine'; do
+    printf '[[credential]]\nsource = "received:peer"\n%s\n' "$row" >"$man"
+    [ "$(store_received_names)" = GIT_PAGER ] || { echo "$row"; return 1; }
+  done
+  printf '\n[[credential]]\nname = "GIT_PAGER"\nsource = "sops:secrets.env"\n' >>"$man"
+  [ -z "$(store_received_names)" ]
+}
+
 @test "receive opens its own confirm source, whatever the environment says is open" {
   setup_store
   _blob DATABASE_URL
@@ -270,27 +294,45 @@ _received() { printf '%s' "$2" | store_add "$1"; store_manifest_set_sharing "$1"
   _absent DATABASE_URL
 }
 
-@test "text left over from the paste does not reach the shell after receive exits" {
+# Each row is what follows the envelope in one paste. The shell that started receive is interactive, so a line that
+# got past receive would be run by it and leave the marker file.
+@test "text left over from the paste does not reach the shell, whatever control byte is in it" {
   command -v expect >/dev/null 2>&1 || skip "expect not available"
   setup_store
-  _blob PEER_TOKEN incoming
-  local tail
-  for tail in '' x; do                       # x: a damaged block, so receive exits on an error
-    printf '%s' "$tail" >>"$BATS_TEST_TMPDIR/blob"
-    [ -z "$tail" ] || sed '/^-----END AGENT/d' "$BATS_TEST_TMPDIR/blob" >"$BATS_TEST_TMPDIR/b2"
-    [ -n "$tail" ] || cp "$BATS_TEST_TMPDIR/blob" "$BATS_TEST_TMPDIR/b2"
-    cat >"$BATS_TEST_TMPDIR/left.exp" <<'EXP'
+  cat >"$BATS_TEST_TMPDIR/left.exp" <<'EXP'
 set timeout -1
 after 300000 { puts "\nDESYNC-TIMEOUT"; exit 90 }
-spawn env -u CLAUDECODE -u CLAUDE_CODE -u CURSOR_AGENT -u CURSOR_TRACE_ID -u TERM_PROGRAM -u CI -u AGENT_SECRETS_NONINTERACTIVE -u AGSEC_TEST_CONFIRM -u AGSEC_CONFIRM_SRC bash -c {bash "$REPO_ROOT/bin/agent-secrets" receive; line=none; read -t 2 line; echo "NEXT=[$line]"}
+spawn env -u CLAUDECODE -u CLAUDE_CODE -u CURSOR_AGENT -u CURSOR_TRACE_ID -u TERM_PROGRAM -u CI -u AGENT_SECRETS_NONINTERACTIVE -u AGSEC_TEST_CONFIRM -u AGSEC_CONFIRM_SRC PS1=READY> /bin/bash --norc --noprofile -i
+expect -ex "READY>"
+send -- "bash \"\$REPO_ROOT/bin/agent-secrets\" receive\r"
 expect -ex "Paste the share envelope"
 set fh [open $env(PASTE) r]
-while {[gets $fh l] >= 0} { send -- "$l\r" }
+set all ""
+while {[gets $fh l] >= 0} { append all "$l\r" }
 close $fh
-send -- "\004echo LEFTOVER\r"
+set line "touch \"\$LEAK\"\r"
+switch $env(KIND) {
+  eof     { append all "\004$line" }
+  damaged { append all "\004$line" }
+  susp    { append all "\032[string repeat $line 6]\004" }
+  intr    { append all "\004[string repeat "padding padding\r" 60]\003[string repeat $line 6]" }
+}
+send -- $all
+expect -ex "READY>"
+sleep 2
+send -- "stty -a | grep -c 'lflags: icanon isig iexten echo '; echo DONE\r"
+expect -re {([0-9]+)[\r\n]+DONE}
+puts "\nRAW=$expect_out(1,string)"
+send -- "exit\r"
 expect eof { }
 EXP
-    run env PASTE="$BATS_TEST_TMPDIR/b2" expect "$BATS_TEST_TMPDIR/left.exp"
-    [[ "$output" == *"NEXT=[]"* || "$output" == *"NEXT=[none]"* ]] || { echo "$output"; return 1; }
+  local kind
+  for kind in eof damaged susp intr; do
+    _blob "$(printf 'LEFT_%s_TOKEN' "$kind" | tr '[:lower:]' '[:upper:]')" incoming
+    if [ "$kind" = damaged ]; then sed '/^-----END AGENT/d' "$BATS_TEST_TMPDIR/blob" >"$BATS_TEST_TMPDIR/b2"
+    else cp "$BATS_TEST_TMPDIR/blob" "$BATS_TEST_TMPDIR/b2"; fi
+    run env KIND="$kind" LEAK="$BATS_TEST_TMPDIR/leak-$kind" PASTE="$BATS_TEST_TMPDIR/b2" expect "$BATS_TEST_TMPDIR/left.exp"
+    [ ! -e "$BATS_TEST_TMPDIR/leak-$kind" ] || { echo "$kind reached the shell: $output"; return 1; }
+    [[ "$output" == *RAW=1* ]] || { echo "$kind: terminal not restored: $output"; return 1; }
   done
 }
