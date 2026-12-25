@@ -189,6 +189,11 @@
 - text left over from the paste does not reach the shell, whatever control byte is in it
 ## rekey.bats 1 of 47
 - rekey: with file custody (Keychain unreadable) a crash after the key-file swap resumes; --check reports
+## security_review_2026_12_25.bats 4 of 19
+- CR-06 a global gitignore cannot leave the store out of a backup that says it was made
+- CR-07 a backup started from a git hook leaves that project and its remote alone
+- CR-08 a reformatted sharing row does not reach the backup, and does not survive an uninstall
+- CR-08 a manifest that holds only sharing rows is not pushed as it is
 ## share.bats 20 of 39
 - --singleton bypasses the R2 rung and proceeds to emit an envelope
 - a symmetric-by-construction (WEBHOOK) name takes R3 and proceeds without --singleton
