@@ -29,7 +29,8 @@ _purge_warnings() {  # CONFIG_DIR
 # Remove the tool's own files from the config dir and nothing else: the user may keep files there, and the
 # question names only the store and the keys (LC-08). Globs cover the temp siblings an interrupted command
 # leaves, which can hold plaintext or a key. What stays is named, never silent. rc 1 = something of ours
-# could not be removed. No jq here: the rollback may have removed a vendored one.
+# could not be removed. egress.allow stays: the user wrote it, no command makes it. No jq here: the
+# rollback may have removed a vendored one.
 # A symlinked file (a dotfile manager's) loses only its link: the file it leads to is outside the folder the
 # user agreed to purge, so it is not deleted, but it may be the private key and must be named (LC-07).
 _purge_data() {  # CONFIG_DIR — sets PURGE_NOTE for the closing receipt
@@ -41,7 +42,7 @@ _purge_data() {  # CONFIG_DIR — sets PURGE_NOTE for the closing receipt
     base="${f##*/}"
     case "$base" in
       secrets.env | manifest.toml | .sops.yaml | age.key | age.key.legacy | age.pub | recovery.key | recovery.pub) ;;
-      recovery.key.unused* | former-primary.pub | backup-repo | age-key-cmd.sh | egress.allow) ;;
+      recovery.key.unused* | former-primary.pub | backup-repo | age-key-cmd.sh) ;;
       .store.lock* | .rekey | .rekey.lock* | .rekey.gone.* | .restore-pending | .restore.?????? | .agsec*) ;;
       .secrets.env.?????? | .manifest.toml.?????? | .sops.yaml.?????? | .age.key.?????? | .age.key.legacy.??????) ;;
       .age.pub.?????? | .recovery.pub.?????? | .former-primary.pub.?????? | .backup-repo.?????? | .age-key-cmd.sh.??????) ;;
