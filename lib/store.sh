@@ -588,8 +588,9 @@ _store_shquote() {
 
 # The variables `run` decides itself and the store must never override (SR-1). sops exec-env lays store
 # entries over the environment it was given, so anything passed through that environment loses to a stored
-# entry of the same name. Each value therefore travels under a name of its own, AGSEC_PIN_<NAME>, and the
-# `sh -c` string sets the real variable from it after injection and drops the copy. The string itself holds
+# entry of the same name. Each value therefore travels under a name of its own, AGSEC_PIN_<random>_<NAME>, and the
+# `sh -c` string sets the real variable from it after injection and drops the copy.
+# (Random, because `add` takes any name: a stored AGSEC_PIN_PATH would have replaced the PATH run decided.) It holds
 # names only: it is argv, and a caller's proxy URL or key command can hold a password. `add` takes any name,
 # because its caller chose it; `receive` refuses settings (agsec_name_class), AGSEC_* among them.
 # PATH always; the proxy variables only while run's own egress bound is active (AGENT_SECRETS_EGRESS_PROXY
@@ -601,13 +602,16 @@ _store_pin_names() {
 }
 _store_pin() {  # NAME ISSET VALUE — adds to _STORE_PRELUDE
   if [ -n "$2" ]; then
-    export "AGSEC_PIN_$1=$3"
-    _STORE_PRELUDE="$_STORE_PRELUDE$1=\"\$AGSEC_PIN_$1\"; export $1; unset AGSEC_PIN_$1; "
+    local pin="AGSEC_PIN_${_STORE_PIN_TAG}_$1"
+    export "$pin=$3"
+    _STORE_PRELUDE="$_STORE_PRELUDE$1=\"\$$pin\"; export $1; unset $pin; "
   else _STORE_PRELUDE="${_STORE_PRELUDE}unset $1; "; fi
 }
 # Sets _STORE_PRELUDE and exports what it reads. Call it directly: from $(…) the exports would be lost.
 _store_exec_prelude() {
   local n; _STORE_PRELUDE=""
+  _STORE_PIN_TAG="$(LC_ALL=C od -An -N8 -tx1 /dev/urandom 2>/dev/null | tr -dc '0-9a-f')" || _STORE_PIN_TAG=""
+  [ "${#_STORE_PIN_TAG}" -eq 16 ] || agsec_die "can't read random bytes from /dev/urandom, so nothing was started"
   for n in $(_store_pin_names); do _store_pin "$n" "${!n+x}" "${!n-}"; done
   # The store's key locators stop at sops (SR-2): exporting them made every descendant (an install script,
   # a test runner) able to decrypt the whole store with a bare `sops -d`, and replaced a caller's own
