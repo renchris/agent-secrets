@@ -420,6 +420,80 @@ def relay_host_header(px):
     return None
 
 
+def _raw(px, request):
+    """Send one raw request, return (status code, what a waiting reader got)."""
+    s = px.dial()
+    s.sendall(request)
+    answer = read_all(s)
+    s.close()
+    return answer.split(b" ")[1:2], answer
+
+
+def _recorder(got):
+    def serve(c):
+        got.append(read_head(c))
+        c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+    return upstream(serve)
+
+
+def relay_nul_host(px):
+    "A NUL ends the name for the resolver, not for the rule: 127.0.0.1<NUL>.allowed.invalid must reach nothing."
+    got = []
+    port = _recorder(got)
+    px.rules("*.allowed.invalid")
+    for req in (b"CONNECT 127.0.0.1\0.allowed.invalid:%d HTTP/1.1\r\n\r\nGET / HTTP/1.1\r\n\r\n",
+                b"GET http://127.0.0.1\0.allowed.invalid:%d/ HTTP/1.1\r\n\r\n"):
+        code, answer = _raw(px, req % port)
+        if code != [b"403"] or got:
+            return "%r was let through: %r" % (req, answer[:60])
+    return None
+
+
+def relay_target(px):
+    "The server gets a path. What is neither a path nor a query is refused before any connection."
+    got = []
+    port = _recorder(got)
+    for tail in (b"@denied.invalid/", b":1@denied.invalid/", b"/a\0b"):
+        code, answer = _raw(px, b"GET http://127.0.0.1:%d%s HTTP/1.1\r\n\r\n" % (port, tail))
+        if code != [b"400"] or got:
+            return "target %r: %r, the server saw %r" % (tail, answer[:60], got)
+    for tail, want in ((b"", "/"), (b"?q=1", "/?q=1"), (b"/p@x:1?q", "/p@x:1?q")):
+        _raw(px, b"GET http://127.0.0.1:%d%s HTTP/1.1\r\n\r\n" % (port, tail))
+        if not got or got[-1].split(" ")[1] != want:
+            return "target %r became %r" % (tail, got[-1:])
+    return None
+
+
+def relay_hop_headers(px):
+    "Headers that name another host, or that carry a proxy's credentials, stop here; the others pass."
+    got = []
+    port = _recorder(got)
+    stop = ("Forwarded: host=denied.invalid", "X-Forwarded-Host: denied.invalid", "X-Forwarded-Server: denied.invalid",
+            "X-Host: denied.invalid", "X-Original-Host: denied.invalid", "X-HTTP-Host-Override: denied.invalid",
+            "Proxy-Authorization: Basic cGxhY2Vob2xkZXI=")
+    head = "GET http://127.0.0.1:%d/ HTTP/1.1\r\nAuthorization: placeholder\r\n%s\r\n\r\n" % (port, "\r\n".join(stop))
+    _raw(px, head.encode())
+    lines = got[-1].split("\r\n")
+    left = [x for x in stop if x in lines]
+    if left or "Authorization: placeholder" not in lines:
+        return "the server got %r" % lines
+    return None
+
+
+def relay_framing(px):
+    "A body whose end a server could see elsewhere is refused: a chunk without its CRLF, chunks in HTTP/1.0."
+    got = []
+    port = _recorder(got)
+    url = b"POST http://127.0.0.1:%d/ HTTP/" % port
+    te = b"\r\nTransfer-Encoding: chunked\r\n\r\n"
+    for req in (b"1.1" + te + b"1\r\nAXX0\r\n\r\n", b"1.1" + te + b"1\r\nA\n0\r\n\r\n", b"1.0" + te + b"1\r\nA\r\n0\r\n\r\n",
+                b"9.x\r\n\r\n", b"1.1 HTTP/1.1 x\r\n\r\n"):
+        code, answer = _raw(px, url + req)
+        if code not in ([b"400"], [b"405"]) or got:
+            return "%r was let through: %r" % (req, answer[:60])
+    return None
+
+
 def cmd_relay(script, name):
     px = Proxy(script, "127.0.0.1")
     result = ["still running after %d s" % LIMIT]
