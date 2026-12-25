@@ -41,6 +41,12 @@ _purge_data() {  # CONFIG_DIR — sets PURGE_NOTE for the closing receipt
     [ -e "$f" ] || [ -L "$f" ] || continue
     base="${f##*/}"
     case "$base" in
+      .*.??????) ! agsec_suffix_is_word "${base##*.}" || case "$base" in
+          .agsec* | .restore.*) ;;                               # names only the tool uses
+          *) left+=("$base"); continue ;;                        # the user's own copy, such as .age.key.backup
+        esac ;;
+    esac
+    case "$base" in
       secrets.env | manifest.toml | .sops.yaml | age.key | age.key.legacy | age.pub | recovery.key | recovery.pub) ;;
       recovery.key.unused* | former-primary.pub | backup-repo | age-key-cmd.sh) ;;
       .store.lock* | .rekey | .rekey.lock* | .rekey.gone.* | .restore-pending | .restore.?????? | .agsec*) ;;

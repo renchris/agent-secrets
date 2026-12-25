@@ -130,13 +130,13 @@ _rk_drop_stage() {
 # A symlinked key file is committed by a rename beside the file it points to, so sweep there too.
 _rk_sweep_temps() {
   local f real
-  rm -f "$CFG"/.age.key.?????? "$CFG"/.age.key.legacy.??????
+  agsec_sweep_siblings "$CFG/age.key"; agsec_sweep_siblings "$LEGACY"
   rm -rf "$CFG"/.rekey.gone.*                    # a _rk_drop_stage killed mid-delete
   for f in "$(agsec_age_key_file)" "$LEGACY"; do
     [ -L "$f" ] || continue
     # shellcheck disable=SC2016  # $p and @ARGV belong to perl
     real="$(/usr/bin/perl -MCwd=abs_path -e '$p = abs_path($ARGV[0]); print $p if defined $p' "$f" 2>/dev/null)" || real=""
-    [ -n "$real" ] && rm -f "$(dirname "$real")/.$(basename "$real")".??????
+    [ -z "$real" ] || agsec_sweep_siblings "$real"
   done
   return 0
 }
