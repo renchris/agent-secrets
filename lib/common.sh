@@ -485,6 +485,18 @@ agsec_interactive() { ! agsec_noninteractive; }
 # --- Atomic write and lock --------------------------------------------------------
 agsec_tmp_sibling() { mktemp "$(dirname "${1:-}")/.$(basename "${1:-}").XXXXXX"; }
 
+# 0 when SUFFIX reads as a word a person chose (`.age.key.backup`), not as mktemp's six random letters and digits.
+# One temp name in about 180 is all lower case and is then kept too, which is the cheaper mistake of the two.
+agsec_suffix_is_word() { local LC_ALL=C; case "${1:-}" in ''|*[!abcdefghijklmnopqrstuvwxyz]*) return 1 ;; esac; }
+# Remove what agsec_tmp_sibling made for FILE and a killed run left behind.
+agsec_sweep_siblings() {  # FILE
+  local f
+  for f in "$(dirname "$1")/.$(basename "$1")".??????; do
+    if agsec_suffix_is_word "${f##*.}"; then continue; fi
+    rm -f "$f" || return 1       # with no match the name is the pattern itself, which rm -f passes over
+  done
+}
+
 # Takes MODE, else the existing target's mode, else keeps mktemp's 0600. A symlinked target keeps its link
 # (a dotfile manager's): the file it points to is replaced by a rename inside ITS directory, so a kill can
 # never leave it truncated (the store is committed this way). A replaced file is a new inode: other hard

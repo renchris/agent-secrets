@@ -164,7 +164,8 @@ restore_flow() {
   # The candidate key sits in a 0600 temp only while it is checked; a signal must not leave it behind, and
   # one an earlier killed run left is swept here.
   mkdir -p "$(agsec_config_dir)"
-  rm -f "$(agsec_config_dir)"/.restore.?????? "$(agsec_config_dir)"/.age.key.??????
+  rm -f "$(agsec_config_dir)"/.restore.??????
+  agsec_sweep_siblings "$(agsec_age_key_file)"
   cand="$(mktemp "$(agsec_config_dir)/.restore.XXXXXX")" || { unset ids; agsec_warn "restore: cannot create a temp file in $(agsec_config_dir)"; return 1; }
   trap 'rm -f "$cand"; exit 130' INT; trap 'rm -f "$cand"; exit 143' TERM
   trap 'rm -f "$cand"; exit 129' HUP; trap 'rm -f "$cand"; exit 131' QUIT
