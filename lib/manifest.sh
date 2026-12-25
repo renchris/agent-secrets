@@ -496,10 +496,8 @@ _manifest_rb_edit() {
   # Something is at the path that install did not leave there (its own link went in the step before this one): the
   # user's newer file. Writing the old one over it lost it, and through a link it hit the file the link leads to.
   # Keep the newer one and put the older one beside it, because the backup folder is about to be deleted.
-  if [ -z "$marker" ] && { [ -e "$p" ] || [ -L "$p" ]; } && ! _manifest_same_entry "$p" "$backup"; then
-    if [ ! -e "$backup" ] && [ ! -L "$backup" ]; then
-      agsec_receipt_attn "kept: $p (yours; its backup from before the install is gone)"; return 3
-    fi
+  if [ -z "$marker" ] && { [ -e "$p" ] || [ -L "$p" ]; } && { [ -e "$backup" ] || [ -L "$backup" ]; } \
+     && ! _manifest_same_entry "$p" "$backup"; then
     local aside="$p.before-agent-secrets"
     [ ! -e "$aside" ] && [ ! -L "$aside" ] || aside="$aside.$(date -u +%Y%m%d%H%M%S).$$"
     cp -PRp "$backup" "$aside" || { agsec_receipt_bad "could not save $backup as $aside"; return 1; }
