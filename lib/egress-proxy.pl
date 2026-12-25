@@ -142,7 +142,8 @@ sub _write_all {
 sub one_request {
   my ($headers, $authority) = @_;
   my (@keep, @length, @coding);
-  my %drop = map { $_ => 1 } qw(connection proxy-connection keep-alive upgrade);
+  my %drop = map { $_ => 1 } qw(connection proxy-connection keep-alive upgrade
+    proxy-authorization proxy-authenticate);   # the last two are for a proxy, never for the server behind it
   my @lines = split /\r?\n/, $headers;
   for my $l (@lines) {
     # No folded line, no space before the colon, no stray CR or NUL: servers disagree on what those mean.
@@ -156,7 +157,8 @@ sub one_request {
   }
   delete @drop{qw(content-length transfer-encoding)};
   # The client's own Host could name another site on the same server, one the allowlist never judged.
-  $drop{host} = 1;
+  # So could the headers a front-end server uses to tell the next one which host was asked for.
+  $drop{$_} = 1 for qw(host forwarded x-forwarded-host x-forwarded-server x-original-host x-host x-http-host-override);
   return () if @length > 1 || @coding > 1 || (@length && @coding);
   return () if @length && $length[0] !~ /^[0-9]{1,15}\z/;
   return () if @coding && $coding[0] ne 'chunked';
