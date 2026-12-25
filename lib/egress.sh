@@ -25,7 +25,8 @@ egress_state() {
   local f rc=0; f="$(egress_allow_file)"
   if [ ! -e "$f" ] && [ ! -L "$f" ]; then echo off; return 0; fi
   if [ ! -f "$f" ] || [ ! -r "$f" ]; then echo unreadable; return 0; fi
-  grep -qE '^[[:space:]]*[^[:space:]#]' "$f" 2>/dev/null || rc=$?
+  # C locale: in a UTF-8 one, bytes that are not UTF-8 (a UTF-16 file) match nothing and would read as "no rule".
+  LC_ALL=C grep -qE '^[[:space:]]*[^[:space:]#]' "$f" 2>/dev/null || rc=$?
   case "$rc" in 0) echo on ;; 1) echo off ;; *) echo unreadable ;; esac
 }
 # Only the documented 1 opts out; any other value leaves the bound on.
