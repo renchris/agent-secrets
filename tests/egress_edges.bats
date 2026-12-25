@@ -150,11 +150,9 @@ _probe() {
   [[ "$output" == *" 403 "* ]] || return 1
   _probe 'localhost' line 'GET http://evil.invalid@localhost:UPPORT/ HTTP/1.1'
   [[ "$output" == *" 403 "* ]] || return 1
-  # …and `host:port@other` is read as host + port + path "@other/": RFC 3986 would call `other` the
-  # host, but the proxy connects to the host it checked (the allowlisted upstream answers), so the
-  # mismatch never reaches an unlisted host.
+  # …and `host:port@other`, whose host RFC 3986 would call `other`, is refused: its target is no path (CR-02).
   _probe 'localhost' line 'GET http://localhost:UPPORT@evil.invalid/ HTTP/1.1'
-  [[ "$output" == *" 200 "* ]] || return 1
+  [[ "$output" == *" 400 "* ]] || return 1
 }
 
 # ---- redirects to non-listed hosts -------------------------------------------------------------
