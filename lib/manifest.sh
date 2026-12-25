@@ -482,9 +482,12 @@ _manifest_rb_edit() {
       fi
       return 0
     fi
-    rm -f "$tmp"   # jq failed → fall through to the coarse path
+    # Not JSON (a comment, a stray comma): the user edited it, so neither delete it nor put an old copy over it.
+    rm -f "$tmp"
+    agsec_receipt_bad "could not remove .$marker from $p: it is not valid JSON, so it was left as it is. Fix the file and run uninstall again, or delete that line yourself"
+    return 1
   fi
-  # Fallback (no marker recorded / no jq / not a regular file): the coarse behavior.
+  # Fallback (no marker recorded / not a regular file): the coarse behavior.
   if [ "$created" = true ]; then
     rm -f "$p" || { agsec_receipt_bad "could not remove tool-created: $p"; return 1; }
     agsec_receipt "removed tool-created: $p"; rmdir "$(dirname "$p")" 2>/dev/null || true

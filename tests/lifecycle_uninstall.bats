@@ -236,6 +236,23 @@ _as_v013_store() {
   [[ "$output" == *"not files agent-secrets made: egress.allow"* ]] || { echo "$output"; return 1; }
 }
 
+@test "uninstall leaves a settings.json it cannot read as JSON alone and says so" {
+  lc_machine_a; lc_setup
+  local sj="$LC_A/.claude/settings.json" how
+  for how in created existing; do
+    rm -rf "$LC_A/.claude"; mkdir "$LC_A/.claude"
+    [ "$how" = created ] || echo '{"model":"before"}' >"$sj"
+    [ "$how" = existing ] || rmdir "$LC_A/.claude"
+    lc_setup; printf made-up-value | lc_bin add ANTHROPIC_API_KEY >/dev/null 2>&1
+    grep -q apiKeyHelper "$sj"
+    { echo '// my own notes'; cat "$sj"; } >"$sj.new"; mv "$sj.new" "$sj"; cp "$sj" "$BATS_TEST_TMPDIR/mine"
+    run lc_bin uninstall </dev/null
+    [ "$status" -eq 1 ] || { echo "$how: exit $status: $output"; return 1; }
+    cmp "$sj" "$BATS_TEST_TMPDIR/mine" || { echo "$how: the file was changed or removed"; return 1; }
+    [[ "$output" == *"settings.json"*"not valid JSON"* ]] || { echo "$how: $output"; return 1; }
+  done
+}
+
 @test "LC-09: uninstall must not leave wrappers on PATH that point into the tool folder it just removed" {
   lc_machine_a
   # The released copy sets up first, then the same user runs setup from a checkout.
