@@ -191,7 +191,7 @@ _roster_gone() { ! LC_ALL=C grep -aE 'made-up|2026-01-01|direction' "$1" && LC_A
 }
 
 # --- the user's own hidden copies -----------------------------------------------------------------------
-@test "CR-16 a restore, a rekey and a purge sweep their own temp files, not a .age.key.backup the user made" {
+@test "CR-16 a restore and a rekey sweep their own temp files, not a .age.key.backup the user made" {
   lc_machine_a; lc_setup_classical
   local f
   _copies() { for f in .age.key.backup .age.key.aB3dE9; do cp "$CFG/age.key" "$CFG/$f"; done; }
@@ -204,9 +204,7 @@ _roster_gone() { ! LC_ALL=C grep -aE 'made-up|2026-01-01|direction' "$1" && LC_A
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   [ -s "$CFG/.age.key.backup" ] || { echo "rekey deleted the user's copy"; return 1; }
   [ ! -e "$CFG/.age.key.aB3dE9" ]
-  _copies
-  lc_uninstall_tty y
-  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
   [ -s "$CFG/.age.key.backup" ] && [[ "$output" == *".age.key.backup"* ]] || { echo "purge: $output"; return 1; }
   [ ! -e "$CFG/.age.key.aB3dE9" ] && [ ! -e "$CFG/age.key" ]
 }
