@@ -127,7 +127,11 @@ egress_run() {
   # proxy starts that would only have to be torn down again.
   # type -P, not command -v: that also accepts builtins, keywords and this script's own functions, none of
   # which the child's exec can start.
-  type -P "$1" >/dev/null 2>&1 || agsec_fail missing_command "Can't run $1: command not found."
+  # NAME=value before a command is shell syntax that run does not have; the value may be a secret, so it is not shown.
+  type -P "$1" >/dev/null 2>&1 || case "$1" in
+    *=*) agsec_fail missing_command "Can't run a NAME=value word (not shown): run starts a program, so put that variable in front of agent-secrets, or store it with add." ;;
+    *)   agsec_fail missing_command "Can't run $1: command not found." ;;
+  esac
   local state; state="$(egress_state)"
   if egress_opted_out || [ "$state" = off ]; then
     store_exec -- "$@"                       # exec; unchanged behavior when no bound is configured / opted out
