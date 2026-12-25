@@ -16,7 +16,8 @@ and returned to Claude Code's `apiKeyHelper` on demand — and never to a termin
 - **Secrets in transcripts** — `~/.claude/projects/**/*.jsonl` is treated as secret-bearing; values
   are injected into processes, never echoed, so they don't land there. Retention is kept short.
 - **Ambient exposure** — no `launchctl setenv`, no session-wide exports. Injection is per-launch,
-  process-scoped, and dies with the process tree.
+  process-scoped, and dies with the process tree. The launched program is not told where the store's key is,
+  and a stored `PATH` does not decide which program `run` starts.
 - **At-rest theft** — the store is encrypted; the age key sits in the login Keychain on a FileVault
   volume, with a `0600` file fallback for resilience against Keychain regressions.
 
@@ -116,7 +117,10 @@ proxy-honoring clients can reach **only** allowlisted hosts — everything else 
 and `--no-egress` (or `AGENT_SECRETS_NO_EGRESS=1`, no other value) skips it for a tool that breaks behind a
 proxy. An existing `HTTPS_PROXY` is deferred to; one set only as `HTTP_PROXY` or `ALL_PROXY` is replaced, with
 a `WARN`. A rule that can never match (a URL, a path, an IPv6 address) is named in a `WARN` and allows nothing.
-Plain HTTP passes one request per connection, so each request is judged by its own host.
+Plain HTTP passes one request per connection, so each request is judged by its own host, and the server is told
+that host whatever the client's `Host` header says. (Inside an HTTPS tunnel the proxy sees nothing after the
+`CONNECT` target, so a server shared by many sites can still be asked for another one.) The proxy ends with its
+`run`, also when that is killed.
 
 **Honest ceiling.** This is a bound, **not a kernel jail.** It constrains clients that honor
 `HTTPS_PROXY` (curl, git, most SDKs); a process that ignores the proxy environment or opens a raw
