@@ -135,6 +135,9 @@ main() {
     if [ "$dry" -eq 1 ]; then
       agsec_plan "(dry-run) would purge the colleague-share roster (shared_with/shared_at/direction) from the retained manifest.toml"
     else
+      # Files an interrupted add or receive left can hold every value, or the private key, in the clear. The next add
+      # or receive would have removed them, and there will be none. No glob match: rm -f gets a name that is not there.
+      rm -f "$config_dir"/.agsec-add.* "$config_dir"/.agsec-recv.* || rb=1
       store_manifest_purge_sharing   # design §3.8 #6: keep-mode retains no who-shared-with-whom social graph
       agsec_log "kept store + keys: $config_dir (share roster purged; re-onboard restores from the fallback key)"
     fi
