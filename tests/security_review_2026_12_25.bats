@@ -125,3 +125,20 @@ _roster_gone() { ! LC_ALL=C grep -aE 'made-up|2026-01-01|direction' "$1" && LC_A
   [ -s "$CFG/secrets.env" ]
   ! grep -rl placeholder-value "$CFG"
 }
+
+# --- run ------------------------------------------------------------------------------------------------
+@test "CR-11 nothing that handles a value for add, list or apiKeyHelper may write a core file; a run child keeps its limit" {
+  run_store
+  [ "$(ulimit -H -c)" = unlimited ] || skip "the hard limit already forbids core files"
+  mkdir "$T/shim"
+  printf '#!/bin/bash\n[ "$1" != --config ] || ulimit -S -c >>"%s"\nexec "%s" "$@"\n' "$T/limits" "$(type -P sops)" >"$T/shim/sops"
+  chmod +x "$T/shim/sops"
+  ulimit -S -c unlimited
+  export PATH="$T/shim:$PATH"
+  put ANTHROPIC_API_KEY placeholder-value
+  agsec list >/dev/null
+  [ "$(bash "$REPO_ROOT/bin/apiKeyHelper")" = placeholder-value ]
+  [ "$(sort -u "$T/limits")" = 0 ] || { cat "$T/limits"; return 1; }
+  run rn --no-egress -- bash -c 'ulimit -S -c'
+  [ "$output" = unlimited ]
+}

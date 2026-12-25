@@ -245,6 +245,7 @@ store_decrypt_with() {  # KEYFILE STORE
 # Decrypt the whole store to a plaintext dotenv on stdout (VALUES present — internal use only,
 # never surfaced to a terminal; consumers are store_has/store_names/store_add which never echo).
 _store_decrypt() {
+  agsec_no_core
   _store_export_key
   sops --config /dev/null -d --input-type dotenv --output-type dotenv "$(agsec_store_file)"
 }
@@ -585,6 +586,7 @@ store_has() {
 # Decrypt ONE entry to STDOUT — the JIT value-out (callers pipe into a helper, never a terminal).
 store_extract() {
   local name="${1:?store_extract: NAME required}"
+  agsec_no_core
   _store_export_key
   sops --config /dev/null -d --input-type dotenv --extract "[\"$name\"]" "$(agsec_store_file)"
 }
