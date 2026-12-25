@@ -68,6 +68,10 @@ ROWS
   relay one_request
 }
 
+@test "the server is told the host the allowlist judged, whatever the Host header says" {
+  relay host_header
+}
+
 @test "RE-02 a client that finishes sending still gets the answer" {
   relay half_close
 }

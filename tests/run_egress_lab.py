@@ -384,7 +384,7 @@ def relay_one_request(px):
             if "Connection: close" not in final or "keep-alive" in final or s.recv(2, socket.MSG_WAITALL) != b"ok":
                 return "%r: the client is not told that the connection closes: %r" % (headers, final)
             s.close()
-            want = b"POST /p HTTP/1.1\r\nHost: h\r\n" + headers + b"Connection: close\r\n\r\n" + body
+            want = b"POST /p HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n" % port + headers + b"Connection: close\r\n\r\n" + body
             if got[-1] != want:
                 return "%r in steps of %d: the server got %r" % (headers, step, got[-1][:300])
     seen = len(got)
@@ -399,6 +399,25 @@ def relay_one_request(px):
     if " 400 " not in read_head(s):
         return "a malformed chunk was not refused"
     return None if len(got) == seen else "a refused request reached the server"
+
+
+def relay_host_header(px):
+    "The server is told the host that was judged, not another one the client put in its Host header."
+    got = []
+
+    def serve(c):
+        got.append(read_head(c))
+        c.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+
+    port = upstream(serve)
+    for hosts in (b"Host: other.invalid\r\n", b"Host: 127.0.0.1\r\nHOST: other.invalid\r\n", b""):
+        s = px.dial()
+        s.sendall(b"GET http://127.0.0.1:%d/ HTTP/1.1\r\n%s\r\n" % (port, hosts))
+        read_all(s)
+        seen = [x.lower() for x in got[-1].split("\r\n") if x.lower().startswith("host:")]
+        if seen != ["host: 127.0.0.1:%d" % port]:
+            return "with %r the server saw %r" % (hosts, seen)
+    return None
 
 
 def cmd_relay(script, name):
