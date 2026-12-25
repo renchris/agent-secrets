@@ -493,6 +493,19 @@ _manifest_rb_edit() {
     agsec_receipt "removed tool-created: $p"; rmdir "$(dirname "$p")" 2>/dev/null || true
     return 0
   fi
+  # Something is at the path that install did not leave there (its own link went in the step before this one): the
+  # user's newer file. Writing the old one over it lost it, and through a link it hit the file the link leads to.
+  # Keep the newer one and put the older one beside it, because the backup folder is about to be deleted.
+  if [ -z "$marker" ] && { [ -e "$p" ] || [ -L "$p" ]; } && ! _manifest_same_entry "$p" "$backup"; then
+    if [ ! -e "$backup" ] && [ ! -L "$backup" ]; then
+      agsec_receipt_attn "kept: $p (yours; its backup from before the install is gone)"; return 3
+    fi
+    local aside="$p.before-agent-secrets"
+    [ ! -e "$aside" ] && [ ! -L "$aside" ] || aside="$aside.$(date -u +%Y%m%d%H%M%S).$$"
+    cp -PRp "$backup" "$aside" || { agsec_receipt_bad "could not save $backup as $aside"; return 1; }
+    agsec_receipt_attn "kept: $p (yours, newer than the install); the file from before the install is now $aside"
+    return 3
+  fi
   # A link backup (manifest_backup_user_target copies links as links) comes back as the same link, live
   # or dangling; `[ -f ]` would deref a live one into a copy and call a dangling one missing.
   if [ -L "$backup" ]; then

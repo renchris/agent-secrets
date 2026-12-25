@@ -99,3 +99,20 @@ _roster_gone() { ! LC_ALL=C grep -aE 'made-up|2026-01-01|direction' "$1" && LC_A
   put GOOD_KEY placeholder-two
   [ -L "$CFG/manifest.toml" ]
 }
+
+# --- uninstall ------------------------------------------------------------------------------------------
+@test "CR-09 uninstall does not write the file from before the install over the user's newer one, or through a link" {
+  lc_machine_a
+  local b="$AGENT_SECRETS_HOME/bin" n
+  mkdir -p "$b"
+  for n in claude-agent cursor-agent; do echo "old $n" >"$b/$n"; done
+  lc_setup
+  [ -L "$b/claude-agent" ] && [ -L "$b/cursor-agent" ]
+  rm "$b/claude-agent"; echo "new file" >"$b/claude-agent"
+  echo "linked file" >"$AGENT_SECRETS_HOME/mine"; ln -sf "$AGENT_SECRETS_HOME/mine" "$b/cursor-agent"
+  run lc_bin uninstall </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$(cat "$b/claude-agent")" = "new file" ]
+  [ -L "$b/cursor-agent" ] && [ "$(cat "$AGENT_SECRETS_HOME/mine")" = "linked file" ]
+  for n in claude-agent cursor-agent; do [ "$(cat "$b/$n.before-agent-secrets")" = "old $n" ] || return 1; done
+}
