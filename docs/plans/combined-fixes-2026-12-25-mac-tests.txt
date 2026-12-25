@@ -1,0 +1,227 @@
+# Tests a plain Linux machine fails or skips, on the tree of combined-fixes-2026-12-25.md: run these on a Mac.
+# "[skip]" = skipped everywhere, on a Mac too. Files marked "n of m" need n of their m tests.
+## audit_regressions.bats 2 of 19
+- agsec_src_is_tty: no link under the throwaway config may leave the home, and the mock Keychain must be in use
+- W2-MODE: pathblock install preserves a 0600 file's mode across the rewrite
+## backup.bats 28 of 34
+- backup pushes ciphertext + public metadata, NEVER the private age key
+- backup records the target so doctor flips from 'none' to 'configured'
+- backup is idempotent: a second run with no changes reports 'already up to date'
+- backup refuses without a store
+- backup pushes to the repo's default branch (master), not a divergent main
+- backup refuses a non-ciphertext secrets.env (defense in depth)
+- backup REFUSES an existing PUBLIC repo (the secret-name inventory must stay private)
+- backup strips the colleague-share social graph from the pushed manifest
+- backup fails closed when gh repo view fails for another reason
+- backup refuses when isPrivate is unknown
+- backup without --yes and no terminal exits 2 naming --yes
+- backup prints only owner/name on stdout
+- backup create prompt: every non-interactive mode without --yes exits 2 naming --yes, no prompt, no repo
+- backup create prompt: a terminal prompts, and EOF at the prompt cancels with 130, nothing created
+- backup create prompt: with --yes every mode proceeds without a prompt (json-tty stays a usage error)
+- backup create prompt on a terminal: y creates the repo and backs up
+- backup create prompt on a terminal: n cancels with 130 and creates nothing
+- backup refuses a staged HYBRID private key (AGE-SECRET-KEY-PQ-1…)
+- backup refuses a staged CLASSICAL private key (AGE-SECRET-KEY-1…)
+- backup passes when the repo README names the identity prefix in prose
+- backup refuses a store with one plaintext entry beside encrypted ones (review P11)
+- backup refuses a staged key that is lowercased, wrapped at 40 columns, or a plugin identity
+- backup refuses a hand-added plaintext comment line, and a post-quantum key wrapped at 34 columns (S9, C6)
+- backup carries former-primary.pub, so a restore from the backup keeps the recovery-key warning (R3-R1)
+- backup refuses a staged key that follows an invalid byte on its line, in a UTF-8 locale (R12-C3)
+- backup reports how many history commits are wrapped to keys other than the current ones (counts only)
+- backup refuses a clone whose secrets.env is a symlink, and the link's target is unchanged
+- backup refuses a clone whose README.md is a symlink, and nothing is written at its target
+## common.bats 6 of 32
+- stderr color follows stderr's TTY, not stdout's
+- FORCE_COLOR colors a pipe; FORCE_COLOR=0, NO_COLOR, --plain, an agent session and TERM=dumb turn it off
+- agsec_noninteractive: CI, AGENT_SECRETS_NONINTERACTIVE, agent session and no-tty each imply it; none grants consent
+- agsec_commit preserves mode and keeps a symlink
+- agsec_commit replaces a symlinked file by a rename in its own directory, never a truncating write
+- lint: TTY and CI checks live only in lib/common.sh [skip]
+## discovery.bats 3 of 17
+- HC2: a hand-edited claude block is flagged TAMPERED and flips doctor's exit code
+- HC2: an integrity-valid but OLDER-version block is STALE (benign), not tampered
+- status and doctor report the literal ~/.claude/CLAUDE.md copy when CLAUDE_CONFIG_DIR is elsewhere
+## dispatcher.bats 2 of 33
+- smoke notifications pass text as osascript argv
+- an unknown verb shaped like a value is never echoed (names-only, as for unknown options) [skip]
+## doctor.bats 2 of 44
+- doctor --redact prints no secret name and nothing derived from one, in text and in JSON
+- doctor in each of the 7 modes: no prompt, rows on stdout, exit 1 on a bare HOME
+## egress.bats 1 of 16
+- mode matrix: run with a missing command exits 2 with the error on stderr in every mode
+## envelope_binding.bats 8 of 8
+- a signature from share --sign verifies over the pasted block, and not after the name is changed
+- a v2 envelope round-trips, reflowed and with CRLF line ends
+- receive refuses a v2 envelope whose name was changed, or whose digest line is missing or malformed
+- the recipient's --rename keeps the digest check on the sender's name
+- the digest read aloud by share --verify is the one receive shows
+- a v1 envelope is still read, and receive says its name is not covered
+- a name line outside the envelope is ignored, and a repeated field or a second envelope is refused
+- a file whose signed block verifies never makes receive store a different envelope
+## flows.bats 3 of 49
+- setup's mode resolution across the mode matrix: only a terminal on stdin and stderr gets the wizard
+- CI=1 setup on a terminal goes headless
+- headless modes run setup to the end with no prompt: noninteractive-tty, stdin-piped, agent, stderr to a log
+## foundation.bats 1 of 18
+- store and key files are written with the right modes and leave no temp behind
+## headless.bats 1 of 19
+- the recovery key is KEPT on disk (0600) in headless — never deleted unverified — and the done screen names the human follow-up
+## install.bats 10 of 30
+- default production URL REFUSES to install with no baked digest (supply-chain gate)
+- dev-mirror install rejects a tampered tarball (SHA-256 mismatch)
+- baked-digest production install verifies, unpacks, and passes the layout guard
+- install under /bin/sh completes a REAL install — re-execs out of POSIX mode, past manifest.sh (feedback BLOCKER #1)
+- install in an agent session with CLOSED stdin completes a HEADLESS setup, exit 0 — no human step left
+- install --headless --import-env seeds the store from the environment; --no-discovery writes no rules file
+- a required-dependency failure removes the unpacked tool — no unrecorded residue (cleanup trap)
+- cleanup trap survives a shell metacharacter (single quote) in the install home (%q quoting)
+- install.sh help and version in every mode: stdout only, exit 0, no prompt
+- setup gets neither the AGSEC_REEXECED sentinel nor --discovery; --no-color reaches it (argv/env shim)
+## install_failure.bats 13 of 20
+- a credentialed mirror installs without printing the credential; retries say Retrying automatically; the work dir goes
+- a mis-cut tarball leaves no .agent-secrets, no directories this run made, and no work dir
+- a required-dependency failure keeps a pre-existing empty ~/bin and removes what the run made
+- a failed manifest record of the tool dir exits 1 and removes the fresh tool dir
+- a tar failure says Couldn't unpack, exits 1 and leaves no residue
+- a launchd bootstrap failure warns, still records the job, says not loaded, and exits 0
+- a setup failure reports it with setup's exit code and never claims the install finished
+- TERM during the download exits 143, says nothing was changed, and leaves no process or work dir
+- TERM in the unpack window exits 143, removes the fresh tool and says so
+- a closed stderr (| head -1) never kills the installer: it finishes wiring and exits 0
+- a SHA-256 mismatch names the file, URL, expected and actual digests, and the re-run, exit 1
+- a mis-cut release points end users at the issues page; git archive is only for a mirror
+- when setup's health check finds a ✗ row, install says setup finished with problems and exits 1
+## install_plan.bats 9 of 23
+- plan copy never promises reversibility and names what uninstall rolls back
+- on a terminal the offer comes after setup; --discovery, --import-env, --no-discovery and --headless change it
+- install's plan announces the setup mode setup_resolve_mode really picks, in every mode
+- on a terminal the consent prompt names the targets, and EOF cancels with exit 130 before any fetch or write
+- with nobody to answer, the plan proceeds without a keypress and names the reason and the opt-outs
+- an unbaked mirror install says .sha256 at run time, never 'SHA-256 verified', and offers nothing without a terminal
+- AGENT_SECRETS_UNATTENDED on a terminal never rebinds stdin: a piped seed line reaches setup
+- on a terminal NO_COLOR alone, AGENT_SECRETS_PLAIN, --no-color and TERM=dumb each select plain glyphs
+- on a terminal the plan uses the rich glyphs and wraps at COLUMNS=80 with a 4-space continuation
+## install_tty.bats 14 of 20
+- consent: n cancels with exit 130 and the receipt; nothing is fetched or written (baked mirror)
+- consent: an unclear answer asks again, then n cancels with exit 130
+- consent: three unclear answers ask again, a fourth counts as a decline (exit 130)
+- consent: Ctrl-D at the prompt cancels with exit 130 and the receipt
+- consent: Ctrl-C at the prompt cancels with exit 130 and the receipt; nothing is fetched or written
+- mode matrix: the consent prompt appears only where a human can answer it
+- offer: y at consent runs the wizard; Enter at the offer writes no rules, exit 0, no 'Canceled.'
+- offer: y at the offer writes the block after setup's result
+- offer: --discovery on a terminal asks nothing, writes the rules, and still runs the wizard
+- offer: --no-discovery on a terminal plans the skip, never offers, and writes no rules
+- offer: --import-env --no-discovery on a terminal runs headless setup and writes no rules
+- mode parity on a pty: --headless, --import-env, agent, CI and 2>log all plan and run headless setup
+- mode parity off a pty: no terminal at all plans and runs headless setup, with no prompt
+- transcripts: the plan renders on a pty at COLUMNS 40, 80 and 120 (kept under the test's tmpdir)
+## install_writes.bats 10 of 10
+- foreign, dangling and directory symlinks: the plan names each backup, install keeps it, uninstall restores the links
+- a user file changed between installs refreshes its backup, keeps the earlier one, and uninstall restores the newer
+- a failed backup record stops before the link and leaves the user's file as it was
+- a same-version re-install says already installed, keeps vendor/, drops stale files and backs up nothing of ours
+- a mis-cut tarball over a live install leaves it byte-identical, with no staging tree and no lock
+- a leftover .old tree with no live tool dir is moved back and re-installed over
+- TERM while unpacking over a live install exits 143, says it was not changed, and leaves it intact
+- an install home with a double quote, $(…), a backquote and & installs; rc and plist keep it literal
+- a lock held by a live pid: exit 1 after the wait, names the pid, keeps the holder's lock, changes nothing
+- a lock left by a dead pid is reclaimed, and no lock is left after the run
+## lifecycle.bats 6 of 11
+- lifecycle: awkward values reach the child byte for byte after add, rekey, backup, restore on a clean machine and a second rekey
+- lifecycle: awkward values survive share on one machine and receive on another, beside what was there
+- lifecycle: a colleague who was sent one secret opens that blob only, never the store, before or after an add and a rekey
+- lifecycle: every backup ever pushed opens with a recovery key the user was told to keep, across a rekey
+- lifecycle: no value in any output, process argument, log or file left behind, from setup to uninstall
+- LC-04: a backup from one machine must not silently drop a secret the other machine backed up
+## lifecycle_faults.bats 5 of 11
+- faults: eight adds and a receive at the same time all land, each with its own value
+- faults: a receive killed while it stores leaves a store the next receive completes
+- faults: a backup killed at its push claims nothing, and the next backup pushes the store
+- faults: on a full disk add, receive, share, rekey and backup all fail, claim nothing, and change nothing
+- faults: a read-only store folder fails add and receive, and run still works from it
+## lifecycle_uninstall.bats 4 of 15
+- uninstall: answering y on a terminal removes the store, both keys and the Keychain item; the pushed backup still opens with the saved key
+- upgrade: a v0.1.4 layout keeps working through add, setup, backup and uninstall
+- upgrade: a v0.1.3 store with a plaintext entry is read, healed by the next add, then rekeyed, backed up and restored
+- LC-03: purging the only keys that open a pushed backup must say so first
+## pubkey.bats 1 of 14
+- pubkey in every mode: the recipient alone on stdout, heading and fingerprint on stderr
+## receive.bats 26 of 34
+- round-trip: single-line value ingests from STDIN and stores names-only
+- hard-refuse when the confirm source is unreadable and --yes-i-reviewed absent
+- --yes-i-reviewed ingests with no usable tty (fresh name)
+- -y and --yes are aliases of --yes-i-reviewed: each ingests with no usable tty
+- --yes keeps the collision hard error, and a near-miss flag is still a usage error
+- --yes-i-reviewed still hard-errors on the canary name
+- --yes-i-reviewed treats a NAME collision as a HARD error (never a silent overwrite)
+- existing-NAME hard-stop: confirm honored (a 'no' aborts, value unchanged)
+- existing-NAME hard-stop: confirm 'y' overwrites
+- --rename stores under the new name and dodges the collision
+- canary name is refused (no confirm, interactive path)
+- receive REFUSES a multi-line value (v0.1 stores single-line only)
+- value never appears in argv (age shim records $@)
+- oversized raw envelope is rejected BEFORE decode
+- oversized decoded ciphertext is rejected BEFORE decrypt (raw under the first cap)
+- unsigned blob proceeds with a loud 'sender unverified' warning
+- the locally-recomputed digest is displayed, pointed at the in-band 'digest:' line
+- a store-write failure AFTER decrypt leaves no plaintext temp behind (EXIT trap shreds it)
+- receive prints only NAME on stdout
+- receive never echoes an ESC from the envelope name or digest
+- receive on an undecryptable store stops before age decrypt
+- receive overwrite prompt, mode matrix: only a real terminal is asked; every other mode refuses
+- receive leaves no key copy or value on disk when SIGQUIT lands during the decrypt (RQ-r9)
+- a receive leftover older than 10 minutes is reported by doctor and swept by the next receive (M2-r10)
+- receive refuses a NAME collision even after a stored value that is not valid UTF-8 (R11-X1)
+- a sharing-row update that fails after the secret is stored warns and still exits 0 (Q4)
+## received_names.bats 10 of 19
+- receive refuses a name that programs read as a setting, even confirmed at the terminal
+- --rename does not get a setting's name past receive, and a credential-shaped one does
+- a received name that is not credential-shaped is stored only when it is typed back
+- --yes refuses a name that is not credential-shaped (exit 2, nothing stored)
+- the typed name and the overwrite answer are two separate lines
+- text left over from the paste never answers a prompt
+- a received value that some programs would run as code needs the typed name; a plain token does not
+- a name typed at receive is recorded, so doctor does not list it
+- receive opens its own confirm source, whatever the environment says is open
+- text left over from the paste does not reach the shell, whatever control byte is in it
+## rekey.bats 1 of 47
+- rekey: with file custody (Keychain unreadable) a crash after the key-file swap resumes; --check reports
+## share.bats 20 of 39
+- --singleton bypasses the R2 rung and proceeds to emit an envelope
+- a symmetric-by-construction (WEBHOOK) name takes R3 and proceeds without --singleton
+- --to self takes R0: no manifest sharing row is written
+- the confirm prompt leads with the VALUE of NAME + recipient fingerprint
+- the secret VALUE never reaches age's argv (STDIN-only)
+- the blob is code-fenced and the envelope carries name / direction: sent / digest:
+- --rename relabels the envelope name field
+- the digest is stable across a benign base64 reflow of the armor
+- github:user writes .keys to a temp file and encrypts to a usable recipient
+- a real-recipient share records the manifest sharing row (direction=sent)
+- a sharing-row update that fails after the envelope is printed warns and still exits 0 (Q4)
+- AGENT_SECRETS_UNATTENDED=1 auto-answers the confirm (openable terminal) and emits the envelope
+- share still works with the file-based confirm seam UNDER AGSEC_TEST_CONFIRM=1 (test harness)
+- share stdout is only the fenced envelope
+- share --verify asks whether the recipient confirmed the digest
+- share confirm, mode matrix: only a real terminal is asked; every other mode refuses
+- a post-quantum recipient: the confirm says so, the label is shortened, no classical note
+- a classical recipient: one informational line, the confirm says classical, still shared
+- a post-quantum share works when only age-keygen on PATH is old: the probe asks age itself
+- a classical share silences age's own classical-recipient warning (age 1.4 behavior, shimmed)
+## store.bats 3 of 65
+- add in every mode: hidden prompt whenever stdin is a terminal, NAME alone on stdout
+- list in every mode: names on stdout, nothing on stderr, pretty JSON on a terminal
+- re-adding a NAME refreshes its rotate_by and keeps the row's other fields (Q3)
+## ui.bats 5 of 20
+- ui_title and ui_step color follows stderr, not stdout
+- ui_read_secret's hint is never faint, and its value goes only to stdout
+- mode_matrix: each mode reports the TTY state it promises
+- mode_matrix: status and streams are reported per mode, and MM_INPUT reaches stdin
+- mode_matrix: a second read on the pty is killed by MM_TIMEOUT instead of hanging the suite
+## uninstall.bats 1 of 30
+- uninstall keep/purge prompt across the mode matrix: only a terminal is asked; the store is kept
+## wizard_interactive.bats 2 of 26
+- Ctrl-C during the hidden key paste restores terminal echo
+- Ctrl-\ during the hidden key paste restores terminal echo
