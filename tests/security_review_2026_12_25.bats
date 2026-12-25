@@ -116,3 +116,12 @@ _roster_gone() { ! LC_ALL=C grep -aE 'made-up|2026-01-01|direction' "$1" && LC_A
   [ -L "$b/cursor-agent" ] && [ "$(cat "$AGENT_SECRETS_HOME/mine")" = "linked file" ]
   for n in claude-agent cursor-agent; do [ "$(cat "$b/$n.before-agent-secrets")" = "old $n" ] || return 1; done
 }
+
+@test "CR-10 an uninstall that keeps the encrypted store does not keep a plaintext copy an interrupted add left" {
+  lc_machine_a; lc_setup
+  printf 'GOOD_KEY=placeholder-value\n' | tee "$CFG/.agsec-add.abcdef" "$CFG/.agsec-add.abcdef.f" >"$CFG/.agsec-recv.abcdef"
+  run lc_bin uninstall </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ -s "$CFG/secrets.env" ]
+  ! grep -rl placeholder-value "$CFG"
+}
