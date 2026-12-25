@@ -138,11 +138,9 @@ done
 # Strip the colleague-share SOCIAL GRAPH (shared_with/shared_at/direction + received: sources) from the
 # PUSHED manifest — pushing it would publish who-shared-with-whom to GitHub. Mirrors uninstall keep-mode.
 if [ -f "$stage/manifest.toml" ]; then
-  if grep -vE '^(shared_with|shared_at|direction) = |^source = "received:' "$stage/manifest.toml" >"$stage/manifest.toml.tmp" 2>/dev/null; then
-    mv "$stage/manifest.toml.tmp" "$stage/manifest.toml"
-  else
-    rm -f "$stage/manifest.toml.tmp"   # grep printed nothing (empty/all-sharing manifest) — keep the copy as-is
-  fi
+  store_manifest_strip_sharing "$stage/manifest.toml" >"$stage/manifest.toml.tmp" 2>/dev/null \
+    && mv "$stage/manifest.toml.tmp" "$stage/manifest.toml" \
+    || agsec_die "could not take the names of who you shared with out of the backup's manifest.toml, so nothing was pushed (is the disk full?)"
 fi
 
 # Hard invariants before anything leaves the Mac (defense in depth):

@@ -528,13 +528,28 @@ _store_manifest_set_fields() {  # NAME FIELD=VALUE...
 # Strip every sharing line from manifest.toml: shared_with / shared_at / direction, and any
 # source = "received:*" line (a plain source = "sops:…" line is kept). Values-free. Used by
 # uninstall keep-mode so the retained store carries no colleague social graph (design §3.8).
+# FILE without those lines, on stdout, for the purge and for backup. Lines are read as TOML allows them (indented,
+# aligned, either quote), as store_received_names reads them, so a row an editor reformatted does not stay.
+# Every other byte passes. Non-zero when FILE could not be read or the output not written in full.
+store_manifest_strip_sharing() {  # FILE
+  # shellcheck disable=SC2016  # $_ belongs to perl
+  /usr/bin/perl -e 'open(my $f, "<", $ARGV[0]) or exit 1; binmode $f; binmode STDOUT;
+    while (<$f>) {
+      next if /^\s*(["\x27]?)(?:shared_with|shared_at|direction)\1\s*=/ || /^\s*(["\x27]?)source\1\s*=\s*["\x27]received:/;
+      print or exit 1;
+    }
+    exit 1 if $f->error; close(STDOUT) or exit 1' "$1"
+}
 store_manifest_purge_sharing() {
   local man; man="$(agsec_manifest_toml)"; [ -f "$man" ] || return 0
   local lock; lock="$(_store_lock_dir)"; _store_lock ""
   local tmp; tmp="$(mktemp "$(agsec_config_dir)/.agsec.XXXXXX")" \
     || { agsec_unlock "$lock"; agsec_die "store_manifest_purge_sharing: cannot create a temp file"; }
-  grep -vE '^(shared_with|shared_at|direction) = |^source = "received:' "$man" >"$tmp" || true
-  mv -f "$tmp" "$man"
+  # agsec_commit, not mv: a linked manifest.toml keeps its link, and the file it leads to is the one cleaned.
+  if ! store_manifest_strip_sharing "$man" >"$tmp" || ! agsec_commit "$tmp" "$man"; then
+    rm -f "$tmp"; agsec_unlock "$lock"
+    agsec_die "could not remove the names of who you shared with from $man; it is unchanged. Delete its shared_with, shared_at, direction and source = \"received:…\" lines yourself, or free some disk space and re-run"
+  fi
   agsec_unlock "$lock"
 }
 
