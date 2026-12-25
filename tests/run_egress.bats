@@ -131,7 +131,8 @@ SH
     run rn --no-egress -- echo ran
     [ "$status" -eq 0 ] && [[ "$output" == *ran* ]] || { echo "$kind, opted out: $output"; return 1; }
     run agsec doctor --gates
-    [[ "$output" == *"egress.allow can't be read"* ]] || { echo "$kind, doctor: $output"; return 1; }
+    # doctor wraps at 78 columns, so where the line breaks depends on how long the test folder's path is.
+    [[ "$(tr -s '[:space:]' ' ' <<<"$output")" == *"egress.allow can't be read"* ]] || { echo "$kind, doctor: $output"; return 1; }
   done
 }
 
