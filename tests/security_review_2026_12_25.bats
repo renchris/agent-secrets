@@ -142,3 +142,17 @@ _roster_gone() { ! LC_ALL=C grep -aE 'made-up|2026-01-01|direction' "$1" && LC_A
   run rn --no-egress -- bash -c 'ulimit -S -c'
   [ "$output" = unlimited ]
 }
+
+@test "CR-12 a proxy that died is not signalled again at the end, when its number may be another process's" {
+  need_lab
+  # The proxy stand-in ends at once. PERL5OPT loads a module that records every signal the supervisor sends.
+  printf 'package KillLog; BEGIN { *CORE::GLOBAL::kill = sub { my ($s, @p) = @_; open(my $f, ">>", $ENV{KILL_LOG}); print $f "$s @p\\n"; close $f; CORE::kill($s, @p) } } 1;\n' >"$BATS_TEST_TMPDIR/KillLog.pm"
+  export KILL_LOG="$BATS_TEST_TMPDIR/kills"
+  run agsec_bounded 30 /usr/bin/perl -e 'my $p = fork; if (!$p) { setpgrp(0, 0); exit 0 }
+    open(my $f, ">", "$ENV{KILL_LOG}.proxy"); print $f $p; close $f;
+    exec "/usr/bin/perl", "-I", $ARGV[0], "-MKillLog", $ARGV[1], $p, "sh", "-c", "sleep 1; echo end >>\"\$KILL_LOG\""' \
+    "$BATS_TEST_TMPDIR" "$REPO_ROOT/lib/run-supervisor.pl"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  grep -qx end "$KILL_LOG"
+  ! awk 'e; /^end$/ { e = 1 }' "$KILL_LOG" | grep "TERM.*$(cat "$KILL_LOG.proxy")"
+}
