@@ -137,10 +137,10 @@ sub _write_all {
 # line, so exactly one request may pass: its body is measured and nothing after it is forwarded, and both ends
 # are told the connection closes. A request whose end is not certain is refused, never guessed at.
 
-# HEADERS, AUTHORITY (the judged host) -> (headers to send upstream, body filter), or () for headers this
+# HEADERS, AUTHORITY (the judged host), VERSION -> (headers to send upstream, body filter), or () for headers this
 # proxy cannot frame.
 sub one_request {
-  my ($headers, $authority) = @_;
+  my ($headers, $authority, $version) = @_;
   my (@keep, @length, @coding);
   my %drop = map { $_ => 1 } qw(connection proxy-connection keep-alive upgrade
     proxy-authorization proxy-authenticate);   # the last two are for a proxy, never for the server behind it
@@ -161,7 +161,7 @@ sub one_request {
   $drop{$_} = 1 for qw(host forwarded x-forwarded-host x-forwarded-server x-original-host x-host x-http-host-override);
   return () if @length > 1 || @coding > 1 || (@length && @coding);
   return () if @length && $length[0] !~ /^[0-9]{1,15}\z/;
-  return () if @coding && $coding[0] ne 'chunked';
+  return () if @coding && ($coding[0] ne 'chunked' || $version eq '1.0');   # 1.0 has no chunks: a server may see no body
   for my $l (@lines) { push @keep, $l unless $drop{ lc((split /:/, $l, 2)[0]) }; }
   return (join('', map { "$_\r\n" } "Host: $authority", @keep, 'Connection: close') . "\r\n",
           @coding ? chunked_body() : sized_body(@length ? $length[0] : 0));
@@ -185,11 +185,18 @@ sub chunked_body {
     return $out if $state eq 'end';
     $pending .= $_[0];
     while (length $pending) {
-      if ($state eq 'data') {              # $left counts the CRLF that closes the chunk
+      if ($state eq 'data') {
         my $part = substr($pending, 0, $left, '');
         $left -= length $part;
         $out .= $part;
-        $state = 'size' unless $left;
+        $state = 'data-end' unless $left;
+        next;
+      }
+      if ($state eq 'data-end') {          # the CRLF that closes the chunk, and nothing else
+        last if $pending eq "\r";
+        return undef unless $pending =~ s/^\r\n//;
+        $out .= "\r\n";
+        $state = 'size';
         next;
       }
       if ($pending !~ s/^([^\n]*)\r\n//) {  # a whole line is needed
@@ -202,7 +209,7 @@ sub chunked_body {
       if ($state eq 'size') {
         return undef unless $line =~ /^([0-9A-Fa-f]{1,12})[ \t]*(?:;.*)?\z/;
         $left = hex $1;
-        if ($left) { $left += 2; $state = 'data'; } else { $state = 'trailer'; }
+        if ($left) { $state = 'data'; } else { $state = 'trailer'; }
       } elsif ($line eq '') {
         $state = 'end';
         last;
@@ -283,7 +290,7 @@ sub handle {
   }
 
   # Plain HTTP proxy: METHOD http://host[:port]/path HTTP/x  (rewritten to origin-form upstream)
-  if ($line =~ m{^(\S+)\s+http://([^/:\s]+)(?::(\d+))?(\S*)\s+HTTP/(\S+)}i) {
+  if ($line =~ m{^(\S+)\s+http://([^/:\s]+)(?::(\d+))?(\S*)\s+HTTP/(1\.[01])\s*\z}i) {
     my ($method, $host, $hport, $path, $ver) = ($1, $2, ($3 || 80), $4, $5);
     $host =~ s/\.\z//;
     return refuse($client, 403, 'Forbidden') unless host_allowed($host, $hport);
@@ -295,7 +302,7 @@ sub handle {
     # the start of another request, so it goes through the body filter like everything read later.
     (my $headers = $head) =~ s/^.*?\r?\n//s;
     $headers =~ s/\r?\n\z//;
-    my ($upstream, $body) = one_request($headers, $hport == 80 ? $host : "$host:$hport");
+    my ($upstream, $body) = one_request($headers, $hport == 80 ? $host : "$host:$hport", $ver);
     return refuse($client, 400, 'Bad Request') unless defined $upstream;
     my $first = $body->($rest);
     return refuse($client, 400, 'Bad Request') unless defined $first;
