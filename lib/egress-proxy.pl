@@ -133,9 +133,10 @@ sub _write_all {
 # line, so exactly one request may pass: its body is measured and nothing after it is forwarded, and both ends
 # are told the connection closes. A request whose end is not certain is refused, never guessed at.
 
-# (headers to send upstream, body filter), or () for headers this proxy cannot frame.
+# HEADERS, AUTHORITY (the judged host) -> (headers to send upstream, body filter), or () for headers this
+# proxy cannot frame.
 sub one_request {
-  my ($headers) = @_;
+  my ($headers, $authority) = @_;
   my (@keep, @length, @coding);
   my %drop = map { $_ => 1 } qw(connection proxy-connection keep-alive upgrade);
   my @lines = split /\r?\n/, $headers;
@@ -149,12 +150,14 @@ sub one_request {
     # Headers that Connection names belong to this hop too. The two that frame the body always stay.
     if ($name eq 'connection') { $drop{ lc $_ } = 1 for split /[ \t]*,[ \t]*/, $value; }
   }
-  delete @drop{qw(content-length transfer-encoding host)};
+  delete @drop{qw(content-length transfer-encoding)};
+  # The client's own Host could name another site on the same server, one the allowlist never judged.
+  $drop{host} = 1;
   return () if @length > 1 || @coding > 1 || (@length && @coding);
   return () if @length && $length[0] !~ /^[0-9]{1,15}\z/;
   return () if @coding && $coding[0] ne 'chunked';
   for my $l (@lines) { push @keep, $l unless $drop{ lc((split /:/, $l, 2)[0]) }; }
-  return (join('', map { "$_\r\n" } @keep, 'Connection: close') . "\r\n",
+  return (join('', map { "$_\r\n" } "Host: $authority", @keep, 'Connection: close') . "\r\n",
           @coding ? chunked_body() : sized_body(@length ? $length[0] : 0));
 }
 
@@ -282,7 +285,7 @@ sub handle {
     # the start of another request, so it goes through the body filter like everything read later.
     (my $headers = $head) =~ s/^.*?\r?\n//s;
     $headers =~ s/\r?\n\z//;
-    my ($upstream, $body) = one_request($headers);
+    my ($upstream, $body) = one_request($headers, $hport == 80 ? $host : "$host:$hport");
     return refuse($client, 400, 'Bad Request') unless defined $upstream;
     my $first = $body->($rest);
     return refuse($client, 400, 'Bad Request') unless defined $first;
