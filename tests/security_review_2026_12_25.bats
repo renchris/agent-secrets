@@ -182,3 +182,10 @@ _roster_gone() { ! LC_ALL=C grep -aE 'made-up|2026-01-01|direction' "$1" && LC_A
   run agsec doctor
   [[ "$output" != *"private key readable"* ]] || { echo "$output"; return 1; }
 }
+
+# --- messages -------------------------------------------------------------------------------------------
+@test "CR-15 run does not repeat the value of a NAME=value word put where the program goes" {
+  run_store
+  run rn -- MY_KEY=made-up-value tool
+  [ "$status" -eq 2 ] && [[ "$output" == *"Can't run"* && "$output" != *made-up* ]] || { echo "$output"; return 1; }
+}
