@@ -38,6 +38,12 @@ if [ -n "${AGENT_SECRETS_EGRESS_PROXY:-}" ] && [ "${HTTPS_PROXY:-}" = "$AGENT_SE
   unset HTTPS_PROXY HTTP_PROXY ALL_PROXY https_proxy http_proxy all_proxy AGENT_SECRETS_EGRESS_PROXY
 fi
 
+# Started from a git hook or alias, this inherits GIT_DIR and the like, and they win over `git -C`: the backup was
+# then committed to that project, deleting its files there, and pushed to its remote, which may be public.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES \
+  GIT_NAMESPACE GIT_PREFIX GIT_GRAFT_FILE GIT_SHALLOW_FILE GIT_REPLACE_REF_BASE GIT_NO_REPLACE_OBJECTS \
+  GIT_IMPLICIT_WORK_TREE GIT_INTERNAL_SUPER_PREFIX
+
 # Every gh call gets a 60 s wall-clock bound (stock macOS has no timeout(1)). The alarm survives the
 # exec, so a hung gh dies by SIGALRM and the caller sees 142.
 _gh_bin="$(command -v gh)"

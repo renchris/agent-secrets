@@ -36,3 +36,19 @@ _backup_setup() { lc_machine_a; ( setup_store ); put GOOD_KEY placeholder-value;
   cmp "$BATS_TEST_TMPDIR/clone/secrets.env" "$CFG/secrets.env"
   [ -s "$BATS_TEST_TMPDIR/clone/recovery.pub" ]
 }
+
+@test "CR-07 a backup started from a git hook leaves that project and its remote alone" {
+  _backup_setup
+  local p="$BATS_TEST_TMPDIR/project"
+  git init -q -b main "$p"; git init -q --bare "$BATS_TEST_TMPDIR/public.git"
+  git -C "$p" remote add origin "$BATS_TEST_TMPDIR/public.git"
+  echo code >"$p/code"; git -C "$p" add code
+  git -C "$p" -c user.name=t -c user.email=t@example.invalid commit -qm one
+  GIT_DIR="$p/.git" GIT_INDEX_FILE="$p/.git/index" run lc_bin backup --yes
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$(git -C "$p" log --format=%s)" = one ] || { git -C "$p" log --stat; return 1; }
+  [ -z "$(git -C "$p" status --porcelain)" ]
+  [ -z "$(git --git-dir="$BATS_TEST_TMPDIR/public.git" for-each-ref)" ] || { echo "pushed to the project's remote"; return 1; }
+  lc_clone "$BATS_TEST_TMPDIR/clone"
+  cmp "$BATS_TEST_TMPDIR/clone/secrets.env" "$CFG/secrets.env"
+}
