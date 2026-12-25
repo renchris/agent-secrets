@@ -36,7 +36,8 @@ if (!$pid) {
 }
 
 # The proxy leads its own process group; the negative pid takes its per-connection children too.
-sub stop_proxy { kill('TERM', -$proxy) || kill('TERM', $proxy); }
+# Once only: a proxy that was waited for has given its number back, and the system may hand it to another process.
+sub stop_proxy { return unless $proxy; kill('TERM', -$proxy) || kill('TERM', $proxy); $proxy = 0; }
 
 my $wait = POSIX::SigSet->new;
 my ($timer, $stopped) = (0, 0);
@@ -54,6 +55,7 @@ while (1) {
   }
   kill 'KILL', $pid if delete $got{ALRM};
   while ((my $w = waitpid(-1, WNOHANG | WUNTRACED)) > 0) {
+    if ($w == $proxy && !kill(0, $w)) { kill('TERM', -$proxy); $proxy = 0; }   # it ended; so do its connections
     next if $w != $pid;
     # $? reads a stop as "exited 0", but only an ended child is gone once it was waited for.
     if (kill(0, $pid) || $!{EPERM}) {      # it stopped itself: hand the terminal back
