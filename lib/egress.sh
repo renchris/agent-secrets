@@ -38,7 +38,8 @@ egress_enabled() { [ "$(egress_state)" = on ]; }
 # rule still switches the bound on (egress_state): leaving it out would drop the bound, not tighten it.
 #   egress_rules usable    the rules, one per line
 #   egress_rules unusable  "line N (RULE)", safe to print: a pasted URL can carry a password or a token, so
-#                          anything before an @ or after the host is cut, and unprintable bytes become ?
+#                          anything before an @ or after the host is cut (a port and an IPv6 address stay),
+#                          and unprintable bytes become ?
 egress_rules() {
   local f; f="$(egress_allow_file)"
   [ -f "$f" ] && [ -r "$f" ] || return 0
@@ -52,6 +53,7 @@ egress_rules() {
       sub(/^.*@/, "...@", r)
       scheme = ""; if (match(r, /^[A-Za-z]+:\/\//)) { scheme = substr(r, 1, RLENGTH); r = substr(r, RLENGTH + 1) }
       if (match(r, /[\/?=\\ \t]./)) r = substr(r, 1, RSTART) "..."
+      if (r !~ /^[][0-9A-Fa-f:.]+$/ && match(r, /:[0-9]*[^0-9\/]/)) r = substr(r, 1, index(r, ":")) "..."
       r = scheme r; gsub(/[^ -~]/, "?", r)
       print "line " NR " (" r ")" }' "$f" 2>/dev/null || true
 }
