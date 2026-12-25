@@ -205,6 +205,3 @@ _roster_gone() { ! LC_ALL=C grep -aE 'made-up|2026-01-01|direction' "$1" && LC_A
   [ -s "$CFG/.age.key.backup" ] || { echo "rekey deleted the user's copy"; return 1; }
   [ ! -e "$CFG/.age.key.aB3dE9" ]
 }
-  [ -s "$CFG/.age.key.backup" ] && [[ "$output" == *".age.key.backup"* ]] || { echo "purge: $output"; return 1; }
-  [ ! -e "$CFG/.age.key.aB3dE9" ] && [ ! -e "$CFG/age.key" ]
-}
