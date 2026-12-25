@@ -182,6 +182,17 @@ SH
   until_ok 5 no_proxies || { echo "orphaned proxy: $(proxies)"; return 1; }
 }
 
+@test "an allowlist saved as UTF-16 or with other odd bytes keeps the bound on" {
+  run_store
+  local loc bytes
+  loc="$(locale -a 2>/dev/null | grep -iE '^(en_US|C)\.utf-?8$' | sed -n 1p)"; [ -n "$loc" ] || skip "no UTF-8 locale"
+  for bytes in '\377\376a\0.\0i\0' '\351.invalid\n'; do
+    printf "$bytes" >"$ALLOW"
+    run env LC_ALL="$loc" python3 "$REPO_ROOT/tests/run_egress_lab.py" bound 40 "${RUN[@]}" printenv HTTPS_PROXY
+    [ "$status" -eq 0 ] && [[ "$output" == *"http://127.0.0.1:"* ]] || { printf '%q: %s %s\n' "$bytes" "$status" "$output"; return 1; }
+  done
+}
+
 @test "RE-09 a rule that can never match is named in a warning, not counted, and keeps the bound on" {
   run_store
   local r
