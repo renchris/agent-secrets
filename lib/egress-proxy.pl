@@ -55,6 +55,9 @@ sub load_rules {
 sub host_allowed {
   my ($host, $port) = @_;
   return 0 if $host eq '';     # a target of `.` names nothing
+  # Only what a host name can hold (bytes over 0x7f: a name sent as raw UTF-8). The resolver takes a C string and
+  # stops at a NUL, so `other.host<NUL>.allowed.suffix` matched `*.allowed.suffix` and reached other.host.
+  return 0 if $host =~ /[^A-Za-z0-9._\x80-\xff-]/;
   $host = lc $host;
   for my $r (load_rules()) {
     my ($rh, $rp);
