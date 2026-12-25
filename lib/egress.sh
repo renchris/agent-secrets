@@ -72,7 +72,9 @@ egress_start() {
   local portfile; portfile="$(mktemp "${TMPDIR:-/tmp}/agsec-egress.XXXXXX")"
   # Daemon fd hygiene: detach stdin + close inherited fd 3 so the long-lived proxy holds none of the
   # parent's fds (a backgrounded child inheriting fd 3 also hangs bats at suite end).
-  /usr/bin/perl "$script" "$portfile" "$(egress_allow_file)" </dev/null >/dev/null 2>&1 3>&- &
+  # $PPID of a child is this shell's own pid, in a subshell too (bash 3.2 has no BASHPID).
+  local me; me="$(exec sh -c 'echo "$PPID"')"
+  /usr/bin/perl "$script" "$portfile" "$(egress_allow_file)" "$me" </dev/null >/dev/null 2>&1 3>&- &
   EGRESS_PROXY_PID=$!
   local port="" waited=0
   while [ "$waited" -lt 30 ]; do
