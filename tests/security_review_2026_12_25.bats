@@ -52,3 +52,43 @@ _backup_setup() { lc_machine_a; ( setup_store ); put GOOD_KEY placeholder-value;
   lc_clone "$BATS_TEST_TMPDIR/clone"
   cmp "$BATS_TEST_TMPDIR/clone/secrets.env" "$CFG/secrets.env"
 }
+
+# --- who shared with whom -------------------------------------------------------------------------------
+# A manifest with nothing but sharing lines and one an editor reformatted: neither may reach the backup or stay
+# after an uninstall that says the roster is gone.
+_roster_rows() {
+  printf '# caf\351\n[[credential]]\nname = "OTHER_KEY"\n  shared_with = "sha256:made-up"\nshared_at   = "2026-01-01"\n'
+  printf 'direction="sent"\n"source" = '"'received:made-up'"'\nscope = "kept"\n'
+}
+_roster_gone() { ! LC_ALL=C grep -aE 'made-up|2026-01-01|direction' "$1" && LC_ALL=C grep -aq 'scope = "kept"' "$1" && LC_ALL=C grep -aq '^# caf' "$1"; }
+
+@test "CR-08 a reformatted sharing row does not reach the backup, and does not survive an uninstall" {
+  _backup_setup
+  _roster_rows >>"$CFG/manifest.toml"
+  LC_ALL=en_US.UTF-8 run lc_bin backup --yes
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  lc_clone "$BATS_TEST_TMPDIR/clone"
+  _roster_gone "$BATS_TEST_TMPDIR/clone/manifest.toml"
+  LC_ALL=en_US.UTF-8 run lc_bin uninstall </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  _roster_gone "$CFG/manifest.toml"
+}
+
+@test "CR-08 a manifest that holds only sharing rows is not pushed as it is" {
+  _backup_setup
+  printf 'shared_with = "sha256:made-up"\ndirection = "sent"\n' >"$CFG/manifest.toml"
+  run lc_bin backup --yes
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  lc_clone "$BATS_TEST_TMPDIR/clone"
+  ! grep made-up "$BATS_TEST_TMPDIR/clone/manifest.toml"
+}
+
+@test "CR-08 an uninstall cleans the file a linked manifest.toml leads to, and keeps the link" {
+  _backup_setup
+  _roster_rows >>"$CFG/manifest.toml"
+  mv "$CFG/manifest.toml" "$AGENT_SECRETS_HOME/real.toml"; ln -s ../../real.toml "$CFG/manifest.toml"
+  run lc_bin uninstall </dev/null
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ -L "$CFG/manifest.toml" ]
+  _roster_gone "$AGENT_SECRETS_HOME/real.toml"
+}
