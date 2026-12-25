@@ -588,10 +588,10 @@ _store_shquote() {
 
 # The variables `run` decides itself and the store must never override (SR-1). sops exec-env lays store
 # entries over the environment it was given, so anything passed through that environment loses to a stored
-# entry of the same name. The prelude therefore carries the caller's values as literals in the `sh -c`
-# string (argv: a search path and loopback proxy URLs, never a secret) and re-asserts them after injection,
-# so a stored entry of that name cannot redirect the command or void the bound. `add` takes any name, because
-# its caller chose it; `receive` refuses settings (agsec_name_class).
+# entry of the same name. Each value therefore travels under a name of its own, AGSEC_PIN_<NAME>, and the
+# `sh -c` string sets the real variable from it after injection and drops the copy. The string itself holds
+# names only: it is argv, and a caller's proxy URL or key command can hold a password. `add` takes any name,
+# because its caller chose it; `receive` refuses settings (agsec_name_class), AGSEC_* among them.
 # PATH always; the proxy variables only while run's own egress bound is active (AGENT_SECRETS_EGRESS_PROXY
 # set by egress_run): without the bound there is nothing to protect, and a no-egress run stays as it was.
 _store_pin_names() {
@@ -599,19 +599,21 @@ _store_pin_names() {
   [ -z "${AGENT_SECRETS_EGRESS_PROXY:-}" ] || printf '%s\n' HTTPS_PROXY HTTP_PROXY ALL_PROXY \
     https_proxy http_proxy all_proxy NO_PROXY no_proxy AGENT_SECRETS_EGRESS_PROXY
 }
+_store_pin() {  # NAME ISSET VALUE — adds to _STORE_PRELUDE
+  if [ -n "$2" ]; then
+    export "AGSEC_PIN_$1=$3"
+    _STORE_PRELUDE="$_STORE_PRELUDE$1=\"\$AGSEC_PIN_$1\"; export $1; unset AGSEC_PIN_$1; "
+  else _STORE_PRELUDE="${_STORE_PRELUDE}unset $1; "; fi
+}
+# Sets _STORE_PRELUDE and exports what it reads. Call it directly: from $(…) the exports would be lost.
 _store_exec_prelude() {
-  local n out=""
-  for n in $(_store_pin_names); do
-    if [ -n "${!n+x}" ]; then out="$out$n=$(_store_shquote "${!n}"); export $n; "
-    else out="${out}unset $n; "; fi
-  done
+  local n; _STORE_PRELUDE=""
+  for n in $(_store_pin_names); do _store_pin "$n" "${!n+x}" "${!n-}"; done
   # The store's key locators stop at sops (SR-2): exporting them made every descendant (an install script,
   # a test runner) able to decrypt the whole store with a bare `sops -d`, and replaced a caller's own
   # SOPS_AGE_KEY_FILE for an unrelated project. The caller's values, if any, are what the child sees.
-  out="${out}unset SOPS_AGE_KEY_FILE SOPS_AGE_KEY_CMD; "
-  [ -z "${_STORE_CALLER_KEY_FILE_SET:-}" ] || out="${out}SOPS_AGE_KEY_FILE=$(_store_shquote "$_STORE_CALLER_KEY_FILE"); export SOPS_AGE_KEY_FILE; "
-  [ -z "${_STORE_CALLER_KEY_CMD_SET:-}" ] || out="${out}SOPS_AGE_KEY_CMD=$(_store_shquote "$_STORE_CALLER_KEY_CMD"); export SOPS_AGE_KEY_CMD; "
-  printf '%s' "$out"
+  _store_pin SOPS_AGE_KEY_FILE "${_STORE_CALLER_KEY_FILE_SET:-}" "${_STORE_CALLER_KEY_FILE:-}"
+  _store_pin SOPS_AGE_KEY_CMD "${_STORE_CALLER_KEY_CMD_SET:-}" "${_STORE_CALLER_KEY_CMD:-}"
 }
 
 # Inject the store into a process env and exec CMD (process-scoped; dies with the process tree).
@@ -623,7 +625,8 @@ store_exec() {
   [ "$#" -ge 1 ] || agsec_die "store_exec: usage: store_exec -- <cmd> [args...]"
   _store_exec_guard "$1"
   _store_export_key
-  local cmd; cmd="$(_store_exec_prelude)exec $(_store_shquote "$@")"
+  _store_exec_prelude
+  local cmd; cmd="${_STORE_PRELUDE}exec $(_store_shquote "$@")"
   exec sops --config /dev/null exec-env --same-process "$(agsec_store_file)" "$cmd"
 }
 
@@ -637,7 +640,8 @@ store_exec_supervised() {  # PROXY_PID -- CMD [ARGS...]
   local cmd lib="${AGENT_SECRETS_LIB:-}"      # the wrappers set only AGENT_SECRETS_ROOT
   [ -n "$lib" ] || lib="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
   _store_export_key
-  cmd="$(_store_exec_prelude)exec $(_store_shquote "$@")"
+  _store_exec_prelude
+  cmd="${_STORE_PRELUDE}exec $(_store_shquote "$@")"
   exec /usr/bin/perl "$lib/run-supervisor.pl" "$proxy" \
     sops --config /dev/null exec-env --same-process "$(agsec_store_file)" "$cmd"
 }
