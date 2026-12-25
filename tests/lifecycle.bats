@@ -67,7 +67,7 @@ load lifecycle_helper
     n="$(basename "$f")"
     lc_on "$LC_A"; lc_answers 'y\n'
     lc_bin share "$n" --to "$pub" --singleton >"$BATS_TEST_TMPDIR/blob" 2>/dev/null || { echo "share $n"; return 1; }
-    lc_on "$LC_B"; lc_answers 'y\n'
+    lc_on "$LC_B"; lc_answers "$n\\n"        # typed back: neither the name nor most values are plain
     lc_bin receive <"$BATS_TEST_TMPDIR/blob" >/dev/null 2>&1 || { echo "receive $n"; return 1; }
   done
   lc_values_intact "after share and receive" || return 1
@@ -157,7 +157,7 @@ _spy_argv() {
     lc_bin backup --repo me/store --yes
     lc_on "$LC_B"; lc_setup; pub="$(lc_bin pubkey)"
     lc_on "$LC_A"; lc_answers 'y\n'; lc_bin share V_QUOTES --to "$pub" --singleton | tee "$BATS_TEST_TMPDIR/blob"
-    lc_on "$LC_B"; lc_answers 'y\n'; lc_bin receive <"$BATS_TEST_TMPDIR/blob"
+    lc_on "$LC_B"; lc_answers 'V_QUOTES\n'; lc_bin receive <"$BATS_TEST_TMPDIR/blob"
     # Refusals must not echo the value either.
     printf '%s\n%s' "$LC_MARK-l1" "$LC_MARK-l2" | lc_bin add TWO_LINES || true
     printf '%s' "$LC_MARK\\nx" | lc_bin add BACKSLASH_N || true

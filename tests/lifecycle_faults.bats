@@ -29,13 +29,13 @@ _usable() {  # WHEN
   for i in 1 2 3 4 5 6 7 8; do
     ( printf '%s' "$LC_MARK-$i" | lc_bin add "PAR_$i" >"$BATS_TEST_TMPDIR/par.$i" 2>&1 ) 3>&- & pids="$pids $!"
   done
-  ( lc_bin receive --yes --rename PAR_R <"$BATS_TEST_TMPDIR/blob" >"$BATS_TEST_TMPDIR/par.r" 2>&1 ) 3>&- & pids="$pids $!"
+  ( lc_bin receive --yes --rename PAR_R_TOKEN <"$BATS_TEST_TMPDIR/blob" >"$BATS_TEST_TMPDIR/par.r" 2>&1 ) 3>&- & pids="$pids $!"
   for p in $pids; do wait "$p" || { cat "$BATS_TEST_TMPDIR"/par.*; return 1; }; done
   for i in 1 2 3 4 5 6 7 8; do
     [ "$(lc_value "PAR_$i")" = "$LC_MARK-$i" ] || { echo "PAR_$i was lost or changed"; return 1; }
     [ "$(grep -c "^name = \"PAR_$i\"$" "$CFG/manifest.toml")" -eq 1 ] || { echo "PAR_$i: manifest row"; return 1; }
   done
-  [ "$(lc_value PAR_R)" = "$LC_MARK-kept" ]
+  [ "$(lc_value PAR_R_TOKEN)" = "$LC_MARK-kept" ]
   _usable "after parallel writers"
 }
 
@@ -64,13 +64,13 @@ _usable() {  # WHEN
   lc_answers 'y\n'
   lc_bin share KEPT --to self >"$BATS_TEST_TMPDIR/blob" 2>/dev/null
   local d; d="$(lc_kill_shim mv 2 before)"
-  run env PATH="$d:$PATH" bash "$REPO_ROOT/bin/agent-secrets" receive --yes --rename GOT <"$BATS_TEST_TMPDIR/blob"
+  run env PATH="$d:$PATH" bash "$REPO_ROOT/bin/agent-secrets" receive --yes --rename GOT_KEY <"$BATS_TEST_TMPDIR/blob"
   [ -e "$d/fired" ]
   [ "$status" -ne 0 ]
   [ "$(lc_value KEPT)" = "$LC_MARK-kept" ]
-  run lc_bin receive --yes --rename GOT <"$BATS_TEST_TMPDIR/blob"
+  run lc_bin receive --yes --rename GOT_KEY <"$BATS_TEST_TMPDIR/blob"
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-  [ "$(lc_value GOT)" = "$LC_MARK-kept" ]
+  [ "$(lc_value GOT_KEY)" = "$LC_MARK-kept" ]
 }
 
 @test "faults: a backup killed at its push claims nothing, and the next backup pushes the store" {
@@ -147,8 +147,8 @@ _full_disk() {  # KB ARGS...
   [ "$status" -ne 0 ]; [[ "$output" != *"stored OTHER"* ]] || return 1; _same "add (work copy)" || return 1
   _full_disk 7 add OTHER <<<"$LC_MARK-small"                 # the work copy fits, the new store does not
   [ "$status" -ne 0 ]; [[ "$output" != *"stored OTHER"* ]] || return 1; _same "add (store)" || return 1
-  _full_disk 3 receive --yes --rename GOT <"$BATS_TEST_TMPDIR/blob"
-  [ "$status" -ne 0 ]; [[ "$output" != *"received GOT"* ]] || return 1; _same receive || return 1
+  _full_disk 3 receive --yes --rename GOT_KEY <"$BATS_TEST_TMPDIR/blob"
+  [ "$status" -ne 0 ]; [[ "$output" != *"received GOT_KEY"* ]] || return 1; _same receive || return 1
   lc_answers 'y\n'
   _full_disk 3 share BIG --to self
   [ "$status" -ne 0 ]; [[ "$output" != *"BEGIN AGENT-SECRETS SHARE"* ]] || { echo "share printed a cut envelope"; return 1; }
@@ -194,8 +194,8 @@ _full_disk() {  # KB ARGS...
   chmod 500 "$CFG"
   run lc_bin add OTHER <<<"$LC_MARK-x"
   [ "$status" -ne 0 ]; [[ "$output" != *"stored OTHER"* ]] || return 1
-  run lc_bin receive --yes --rename GOT <"$BATS_TEST_TMPDIR/blob"
-  [ "$status" -ne 0 ]; [[ "$output" != *"received GOT"* ]] || return 1
+  run lc_bin receive --yes --rename GOT_KEY <"$BATS_TEST_TMPDIR/blob"
+  [ "$status" -ne 0 ]; [[ "$output" != *"received GOT_KEY"* ]] || return 1
   cmp -s "$BATS_TEST_TMPDIR/before" "$CFG/secrets.env"
   [ "$(lc_value KEPT)" = "$LC_MARK-kept" ]
   chmod 700 "$CFG"
