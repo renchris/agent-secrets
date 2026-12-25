@@ -164,3 +164,21 @@ _roster_gone() { ! LC_ALL=C grep -aE 'made-up|2026-01-01|direction' "$1" && LC_A
   PERL5LIB="$T/slow" PERL5OPT=-MSlow run rn -- printenv HTTPS_PROXY
   [ "$status" -eq 0 ] && [[ "$output" == *"http://127.0.0.1:"* && "$output" != *WITHOUT* ]] || { echo "$output"; return 1; }
 }
+
+# --- doctor ---------------------------------------------------------------------------------------------
+@test "CR-14 doctor fails while other accounts can read a private key, linked or not" {
+  run_store
+  local cfg="$AGENT_SECRETS_HOME/.config/secrets"
+  run agsec doctor
+  [[ "$output" != *"private key readable"* ]] || { echo "$output"; return 1; }
+  chmod 755 "$cfg"; chmod 644 "$cfg/age.key"
+  run agsec doctor
+  [ "$status" -eq 1 ] && [[ "$output" == *"private key readable"* ]] || { echo "$output"; return 1; }
+  chmod 700 "$cfg"; mkdir -m 755 "$AGENT_SECRETS_HOME/dotfiles"
+  mv "$cfg/age.key" "$AGENT_SECRETS_HOME/dotfiles/age.key"; ln -s ../../dotfiles/age.key "$cfg/age.key"
+  run agsec doctor
+  [ "$status" -eq 1 ] && [[ "$output" == *"private key readable"* ]] || { echo "$output"; return 1; }
+  chmod 600 "$AGENT_SECRETS_HOME/dotfiles/age.key"
+  run agsec doctor
+  [[ "$output" != *"private key readable"* ]] || { echo "$output"; return 1; }
+}
