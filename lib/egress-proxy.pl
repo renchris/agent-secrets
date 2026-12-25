@@ -3,9 +3,10 @@
 # long-horizon-stable). Started by lib/egress.sh for `agent-secrets run`; binds an ephemeral loopback
 # port and permits an outbound connection ONLY to hosts in the allowfile — everything else gets 403.
 #
-#   perl egress-proxy.pl <portfile> <allowfile>
+#   perl egress-proxy.pl <portfile> <allowfile> [<parent-pid>]
 #     <portfile>  : the bound port is written here (the parent reads it; race-free vs pre-picking).
 #     <allowfile> : one rule per line — `host`, `host:port`, or `*.suffix`; blank / #comment ignored.
+#     <parent-pid>: the process whose end is ours too (default: whoever is the parent once we have started).
 #
 # HONEST CEILING (documented in SECURITY.md): this bounds proxy-HONORING clients (curl/git/most SDKs
 # via HTTPS_PROXY). It is NOT a kernel jail — a process that ignores the proxy env or opens a raw
@@ -16,8 +17,8 @@ use IO::Socket::INET;
 use IO::Select;
 use Errno;
 
-my ($portfile, $allowfile) = @ARGV;
-die "usage: egress-proxy.pl <portfile> <allowfile>\n" unless defined $portfile && defined $allowfile;
+my ($portfile, $allowfile, $parent) = @ARGV;
+die "usage: egress-proxy.pl <portfile> <allowfile> [<parent-pid>]\n" unless defined $portfile && defined $allowfile;
 $SIG{CHLD} = 'IGNORE';   # auto-reap forked per-connection children
 $SIG{PIPE} = 'IGNORE';
 
@@ -303,7 +304,8 @@ sub handle {
 # (OOM, kill -9, a crashed terminal) runs no trap, and as a process-group leader we miss the terminal's
 # SIGHUP too, so we would keep serving the allowlist on loopback forever (SR-3). Accept with a 1 s
 # timeout and leave once we are reparented: getppid() changes when the parent dies, on every Unix.
-my $parent = getppid();
+# The caller names its pid, because a parent killed while perl was still starting is already gone here.
+$parent = getppid() unless defined $parent && $parent =~ /^[1-9][0-9]*\z/;
 sub parent_gone { return getppid() != $parent; }
 my $listen = IO::Select->new($server);
 until (parent_gone()) {

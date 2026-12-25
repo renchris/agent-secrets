@@ -173,6 +173,15 @@ SH
   until_ok 5 no_proxies || { echo "orphaned proxy: $(proxies)"; return 1; }
 }
 
+@test "a run killed in the moment its proxy starts leaves no proxy behind" {
+  run_store; bound on
+  # egress_start's first wait comes right after it forked the proxy, long before perl has started up.
+  run bash -c '. "$1/lib/common.sh"; . "$1/lib/egress.sh"; sleep() { kill -KILL "$$"; }; egress_start' _ "$REPO_ROOT"
+  [ "$status" -eq 137 ] || { echo "status $status: $output"; return 1; }
+  sleep 1.5                                    # past perl's own start, so a proxy that has yet to appear is seen
+  until_ok 5 no_proxies || { echo "orphaned proxy: $(proxies)"; return 1; }
+}
+
 @test "RE-09 a rule that can never match is named in a warning, not counted, and keeps the bound on" {
   run_store
   local r
