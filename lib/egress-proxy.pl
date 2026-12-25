@@ -282,9 +282,13 @@ sub handle {
 
   # Plain HTTP proxy: METHOD http://host[:port]/path HTTP/x  (rewritten to origin-form upstream)
   if ($line =~ m{^(\S+)\s+http://([^/:\s]+)(?::(\d+))?(\S*)\s+HTTP/(\S+)}i) {
-    my ($method, $host, $hport, $path, $ver) = ($1, $2, ($3 || 80), ($4 || '/'), $5);
+    my ($method, $host, $hport, $path, $ver) = ($1, $2, ($3 || 80), $4, $5);
     $host =~ s/\.\z//;
     return refuse($client, 403, 'Forbidden') unless host_allowed($host, $hport);
+    # What follows the host is a path or a query. Anything else (`http://allowed:80@other/`) would reach the server
+    # as a target that is not one, and a server that forwards requests could read another host in it.
+    $path = "/$path" if $path eq '' || $path =~ /^\?/;
+    return refuse($client, 400, 'Bad Request') if $path !~ m{^/} || $path =~ /[\x00-\x1f\x7f]/;
     # The headers are everything after the request line. $rest may hold the start of the body, or all of it and
     # the start of another request, so it goes through the body filter like everything read later.
     (my $headers = $head) =~ s/^.*?\r?\n//s;

@@ -8,3 +8,4 @@ load run_helper
 relay() { need_lab; run lab relay "$REPO_ROOT/lib/egress-proxy.pl" "$1"; [ "$status" -eq 0 ] || { echo "$output"; return 1; }; }
 
 @test "CR-01 a NUL in a host name cannot reach a host that no rule names" { relay nul_host; }
+@test "CR-02 a plain-HTTP target that is neither a path nor a query is refused" { relay target; }
