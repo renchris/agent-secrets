@@ -217,13 +217,23 @@ _as_v013_store() {
   local f
   for f in .agsec-add.abcdef .agsec-add.abcdef.f .agsec-recv.abcdef .agsec.abcdef .restore.abcdef .restore-pending \
     .secrets.env.abcdef .age.key.abcdef age.key.legacy .age.key.legacy.abcdef recovery.key.unused recovery.key.unused.20260101000000 \
-    former-primary.pub backup-repo egress.allow; do echo x >"$CFG/$f"; done
+    former-primary.pub backup-repo; do echo x >"$CFG/$f"; done
   lc_uninstall_tty y
   [ "$status" -eq 0 ]
   [ "$(cat "$CFG/other-tool.conf")" = 'mine, from before the install' ]
   [ "$(cat "$CFG/.mine/f")" = x ]
   [ "$(ls -A "$CFG")" = "$(printf '.mine\nother-tool.conf')" ] || { ls -A "$CFG"; return 1; }
   [[ "$output" == *"not files agent-secrets made: other-tool.conf .mine"* ]] || { echo "$output"; return 1; }
+}
+
+@test "a purge keeps the allowlist the user wrote and names it" {
+  lc_machine_a; lc_setup
+  printf 'api.example.invalid\n' >"$CFG/egress.allow"
+  lc_uninstall_tty y
+  [ "$status" -eq 0 ]
+  [ "$(cat "$CFG/egress.allow")" = api.example.invalid ]
+  [ "$(ls -A "$CFG")" = egress.allow ] || { ls -A "$CFG"; return 1; }
+  [[ "$output" == *"not files agent-secrets made: egress.allow"* ]] || { echo "$output"; return 1; }
 }
 
 @test "LC-09: uninstall must not leave wrappers on PATH that point into the tool folder it just removed" {
