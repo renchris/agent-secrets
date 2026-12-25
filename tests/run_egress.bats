@@ -208,11 +208,12 @@ SH
 @test "RE-09 the warning names only the unusable rules and never repeats a password or path from one" {
   run_store
   bound on "$(printf '%s\n' '# hosts' 'api.example.invalid:443' '*.example.invalid # all' 'LOCALHOST.' 'my_host:0443' '' \
-    'https://user:made-up-pw@one.invalid/x' 'https://hooks.example.invalid/services/made-up-token' 'two.invalid?k=made-up-key' 'KEY=made-up-value')"
+    'https://user:made-up-pw@one.invalid/x' 'https://hooks.example.invalid/services/made-up-token' 'two.invalid?k=made-up-key' 'KEY=made-up-value' \
+    'user:made-up-pw' 'user:12made-up' 'one.invalid:99999' '[::1]:443')"
   run rn -- true
   [ "$status" -eq 0 ] && [[ "$output" == *"; 4 rule(s))"* ]] || { echo "$output"; return 1; }
-  [[ "$output" == *"line 7 (...@one.invalid/...), line 8 (https://hooks.example.invalid/...), line 9 (two.invalid?...), line 10 (KEY=...)"* ]] || { echo "$output"; return 1; }
+  [[ "$output" == *"line 7 (...@one.invalid/...), line 8 (https://hooks.example.invalid/...), line 9 (two.invalid?...), line 10 (KEY=...), line 11 (user:...), line 12 (user:...), line 13 (one.invalid:99999), line 14 ([::1]:443)"* ]] || { echo "$output"; return 1; }
   [[ "$output" != *made-up* && "$output" != *"line 2"* ]] || { echo "$output"; return 1; }
   run agsec doctor --gates
-  [[ "$output" == *"4 rule(s) in force; 4 more can never match"* ]] || { echo "$output"; return 1; }
+  [[ "$output" == *"4 rule(s) in force; 8 more can never match"* ]] || { echo "$output"; return 1; }
 }
