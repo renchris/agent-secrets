@@ -156,3 +156,11 @@ _roster_gone() { ! LC_ALL=C grep -aE 'made-up|2026-01-01|direction' "$1" && LC_A
   grep -qx end "$KILL_LOG"
   ! awk 'e; /^end$/ { e = 1 }' "$KILL_LOG" | grep "TERM.*$(cat "$KILL_LOG.proxy")"
 }
+
+@test "CR-13 a proxy that takes seconds to start is waited for, not given up on" {
+  run_store; bound on
+  mkdir "$T/slow"
+  printf 'package Slow; sleep 5 if $0 =~ /egress-proxy/; 1;\n' >"$T/slow/Slow.pm"
+  PERL5LIB="$T/slow" PERL5OPT=-MSlow run rn -- printenv HTTPS_PROXY
+  [ "$status" -eq 0 ] && [[ "$output" == *"http://127.0.0.1:"* && "$output" != *WITHOUT* ]] || { echo "$output"; return 1; }
+}

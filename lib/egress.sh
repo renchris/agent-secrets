@@ -79,8 +79,10 @@ egress_start() {
   local me; me="$(exec sh -c 'echo "$PPID"')"
   /usr/bin/perl "$script" "$portfile" "$(egress_allow_file)" "$me" </dev/null >/dev/null 2>&1 3>&- &
   EGRESS_PROXY_PID=$!
+  # Up to 30 s: a busy machine can take seconds to start perl, and giving up means running without the bound. A proxy
+  # that failed to start has ended, which the kill -0 below sees at once.
   local port="" waited=0
-  while [ "$waited" -lt 30 ]; do
+  while [ "$waited" -lt 300 ]; do
     port="$(cat "$portfile" 2>/dev/null || true)"
     [ -n "$port" ] && break
     kill -0 "$EGRESS_PROXY_PID" 2>/dev/null || break   # proxy died (e.g. bind failed)
