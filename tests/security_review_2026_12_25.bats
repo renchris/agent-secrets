@@ -4,6 +4,7 @@
 # is a placeholder; the proxy scenarios are in run_egress_lab.py and use loopback only.
 load test_helper
 load run_helper
+load lifecycle_helper
 
 relay() { need_lab; run lab relay "$REPO_ROOT/lib/egress-proxy.pl" "$1"; [ "$status" -eq 0 ] || { echo "$output"; return 1; }; }
 
@@ -11,3 +12,13 @@ relay() { need_lab; run lab relay "$REPO_ROOT/lib/egress-proxy.pl" "$1"; [ "$sta
 @test "CR-02 a plain-HTTP target that is neither a path nor a query is refused" { relay target; }
 @test "CR-03 headers that name another host, or carry proxy credentials, do not reach the server" { relay hop_headers; }
 @test "CR-04 a plain-HTTP body whose end is not certain is refused" { relay framing; }
+
+@test "CR-05 a stored AGSEC_PIN_ name cannot replace the PATH or the proxy that run decided" {
+  run_store; bound on
+  mkdir "$T/other"; printf '#!/bin/sh\necho HIJACKED\n' >"$T/other/true"; chmod +x "$T/other/true"
+  put AGSEC_PIN_PATH "$T/other"; put AGSEC_PIN_HTTPS_PROXY http://127.0.0.1:9; put AGSEC_PIN__PATH "$T/other"
+  run rn --no-egress -- true
+  [ "$status" -eq 0 ] && [[ "$output" != *HIJACKED* ]] || { echo "$output"; return 1; }
+  run rn -- sh -c '[ "$HTTPS_PROXY" = "$AGENT_SECRETS_EGRESS_PROXY" ] && [ "$HTTPS_PROXY" != http://127.0.0.1:9 ]'
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+}
