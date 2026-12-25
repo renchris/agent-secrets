@@ -169,7 +169,10 @@ if [ ! -f "$stage/README.md" ]; then
     printf 'forever, so only rotating a secret at its provider retires an old copy.\n'; } >"$stage/README.md"
 fi
 
-git -C "$stage" add -A
+# -f: a global gitignore with `*.env` in it is common, and it left the store out of a backup reported as done.
+git -C "$stage" add -A -f || agsec_die "could not stage the backup; nothing was pushed"
+[ ! -f "$stage/secrets.env" ] || git -C "$stage" ls-files --error-unmatch secrets.env >/dev/null 2>&1 \
+  || agsec_die "git did not take secrets.env into the backup; nothing was pushed"
 if git -C "$stage" diff --cached --quiet 2>/dev/null; then
   agsec_receipt "backup already up to date ($REPO)"
 else

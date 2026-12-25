@@ -22,3 +22,17 @@ relay() { need_lab; run lab relay "$REPO_ROOT/lib/egress-proxy.pl" "$1"; [ "$sta
   run rn -- sh -c '[ "$HTTPS_PROXY" = "$AGENT_SECRETS_EGRESS_PROXY" ] && [ "$HTTPS_PROXY" != http://127.0.0.1:9 ]'
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
 }
+
+# --- backup -------------------------------------------------------------------------------------------
+_backup_setup() { lc_machine_a; ( setup_store ); put GOOD_KEY placeholder-value; lc_remote; }
+
+@test "CR-06 a global gitignore cannot leave the store out of a backup that says it was made" {
+  _backup_setup
+  printf '*.env\n*.pub\n' >"$BATS_TEST_TMPDIR/ignore"
+  printf '[core]\n\texcludesFile = %s\n' "$BATS_TEST_TMPDIR/ignore" >"$BATS_TEST_TMPDIR/gitconfig"
+  GIT_CONFIG_GLOBAL="$BATS_TEST_TMPDIR/gitconfig" run lc_bin backup --yes
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  lc_clone "$BATS_TEST_TMPDIR/clone"
+  cmp "$BATS_TEST_TMPDIR/clone/secrets.env" "$CFG/secrets.env"
+  [ -s "$BATS_TEST_TMPDIR/clone/recovery.pub" ]
+}
