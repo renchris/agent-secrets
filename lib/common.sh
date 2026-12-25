@@ -658,7 +658,10 @@ agsec_attach_tty() {
 }
 
 # umask for secret-bearing writes: owner-only (0600 files, 0700 dirs).
-agsec_secure_umask() { umask 077; }
+agsec_secure_umask() { umask 077; agsec_no_core; }
+# A crash (or Ctrl-\) where core files are switched on would write a decrypted value to disk. Only this process and
+# what it starts; `run` leaves the limit alone, because it would pass it on to the user's own program.
+agsec_no_core() { ulimit -S -c 0 2>/dev/null || true; }
 
 # The resolved absolute path to the installed agent-secrets dispatcher. Pinned into machine-wide rule
 # FILES so an agent invokes THIS binary, not an impostor an attacker may have planted earlier on PATH
