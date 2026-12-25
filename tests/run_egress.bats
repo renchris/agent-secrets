@@ -193,6 +193,21 @@ SH
   done
 }
 
+@test "the caller's own proxy password and key command never reach a command line" {
+  run_store
+  # As inside a bounded run whose program set its own proxy before it called run again.
+  mkdir "$T/shim"
+  printf '#!/bin/sh\nprintf "%%s\\n" "$@" >>"%s/argv"\nexec "%s" "$@"\n' "$T" "$(command -v sops)" >"$T/shim/sops"
+  chmod +x "$T/shim/sops"
+  run env PATH="$T/shim:$PATH" AGENT_SECRETS_EGRESS_PROXY=http://127.0.0.1:9 HTTPS_PROXY=http://me:made-up-pw@127.0.0.1:9 \
+    SOPS_AGE_KEY_CMD='echo made-up-key' python3 "$REPO_ROOT/tests/run_egress_lab.py" bound 40 "${RUN[@]}" \
+    sh -c 'printf "%s %s\n" "$HTTPS_PROXY" "$SOPS_AGE_KEY_CMD"; env | grep AGSEC_PIN_ || true'
+  [ "$status" -eq 0 ]
+  [ "$(tail -n1 <<<"$output")" = 'http://me:made-up-pw@127.0.0.1:9 echo made-up-key' ] || { echo "$output"; return 1; }
+  [ -s "$T/argv" ]
+  ! grep made-up "$T/argv" || return 1
+}
+
 @test "RE-09 a rule that can never match is named in a warning, not counted, and keeps the bound on" {
   run_store
   local r
