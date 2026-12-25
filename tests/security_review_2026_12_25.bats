@@ -92,3 +92,10 @@ _roster_gone() { ! LC_ALL=C grep -aE 'made-up|2026-01-01|direction' "$1" && LC_A
   [ -L "$CFG/manifest.toml" ]
   _roster_gone "$AGENT_SECRETS_HOME/real.toml"
 }
+
+@test "CR-08 an add keeps a linked manifest.toml linked" {
+  _backup_setup
+  mv "$CFG/manifest.toml" "$AGENT_SECRETS_HOME/real.toml"; ln -s ../../real.toml "$CFG/manifest.toml"
+  put GOOD_KEY placeholder-two
+  [ -L "$CFG/manifest.toml" ]
+}
