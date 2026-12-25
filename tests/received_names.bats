@@ -200,6 +200,20 @@ _received() { printf '%s' "$2" | store_add "$1"; store_manifest_set_sharing "$1"
   [ "$output" = my-own ]
 }
 
+@test "a received setting also stops a run with the allowlist on, and its proxy goes with it" {
+  setup_store
+  _received GIT_PAGER fake-old
+  printf '127.0.0.1\n' >"$(agsec_config_dir)/egress.allow"
+  run env -u HTTPS_PROXY -u https_proxy -u AGENT_SECRETS_NO_EGRESS bash "$REPO_ROOT/bin/agent-secrets" run -- echo STARTED
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"egress allowlist active"* ]] || return 1       # the allowlist path, not the plain one
+  [[ "$output" == *"agent-secrets add GIT_PAGER"* && "$output" != *STARTED* && "$output" != *fake-old* ]] || return 1
+  local n=0
+  while ps -axo command= | grep -F egress-proxy.pl | grep -qF "$AGENT_SECRETS_HOME"; do
+    n=$((n + 1)); [ "$n" -lt 50 ] || { echo "the proxy is still there"; return 1; }; sleep 0.1
+  done
+}
+
 @test "doctor lists received names that are not credential-shaped, and --redact only counts them" {
   setup_store
   _received GIT_PAGER v1; _received PEER_API_KEY v2; _received DATABASE_URL v3
