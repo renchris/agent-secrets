@@ -157,12 +157,9 @@ PS_SCAN='
   [ "$status" -ne 0 ]
 }
 
-@test "scope: the child gets the age key's LOCATION (SOPS_AGE_KEY_FILE / _CMD), never key material" {
+@test "scope: the child gets neither the age key nor its location (SOPS_AGE_KEY_FILE / _CMD)" {
   _seed
-  # FINDING (pinned, not fixed): sops exec-env passes the decrypting process's SOPS_AGE_KEY_FILE and
-  # SOPS_AGE_KEY_CMD through, so the child and every grandchild learn where the private key lives and
-  # can decrypt the store with plain `sops -d`. No key material is in the environment. If the child
-  # env is ever scrubbed of these, flip the first assertion.
+  unset SOPS_AGE_KEY_FILE SOPS_AGE_KEY_CMD      # setup_store exports them here; a caller's own are passed on
   # shellcheck disable=SC2016  # expanded by the child shell
   run _agrun -- sh -c '
     f=0; c=0; k=0; e="$(env)"
@@ -171,5 +168,5 @@ PS_SCAN='
     case "$e" in *AGE-SECRET-KEY*) k=1 ;; esac
     echo "keyfile_path=$f keycmd_path=$c key_material=$k"'
   [ "$status" -eq 0 ]
-  [ "$output" = "keyfile_path=1 keycmd_path=1 key_material=0" ]
+  [ "$output" = "keyfile_path=0 keycmd_path=0 key_material=0" ]
 }

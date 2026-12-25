@@ -39,14 +39,14 @@ _probe() {
   [[ "$output" == *" 200 "* ]] || return 1
 }
 
-@test "trailing dot: an absolute FQDN is not normalised, so it is refused either way round" {
-  # Fail-closed, but a usability gap: `host.` and `host` name the same DNS host, and a client that
-  # sends the absolute form (or a rule written with the dot) is refused.
+@test "trailing dot: an absolute FQDN names the same host, in a rule and in a request" {
   _probe 'localhost' connect 'localhost.:UPPORT'
-  [[ "$output" == *" 403 "* ]] || return 1
+  [[ "$output" == *" 200 "* ]] || return 1
   _probe 'localhost.' connect 'localhost:UPPORT'
-  [[ "$output" == *" 403 "* ]] || return 1
-  _probe '*.example.invalid' connect 'a.example.invalid.:443'
+  [[ "$output" == *" 200 "* ]] || return 1
+  _probe '*.example.invalid' connect 'a.example.invalid.:443'        # admitted: the name does not resolve
+  [[ "$output" == *" 502 "* ]] || return 1
+  _probe 'localhost' connect 'localhost..:UPPORT'                    # one dot, not any number
   [[ "$output" == *" 403 "* ]] || return 1
 }
 
