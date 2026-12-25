@@ -161,6 +161,15 @@ check_custody() {
   else
     _row custody bad "keychain custody" "unavailable (not set up)"
   fi
+  # A private key that other accounts can read, in a folder they can enter: a linked age.key takes the mode and the
+  # folder of the file it leads to (a dotfiles folder), whatever ours are.
+  local kf real
+  for kf in age.key age.key.legacy recovery.key; do
+    # shellcheck disable=SC2016  # the variables belong to perl
+    real="$(/usr/bin/perl -MCwd=abs_path -MFile::Basename=dirname -e '$p = abs_path($ARGV[0]); exit unless defined $p && -f $p;
+      print $p if (stat $p)[2] & 077 && (stat dirname($p))[2] & 011' "$(agsec_config_dir)/$kf" 2>/dev/null)" || real=""
+    [ -z "$real" ] || _row custody bad "private key readable" "other accounts on this Mac can read $kf; close it: chmod 600 \"$real\"" core
+  done
   # A recovery.key lingering on disk is a PRIVATE key that belongs offline (password manager / printed),
   # not on the same disk as the primary. setup removes it after the ceremony; a leftover means an
   # interrupted or declined ceremony (a hard kill the EXIT trap couldn't catch, or a user who deferred
