@@ -192,7 +192,7 @@ PL
   run_store; fetcher; serve up
   cat >"$T/job" <<'SH'
 #!/bin/sh
-echo ready; until [ -f "$1/go" ]; do echo . >>"$1/ticks"; sleep 0.1; done
+echo . >>"$1/ticks"; echo ready; until [ -f "$1/go" ]; do echo . >>"$1/ticks"; sleep 0.1; done
 "$1/fetch" "$2"; exit 5
 SH
   chmod +x "$T/job"
