@@ -17,7 +17,10 @@ and returned to Claude Code's `apiKeyHelper` on demand — and never to a termin
   are injected into processes, never echoed, so they don't land there. Retention is kept short.
 - **Ambient exposure** — no `launchctl setenv`, no session-wide exports. Injection is per-launch,
   process-scoped, and dies with the process tree. The launched program is not told where the store's key is,
-  and a stored `PATH` does not decide which program `run` starts.
+  and a stored `PATH` does not decide which program `run` starts. (It gets back the `SOPS_AGE_KEY_FILE` and
+  `SOPS_AGE_KEY_CMD` you had set yourself, if any. It runs as you, so it can still look for the key file.) The
+  tool's own processes write no core file while they handle a value; a program started by `run` keeps the limit
+  you set, so if you switched core files on, its crash can write its environment to disk.
 - **At-rest theft** — the store is encrypted; the age key sits in the login Keychain on a FileVault
   volume, with a `0600` file fallback for resilience against Keychain regressions.
 
@@ -118,9 +121,21 @@ and `--no-egress` (or `AGENT_SECRETS_NO_EGRESS=1`, no other value) skips it for 
 proxy. An existing `HTTPS_PROXY` is deferred to; one set only as `HTTP_PROXY` or `ALL_PROXY` is replaced, with
 a `WARN`. A rule that can never match (a URL, a path, an IPv6 address) is named in a `WARN` and allows nothing.
 Plain HTTP passes one request per connection, so each request is judged by its own host, and the server is told
-that host whatever the client's `Host` header says. (Inside an HTTPS tunnel the proxy sees nothing after the
+that host whatever the client's `Host`, `Forwarded` or `X-Forwarded-Host` header says. A request whose target or
+body length is unclear is refused, and `Proxy-Authorization` is not passed on. (Inside an HTTPS tunnel the proxy sees nothing after the
 `CONNECT` target, so a server shared by many sites can still be asked for another one.) The proxy ends with its
 `run`, also when that is killed.
+
+How a rule is read:
+
+- **By name, not by address.** Case does not matter, and one dot at the end of a name changes nothing, in a rule or
+  in a request. An IPv4 address matches only when written the same way. The proxy connects to whatever address the
+  allowed name resolves to, private and loopback ones included, so allow only names whose DNS you trust.
+- **A redirect is a new request** and is judged again.
+- **An edit counts from the next connection on**, in a run that has already started too. If the file is deleted,
+  emptied or unreadable during a run, nothing more is allowed. A program you run can edit the file, as you can.
+- **A file with no rule in it is no allowlist**: a `run` started then has no bound. `doctor --gates` says so.
+- **`127.0.0.1` and `localhost` are not bounded** (`NO_PROXY`), so a forwarder listening there is a way out.
 
 **Honest ceiling.** This is a bound, **not a kernel jail.** It constrains clients that honor
 `HTTPS_PROXY` (curl, git, most SDKs); a process that ignores the proxy environment or opens a raw
@@ -131,7 +146,7 @@ allowlist shrinks the easy egress paths, and the canary detects a sweep that tak
 
 **Degradation is fail-open at start, fail-closed after.** An `egress.allow` that exists but cannot be read
 stops `run`: it is a request for a bound whose rules are unknown. If the proxy cannot *start* (`/usr/bin/perl`
-missing, a loopback bind failure), `run` prints a `WARN` to stderr and runs the child **without** the
+missing, a loopback bind failure, no answer within 30 seconds), `run` prints a `WARN` to stderr and runs the child **without** the
 bound rather than refusing to run — deliberate: the allowlist is a bound, not an availability gate, and
 an agent mid-task should not be bricked by a degraded environment. Once started, a proxy that dies
 mid-run leaves proxy-honoring clients pointed at a dead loopback port — they get connection-refused,
