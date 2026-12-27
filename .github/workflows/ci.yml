@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'cloud-land/**']  # cloud-land/<tree>: a candidate the cloud lander tests before it reaches main
   pull_request:
 
 permissions:
