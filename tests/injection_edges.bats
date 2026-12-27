@@ -58,7 +58,8 @@ PS_SCAN='
 @test "argv: every sops/age/age-keygen/security/cat call in add, list, run and doctor is value- and key-free" {
   _seed
   # Recording shims ahead of the real tools (and of tests/mocks/security). Each logs its argv, then
-  # execs the next binary of the same name on PATH.
+  # execs the next binary of the same name on PATH. -ef, not =: TMPDIR ends in a slash on a Mac, so the PATH
+  # entry holds a // that pwd drops, and a shim that did not know its own folder would exec itself forever.
   local shims="$AGENT_SECRETS_HOME/shims" t
   mkdir -p "$shims"
   export AGSEC_TEST_ARGV_LOG="$AGENT_SECRETS_HOME/argv.log"
@@ -68,7 +69,7 @@ PS_SCAN='
     printf '%s\n' '#!/usr/bin/env bash' \
       'me="${0##*/}"; here="$(cd "$(dirname "$0")" && pwd)"' \
       'printf "%s " "$me" "$@" >>"$AGSEC_TEST_ARGV_LOG"; printf "\n" >>"$AGSEC_TEST_ARGV_LOG"' \
-      'IFS=:; for d in $PATH; do [ "$d" = "$here" ] && continue; [ -x "$d/$me" ] && exec "$d/$me" "$@"; done; exit 127' \
+      'IFS=:; for d in $PATH; do [ "$d" -ef "$here" ] && continue; [ -x "$d/$me" ] && exec "$d/$me" "$@"; done; exit 127' \
       >"$shims/$t"
     chmod +x "$shims/$t"
   done
