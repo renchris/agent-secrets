@@ -139,7 +139,12 @@ PS_SCAN='
     case "$e" in *DEMO_TOKEN=*) n=1 ;; esac
     echo "proxy=found control=$c name=$n value=$v key=$k"'
   [ "$status" -eq 0 ]
-  [[ "$output" == *"proxy=found control=1 name=0 value=0 key=0"* ]] || return 1
+  [[ "$output" == *"proxy=found control="[01]" name=0 value=0 key=0"* ]] || { echo "$output"; return 1; }
+  # With System Integrity Protection on, macOS shows nobody the environment of its own /usr/bin/perl.
+  if [[ "$output" == *"control=0"* ]]; then
+    [ "$(uname)" = Darwin ] && csrutil status 2>/dev/null | grep -q 'enabled' || { echo "$output"; return 1; }
+    skip "macOS hides the environment of /usr/bin/perl, so there is nothing to read here"
+  fi
 }
 
 @test "scope: a grandchild inherits the value only through the run child; the caller and later runs never see it" {
