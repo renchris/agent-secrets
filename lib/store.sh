@@ -621,19 +621,24 @@ _store_pin_names() {
   [ -z "${AGENT_SECRETS_EGRESS_PROXY:-}" ] || printf '%s\n' HTTPS_PROXY HTTP_PROXY ALL_PROXY \
     https_proxy http_proxy all_proxy NO_PROXY no_proxy AGENT_SECRETS_EGRESS_PROXY
 }
-_store_pin() {  # NAME ISSET VALUE — adds to _STORE_PRELUDE
+_store_pin() {  # NAME ISSET VALUE [warn] — adds to _STORE_PRELUDE
+  local pin="AGSEC_PIN_${_STORE_PIN_TAG}_$1"
+  # warn: say on stderr, by name and never by value, that a stored entry was set aside (SH-02).
+  [ -z "${4:-}" ] || _STORE_PRELUDE="${_STORE_PRELUDE}[ \"\${$1-}\" = \"\${$pin-}\" ] || printf '%s\\n' 'WARN egress: the stored $1 is not injected while the allowlist is active (it would bypass the bound)' >&2; "
   if [ -n "$2" ]; then
-    local pin="AGSEC_PIN_${_STORE_PIN_TAG}_$1"
     export "$pin=$3"
     _STORE_PRELUDE="$_STORE_PRELUDE$1=\"\$$pin\"; export $1; unset $pin; "
   else _STORE_PRELUDE="${_STORE_PRELUDE}unset $1; "; fi
 }
 # Sets _STORE_PRELUDE and exports what it reads. Call it directly: from $(…) the exports would be lost.
 _store_exec_prelude() {
-  local n; _STORE_PRELUDE=""
+  local n warn; _STORE_PRELUDE=""
   _STORE_PIN_TAG="$(LC_ALL=C od -An -N8 -tx1 /dev/urandom 2>/dev/null | tr -dc '0-9a-f')" || _STORE_PIN_TAG=""
   [ "${#_STORE_PIN_TAG}" -eq 16 ] || agsec_die "can't read random bytes from /dev/urandom, so nothing was started"
-  for n in $(_store_pin_names); do _store_pin "$n" "${!n+x}" "${!n-}"; done
+  for n in $(_store_pin_names); do
+    warn=x; [ "$n" != PATH ] || warn=""
+    _store_pin "$n" "${!n+x}" "${!n-}" "$warn"
+  done
   # The store's key locators stop at sops (SR-2): exporting them made every descendant (an install script,
   # a test runner) able to decrypt the whole store with a bare `sops -d`, and replaced a caller's own
   # SOPS_AGE_KEY_FILE for an unrelated project. The caller's values, if any, are what the child sees.
