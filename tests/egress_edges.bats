@@ -125,7 +125,11 @@ _probe() {
 @test "ports: a rule without a port admits any port; a malformed authority is not a proxy request" {
   _probe 'localhost' connect 'localhost:UPPORT'
   [[ "$output" == *" 200 "* ]] || return 1
-  _probe 'localhost' connect 'localhost:99999'                # admitted; the connect itself fails
+  _probe 'localhost' connect 'localhost:99999'                # admitted; there is no such port
+  [[ "$output" == *" 502 "* ]] || return 1
+  _probe 'localhost' connect 'localhost:1'                    # admitted; nothing listens there
+  [[ "$output" == *" 502 "* ]] || return 1
+  _probe 'localhost' line 'GET http://localhost:1/ HTTP/1.1'
   [[ "$output" == *" 502 "* ]] || return 1
   _probe 'localhost' connect 'localhost'                      # no port
   [[ "$output" == *" 405 "* ]] || return 1

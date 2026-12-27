@@ -270,6 +270,16 @@ sub read_head {
   return ($1, $2);
 }
 
+# Connect to the judged host, or undef. The perl that macOS ships returns a socket for a REFUSED connect when a
+# Timeout is given, so the client was told 200 for a server that is down: only a socket with a peer counts. A
+# port above 65535 would be cut to 16 bits, which is a port nobody asked for.
+sub dial {
+  my ($host, $port) = @_;
+  return undef if $port > 65535;
+  my $s = IO::Socket::INET->new(PeerAddr => $host, PeerPort => $port, Proto => 'tcp', Timeout => 10);
+  return defined $s && defined $s->connected ? $s : undef;
+}
+
 sub handle {
   my ($client) = @_;
   $client->autoflush(1);
@@ -282,7 +292,7 @@ sub handle {
     my ($host, $rport) = ($1, $2);
     $host =~ s/\.\z//;               # judged AND dialed without it, so it reaches only the host a rule names
     return refuse($client, 403, 'Forbidden') unless host_allowed($host, $rport);
-    my $remote = IO::Socket::INET->new(PeerAddr => $host, PeerPort => $rport, Proto => 'tcp', Timeout => 10)
+    my $remote = dial($host, $rport)
       or return refuse($client, 502, 'Bad Gateway');
     print $client "HTTP/1.1 200 Connection established\r\n\r\n";
     _write_all($remote, $rest) if length $rest;   # forward any early client data (compliant clients wait for the 200)
@@ -306,7 +316,7 @@ sub handle {
     return refuse($client, 400, 'Bad Request') unless defined $upstream;
     my $first = $body->($rest);
     return refuse($client, 400, 'Bad Request') unless defined $first;
-    my $remote = IO::Socket::INET->new(PeerAddr => $host, PeerPort => $hport, Proto => 'tcp', Timeout => 10)
+    my $remote = dial($host, $hport)
       or return refuse($client, 502, 'Bad Gateway');
     $remote->autoflush(1);
     _write_all($remote, "$method $path HTTP/$ver\r\n$upstream$first");
