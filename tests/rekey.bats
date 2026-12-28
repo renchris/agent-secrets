@@ -623,9 +623,18 @@ case "\${!#}" in */.rekey/recovery.key) ;; *) exec '$real' "\$@" ;; esac
 [ $1 = before ] || '$real' "\$@"
 kill -KILL "\$PPID"
 SH
-  chmod +x "$AGENT_SECRETS_HOME/rmbin/rm"
+  # The clipboard as the human leaves it: after the first clear they copy the key back from their password manager.
+  cat >"$AGENT_SECRETS_HOME/rmbin/pbcopy" <<'SH'
+#!/bin/bash
+h="$AGENT_SECRETS_HOME"; v="$(cat)"
+if [ -n "$v" ]; then printf '%s' "$v" >"$h/clip"; printf '%s' "$v" | "$h/capbin/pbcopy"
+elif [ ! -e "$h/cleared" ]; then : >"$h/cleared"
+else : >"$h/clip"; fi
+SH
+  chmod +x "$AGENT_SECRETS_HOME/rmbin/rm" "$AGENT_SECRETS_HOME/rmbin/pbcopy"
   run env PATH="$AGENT_SECRETS_HOME/rmbin:$PATH" RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
   [ "$status" -eq 137 ] || { echo "the kill did not happen: $status $output"; return 1; }
+  [ -e "$AGENT_SECRETS_HOME/clip" ] && [ ! -s "$AGENT_SECRETS_HOME/clip" ] || { echo "the key is still on the clipboard"; return 1; }
   [ "$(_count "$CFG/secrets.env")" = "2 0" ]
   _answers ''                                                        # nothing to ask again
   run rk
