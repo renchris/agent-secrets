@@ -116,7 +116,7 @@ writes, names_only }`. Each `flags[]` entry has `flag` and `description`, plus `
 
 | Command | Use it to | Key detail |
 |---|---|---|
-| `setup [--headless] [--import-env <NAME>[,<NAME>…]] [--no-discovery]` | onboard a machine (once) | **headless in your session** (auto): real keys, no prompts, nothing secret printed; `--discovery` / `--keychain` / `--restore` are single steps |
+| `setup [--headless] [--import-env <NAME>[,<NAME>…]] [--no-discovery]` | onboard a machine (once) | **headless in your session** (auto): real keys, no prompts, nothing secret printed; `--discovery` / `--keychain` / `--restore` are single steps. `--restore` keeps the store's recovery key only if a human pastes it at a terminal; **run by you, it leaves that key out** and re-encrypts to the restored key alone, so ask the user to run it |
 | `add <NAME>` | store/update one secret | value via **STDIN**; `NAME` = `^[A-Za-z_][A-Za-z0-9_]*$` |
 | `list [--json]` | see what exists | **names + rotate dates only**, never values (`--format=json` still works, deprecated) |
 | `run [--no-egress] -- <cmd>` | run a tool with secrets | JIT-injected into that process; `--` required; bounds egress to `~/.config/secrets/egress.allow` when set (`--no-egress` opts out) |

@@ -195,7 +195,8 @@ if [ ! -f "$stage/README.md" ]; then
     printf 'Ciphertext only, sops+age encrypted. USELESS without your age PRIVATE key (saved in your\n'
     printf 'password manager, NEVER stored here). Restore: copy secrets.env into ~/.config/secrets/,\n'
     printf 'then run:  agent-secrets setup --restore  and paste your saved key. Copy former-primary.pub too\n'
-    printf 'if this repo has one: it records that the store was once restored with its recovery key.\n\n'
+    printf 'if this repo has one: it records that the store was once restored with its recovery key.\n'
+    printf 'Run it in a terminal: it asks for your saved RECOVERY key, and keeps it only if it matches.\n\n'
     printf 'Key class: if age.pub here starts with age1pq1 the store is post-quantum (hybrid ML-KEM-768 +\n'
     printf 'X25519); otherwise it is classical X25519. A commit made under classical keys stays classical\n'
     printf 'forever, so only rotating a secret at its provider retires an old copy.\n'; } >"$stage/README.md"

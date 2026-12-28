@@ -15,6 +15,14 @@ sheet in a safe). To restore on a new machine: install the tool, copy your backe
 into place (`~/.config/secrets/secrets.env`), run `agent-secrets setup --restore`, and paste your
 saved key — your store decrypts. (There's a tested "restore drill" for exactly this.)
 
+If the store is also encrypted to a second key, restore asks you to paste the **recovery key you saved**,
+and keeps the second key only if it matches. Anyone who can change your backup could have put their own
+key there. If you press Enter, paste something else, or run it with no terminal, that key is left out and
+the store is encrypted to the key you restored with alone. If you restored with the recovery key itself,
+just press Enter: the second key is your old Mac's. To keep a recovery key that was left out, copy the
+backup into place again before you add anything, run the restore in a terminal, and paste it.
+`agent-secrets doctor` shows a "recovery key" line while the store has none.
+
 ### Do I need to back up my store?
 
 Yes — keep one off-machine copy. The easy path: **`agent-secrets backup`** pushes your **encrypted**

@@ -238,8 +238,19 @@ scheduled: `agent-secrets rekey` (attended) replaces both keys and re-encrypts t
 a reserved, refused verb. A manifest `rotate_by` row tracks when to rotate each **secret** at its
 provider, not the key. Your **recovery key** (a second age
 recipient) is what makes a full-machine restore possible — the `agent-secrets setup --restore` path
-(paste the saved key over a restored store copy) and the documented restore drill verify it. An
-attended setup offers to save it off-machine on the spot; a headless setup **keeps it on disk**
+(paste the saved key over a restored store copy) and the documented restore drill verify it.
+
+**A restore does not trust the backup's list of keys.** `sops` does not authenticate the recipients a file
+names, so whoever can write the copy you restore (the backup repository) can add their own public key to
+it. When the restored store names any key besides the one you restored with, `setup --restore` asks you to
+paste the recovery key you saved, and keeps only the key that matches it. With no terminal, an agent
+session, an empty answer or a mismatch, every other key is left out and the store is re-encrypted to the
+restored key alone, before any `add`. This holds even if a `recovery.pub` is already there, since it may have
+come with the same copy. The pasted key is read hidden and is never on argv, in the output or in a file. A
+store left with no recovery key gets a `recovery key` row in `doctor`. What a changed copy already gave
+away stays given away: rotate those secrets at their provider.
+
+An attended setup offers to save the recovery key off-machine on the spot; a headless setup **keeps it on disk**
 (`0600`, beside the primary) and `doctor` reminds until a human runs `setup` and proves the save.
 
 ### Headless setup inside an agent session
@@ -269,7 +280,9 @@ A new store gets **post-quantum hybrid** keys (ML-KEM-768 + X25519, `age1pq1…`
   keeps working unchanged on classical keys; `doctor` names it, and `agent-secrets rekey` moves it.
 - **`rekey` is attended.** It refuses inside an agent session and without a terminal (`rekey --check`
   is read-only and works anywhere), because it invalidates a recovery key a human saved: nothing live
-  changes until the new one is proven saved. It re-encrypts from plaintext over a pipe (no plaintext file)
+  changes until the new one is proven saved, and that proof is recorded before the staged copy of the key
+  is deleted, so a run killed in between resumes with the key you just saved. It re-encrypts from
+  plaintext over a pipe (no plaintext file)
   to exactly the new pair, never `sops updatekeys` (which keeps the old data key) nor `sops rotate` (whose
   removal list keeps any recipient it was not told about). The swap runs under the store lock and resumes
   after a crash; the previous key stays in `age.key.legacy` for `--rollback` until `--finish`. It ends by
