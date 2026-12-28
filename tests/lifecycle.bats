@@ -254,6 +254,20 @@ _spy_argv() {
   [ "$status" -eq 2 ]
 }
 
+@test "add refuses a name that starts with sops_ before it asks for a value, and takes one that only looks like it (F9)" {
+  lc_machine_a; lc_setup
+  local before; before="$(shasum "$CFG/secrets.env" "$CFG/manifest.toml")"
+  run --separate-stderr lc_bin add sops_token <<<"$LC_MARK-1"
+  [ "$status" -eq 2 ]
+  [ -z "$output" ]
+  # shellcheck disable=SC2154  # bats sets $stderr
+  [[ "$stderr" == *"names that start with sops_"*"Choose another name."* ]] || { echo "$stderr"; return 1; }
+  [[ "$stderr" != *"top-level"* && "$stderr" != *"$LC_MARK"* ]] || { echo "$stderr"; return 1; }
+  [ "$(shasum "$CFG/secrets.env" "$CFG/manifest.toml")" = "$before" ]
+  printf '%s' "$LC_MARK-2" | lc_bin add SOPS_TOKEN >/dev/null 2>&1
+  [ "$(lc_value SOPS_TOKEN)" = "$LC_MARK-2" ]
+}
+
 @test "LC-11: add's multi-line refusal must not send the user to share/receive, which refuse multi-line values too" {
   lc_machine_a; lc_setup
   run lc_bin add TWO_LINES <<<"$LC_MARK-1"$'\n'"$LC_MARK-2"

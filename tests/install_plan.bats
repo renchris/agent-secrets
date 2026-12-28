@@ -117,6 +117,9 @@ _plan_mode() { case "$1" in *"the interactive wizard"*) echo wizard ;; *"setup -
   _dry --import-env 1BAD
   [ "$status" -eq 2 ]
   [[ "$output" != *"agent-secrets installer"* ]] || return 1
+  _dry --import-env GOOD_KEY,sops_token                          # a name the store cannot hold (F9)
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"starts with sops_"* && "$output" != *"agent-secrets installer"* ]] || { echo "$output"; return 1; }
 }
 
 # ---- the plan's rows --------------------------------------------------------------------------

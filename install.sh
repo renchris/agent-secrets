@@ -408,6 +408,10 @@ main() {
     esac
     _import_env_valid "$IMPORT_ENV" \
       || _usage_die "--import-env takes env-var NAMES (letters, digits, _; not starting with a digit), comma-separated."
+    # setup refuses these too, but only after the install.
+    case ",$(printf '%s' "$IMPORT_ENV" | tr '[:space:]' ',')" in
+      *,sops_*) _usage_die "--import-env can't take a name that starts with sops_: the encrypted store uses those itself. Choose another name." ;;
+    esac
   fi
   _debug "parsed: dry_run=$DRY_RUN headless=$HEADLESS discovery=${_f_disc:-default} import_env=$([ "$_f_import" -eq 1 ] && printf given || printf none)"
   # Parse-only seam: validate the argv, then stop before any TTY attach, prompt, fetch or write.

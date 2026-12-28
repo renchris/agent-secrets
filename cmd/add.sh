@@ -23,6 +23,7 @@ done
 [ -n "$name" ] || agsec_die "usage: agent-secrets add <NAME>" 2
 case "$name" in
   [A-Za-z_]*[!A-Za-z0-9_]* | [!A-Za-z_]*) agsec_die "invalid name (not shown, in case it is a value) — use letters, digits, underscore (start with a letter/_)" 2;;
+  sops_*) agsec_die "$_STORE_RESERVED_NAME" 2 ;;   # before the prompt, not after the user typed the value
 esac
 agsec_parse_only_exit
 [ -f "$(agsec_store_file)" ] || agsec_die "no store yet — run: agent-secrets setup"

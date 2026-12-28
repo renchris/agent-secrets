@@ -175,6 +175,13 @@ _setup_cli() { env -u CLAUDECODE -u CLAUDE_CODE -u CURSOR_AGENT -u CURSOR_TRACE_
   [[ "$output" != *"SEKRET"* ]] || return 1
   run _setup_cli --import-env , </dev/null
   [ "$status" -eq 2 ]
+  # A name the store cannot hold is refused before setup makes anything, in both spellings (F9).
+  run _setup_cli --import-env 'GOOD_KEY sops_token' </dev/null
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"--import-env: names that start with sops_"* ]] || { echo "$output"; return 1; }
+  run _setup_cli --import-env=sops_token </dev/null
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"--import-env: names that start with sops_"* ]] || { echo "$output"; return 1; }
   run _setup_cli --import-envv=sk-ant-SEKRET </dev/null              # a typo'd flag is named without its value
   [ "$status" -eq 2 ]
   [[ "$output" == *"Unknown option '--import-envv' for setup."* ]] || return 1

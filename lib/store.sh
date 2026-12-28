@@ -274,11 +274,16 @@ store_init() {
   _store_export_key
 }
 
+# sops keeps its own data in the store under names that start with sops_ and refuses to encrypt an entry of
+# that name. In lower case only: SOPS_X is an ordinary name to it.
+_STORE_RESERVED_NAME="names that start with sops_ are used by the encrypted store itself (sops), so a secret cannot have one. Nothing was stored. Choose another name."
+
 # Upsert NAME with a one-line value from STDIN. Value never touches argv; plaintext is staged
 # only in a 0600 temp under the config dir and shredded. Manifest row appended if absent.
 store_add() {
   local name="${1:?store_add: NAME required}"
   case "$name" in [A-Za-z_]*[!A-Za-z0-9_]* | [!A-Za-z_]*) agsec_die "store_add: invalid name '$name'";; esac
+  case "$name" in sops_*) agsec_die "$_STORE_RESERVED_NAME" 2 ;; esac
   agsec_secure_umask
   # perl reads the value because bash's read drops NUL bytes silently, which stored a shortened value as if
   # it were whole (LC-10). The value goes from perl's pipe into this variable, never argv; it is one line, so
