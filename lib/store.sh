@@ -278,6 +278,19 @@ store_init() {
 # that name. In lower case only: SOPS_X is an ordinary name to it.
 _STORE_RESERVED_NAME="names that start with sops_ are used by the encrypted store itself (sops), so a secret cannot have one. Nothing was stored. Choose another name."
 
+# How store_add stops once its signal traps are armed. The traps go before the unlock (a caller's, like
+# receive's, come back): they unlock too, and a signal after the unlock would then remove the lock another
+# process has just taken. The variables are store_add's. A kill in between leaves a lock whose owner is dead,
+# which the next writer clears.
+_store_add_abort() {  # MSG
+  # shellcheck disable=SC2154  # store_add's locals
+  _store_shred "$plain" "$plain.f" "$new"
+  trap - INT TERM HUP QUIT
+  [ -z "$_prev_traps" ] || eval "$_prev_traps"
+  agsec_unlock "$lock"
+  agsec_die "$1"
+}
+
 # The longest value store_add takes, in bytes.
 _STORE_VALUE_MAX=65536
 
@@ -356,45 +369,44 @@ store_add() {
     || { agsec_unlock "$lock"; agsec_die "store_add: cannot create a temp file in $(agsec_config_dir)"; }
   # Shred the whole-store plaintext (+ transient copies) on a signal: without this, a signal between
   # decrypt and the final shred strands every secret VALUE in cleartext under the config dir. QUIT too: bash
-  # 3.2 dies on an untrapped SIGQUIT (Ctrl-\) at once (R8-R1).
+  # 3.2 dies on an untrapped SIGQUIT (Ctrl-\) at once (R8-R1). Each handler first ignores further signals: a
+  # second one after the unlock would unlock again (see _store_add_abort).
   local _prev_traps; _prev_traps="$(trap -p INT TERM HUP QUIT)"   # the caller's, put back at the end
-  trap '_store_shred "$plain" "$plain.f" "$new"; agsec_unlock "$lock"; exit 130' INT
-  trap '_store_shred "$plain" "$plain.f" "$new"; agsec_unlock "$lock"; exit 143' TERM
-  trap '_store_shred "$plain" "$plain.f" "$new"; agsec_unlock "$lock"; exit 129' HUP
-  trap '_store_shred "$plain" "$plain.f" "$new"; agsec_unlock "$lock"; exit 131' QUIT
+  trap 'trap "" INT TERM HUP QUIT; _store_shred "$plain" "$plain.f" "$new"; agsec_unlock "$lock"; exit 130' INT
+  trap 'trap "" INT TERM HUP QUIT; _store_shred "$plain" "$plain.f" "$new"; agsec_unlock "$lock"; exit 143' TERM
+  trap 'trap "" INT TERM HUP QUIT; _store_shred "$plain" "$plain.f" "$new"; agsec_unlock "$lock"; exit 129' HUP
+  trap 'trap "" INT TERM HUP QUIT; _store_shred "$plain" "$plain.f" "$new"; agsec_unlock "$lock"; exit 131' QUIT
   # The plaintext must never lose entries between the decrypt and the encrypt: a temp deleted or emptied
   # mid-add (doctor's leftover advice followed at the wrong moment, R9-R1) would otherwise re-encrypt the
   # store to the new entry alone and report it stored. Count the entries, read the temp fail-closed (only
   # grep's 0/1 exits), and refuse to encrypt fewer than the store held.
   local n0=0 grc=0 had=0
   if [ -f "$store" ]; then
-    _store_decrypt >"$plain" 2>/dev/null || { _store_shred "$plain"; agsec_unlock "$lock"; agsec_die "store_add: cannot decrypt store (custody/key problem — run doctor)"; }
+    _store_decrypt >"$plain" 2>/dev/null || _store_add_abort "store_add: cannot decrypt store (custody/key problem — run doctor)"
     n0="$(_store_count_entries "$plain")"
     had="$(LC_ALL=C /usr/bin/grep -c "^${name}=" "$plain" 2>/dev/null || true)"; had="${had:-0}"
     LC_ALL=C /usr/bin/grep -v "^${name}=" "$plain" >"$plain.f" 2>/dev/null || grc=$?
     if [ "$grc" -gt 1 ] || ! mv -f "$plain.f" "$plain"; then
-      _store_shred "$plain" "$plain.f"; agsec_unlock "$lock"; agsec_die "store_add: the decrypted copy could not be read back — live store unchanged"
+      _store_add_abort "store_add: the decrypted copy could not be read back — live store unchanged"
     fi
   fi
   if ! printf '%s=%s\n' "$name" "$value" 2>/dev/null >>"$plain"; then
-    # Traps off before the unlock: a signal after it must not remove a lock another process has taken.
-    unset value; _store_shred "$plain"; trap - INT TERM HUP QUIT; agsec_unlock "$lock"
-    agsec_die "store_add: could not write the decrypted copy — live store unchanged"
+    unset value; _store_add_abort "store_add: could not write the decrypted copy — live store unchanged"
   fi
   unset value
   # Exactly the store's entries, less the one being replaced, plus the new one (R10-R2).
   [ "$(_store_count_entries "$plain")" -eq "$((n0 - had + 1))" ] \
-    || { _store_shred "$plain"; agsec_unlock "$lock"; agsec_die "store_add: the decrypted copy lost entries while add ran — live store unchanged"; }
+    || _store_add_abort "store_add: the decrypted copy lost entries while add ran — live store unchanged"
   new="$(agsec_tmp_sibling "$store")" \
-    || { _store_shred "$plain"; agsec_unlock "$lock"; agsec_die "store_add: cannot create a temp file next to $store"; }
+    || _store_add_abort "store_add: cannot create a temp file next to $store"
   _store_encrypt "$recips" "$plain" "$new" \
-    || { _store_shred "$plain" "$new"; agsec_unlock "$lock"; agsec_die "store_add: sops encrypt failed"; }
+    || _store_add_abort "store_add: sops encrypt failed"
   # Fail CLOSED unless every value really is ciphertext: the commit below is the only thing that can
   # replace the live store, so an encrypt that "succeeded" with plaintext must never reach it.
   _store_assert_ciphertext "$plain" "$new" \
-    || { _store_shred "$plain" "$new"; agsec_unlock "$lock"; agsec_die "store_add: sops output is not fully encrypted — refusing to replace the store (live store unchanged)"; }
+    || _store_add_abort "store_add: sops output is not fully encrypted — refusing to replace the store (live store unchanged)"
   _store_shred "$plain"
-  agsec_commit "$new" "$store" 600 || { agsec_unlock "$lock"; agsec_die "store_add: cannot replace $store"; }
+  agsec_commit "$new" "$store" 600 || _store_add_abort "store_add: cannot replace $store"
   [ "$drops" -eq 0 ] || agsec_warn "$(agsec_config_dir)/recovery.pub is missing, so the store is now encrypted to your key only: a recovery key you saved no longer opens it (it still opens backups pushed before this)."
   # The secret is stored once the commit lands. A manifest row that cannot be written is metadata only: it
   # must not turn a stored secret into exit 1 (a caller would retry and hit the name collision) or skip

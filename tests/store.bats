@@ -839,3 +839,40 @@ _add_refused() {  # MESSAGE-FRAGMENT — add must fail naming it, store unchange
   [[ "$stderr" == *"usage: agent-secrets run"* ]] || return 1
   [ ! -e "$marker" ]
 }
+
+# F3: a failing add unlocks and then says why. Its signal traps unlock too, so with them still armed a signal in
+# that window removed the lock another process had just taken. Here agsec_die is that window: another process
+# takes the lock, then a TERM arrives. The caller's own handler (receive has one) must be back by then.
+@test "a signal while a failing add stops does not remove another process's lock (F3)" {
+  setup_store
+  local lock out="$BATS_TEST_TMPDIR/out" fault; lock="$(agsec_config_dir)/.store.lock"
+  for fault in _store_decrypt agsec_tmp_sibling _store_encrypt _store_assert_ciphertext agsec_commit; do
+    # shellcheck disable=SC2016  # expanded by the inner bash
+    printf 'v' | bash -c '. "$REPO_ROOT/lib/common.sh"; . "$REPO_ROOT/lib/keychain.sh"; . "$REPO_ROOT/lib/store.sh"
+      other="$2"; eval "$1() { return 1; }"
+      agsec_die() { mkdir "$other" || echo "still locked"; echo other >"$other/pid"; kill -TERM $$; exit 1; }
+      trap "echo caller; exit 143" TERM
+      store_add NEW_ONE' _ "$fault" "$lock" >"$out" 2>&1 || true
+    [ "$(cat "$lock/pid" 2>/dev/null)" = other ] || { echo "$fault: the other lock is gone"; cat "$out"; return 1; }
+    [ "$(cat "$out")" = caller ] || { echo "$fault:"; cat "$out"; return 1; }
+    [ -z "$(compgen -G "$(agsec_config_dir)/.agsec-add.*" || true)" ] || { echo "$fault: plaintext left"; return 1; }
+    rm -rf "$lock"
+  done
+}
+
+# F3, the handlers themselves: a second signal while the first one's handler stops (a closed terminal sends more
+# than one) must not unlock again.
+@test "a second signal while add stops for the first does not remove another process's lock (F3)" {
+  setup_store
+  local lock; lock="$(agsec_config_dir)/.store.lock"
+  # shellcheck disable=SC2016  # expanded by the inner bash
+  printf 'v' | bash -c '. "$REPO_ROOT/lib/common.sh"; . "$REPO_ROOT/lib/keychain.sh"; . "$REPO_ROOT/lib/store.sh"
+    other="$1"; _store_encrypt() { kill -TERM $$; }
+    agsec_unlock() {
+      rm -f "$1/pid" "$1/started"; rmdir "$1" || return 0
+      [ -z "${once:-}" ] || return 0
+      once=1; mkdir "$other"; echo other >"$other/pid"; kill -HUP $$
+    }
+    store_add NEW_ONE' _ "$lock" >/dev/null 2>&1 || true
+  [ "$(cat "$lock/pid" 2>/dev/null)" = other ]
+}

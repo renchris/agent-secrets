@@ -263,6 +263,14 @@ EOF
 }
 
 # --- the swap -------------------------------------------------------------------------------------------
+# How _rk_swap stops: traps off first, because they unlock too, and a signal after the unlock would remove the
+# lock another process has just taken. $lock is _rk_swap's.
+_rk_swap_abort() {  # MSG
+  trap - INT TERM HUP
+  # shellcheck disable=SC2154  # _rk_swap's local
+  agsec_unlock "$lock"
+  agsec_die "$1"
+}
 # Swap the key set NEW_KEY / PUB / REC_PUB in, then the store, under the store lock. Idempotent: each step
 # checks whether it already happened, so a re-run after a crash finishes the job. STAGED is the store staged
 # for that recipient set; it is re-staged here if an `add` changed the live store since it was staged.
@@ -271,15 +279,15 @@ _rk_swap() {  # NEW_KEY PUB REC_PUB STAGED OK_KEYS BAD_KEYS
   store="$(agsec_store_file)"; kf="$(agsec_age_key_file)"; lock="$(_store_lock_dir)"
   recips="$pub${recpub:+,$recpub}"
   _store_lock "agent-secrets rekey${MODE_SUFFIX:-}"
-  trap 'agsec_unlock "$lock"; exit 130' INT
-  trap 'agsec_unlock "$lock"; exit 143' TERM
-  trap 'agsec_unlock "$lock"; exit 129' HUP
+  trap 'trap "" INT TERM HUP; agsec_unlock "$lock"; exit 130' INT
+  trap 'trap "" INT TERM HUP; agsec_unlock "$lock"; exit 143' TERM
+  trap 'trap "" INT TERM HUP; agsec_unlock "$lock"; exit 129' HUP
   # Compare-and-swap: an `add` that ran while the human was saving the recovery key changed the live store.
   # Re-stage from it (we hold the lock now, so it cannot change again) rather than overwrite it.
   if [ "$(_rk_recips_of "$store")" != "$(_rk_sorted "$recips")" ] \
      && { [ ! -s "$staged" ] || [ "$(_rk_sha "$store")" != "${RK_L0:-}" ]; }; then
     _rk_stage "$recips" "$staged" "$5" "$6" \
-      || { agsec_unlock "$lock"; agsec_die "the store changed while you were saving the key, and re-staging it failed — nothing live was changed. Re-run: agent-secrets rekey${MODE_SUFFIX:-}"; }
+      || _rk_swap_abort "the store changed while you were saving the key, and re-staging it failed — nothing live was changed. Re-run: agent-secrets rekey${MODE_SUFFIX:-}"
   fi
   # Nothing live has changed up to here; a rollback marks itself from its first live change on.
   [ -z "${RK_SWAP_MARK:-}" ] || : >"$RK_SWAP_MARK"
@@ -288,35 +296,34 @@ _rk_swap() {  # NEW_KEY PUB REC_PUB STAGED OK_KEYS BAD_KEYS
   if ! cmp -s "$newkey" "$kf"; then
     if [ "$newkey" = "$LEGACY" ]; then :   # rollback: the legacy file IS the target key; keep it until the end
     elif [ ! -e "$LEGACY" ]; then
-      _rk_copy "$kf" "$LEGACY" || { agsec_unlock "$lock"; agsec_die "could not keep the previous key at $LEGACY — nothing live was changed"; }
+      _rk_copy "$kf" "$LEGACY" || _rk_swap_abort "could not keep the previous key at $LEGACY — nothing live was changed"
     elif ! cmp -s "$LEGACY" "$kf"; then
-      agsec_unlock "$lock"
-      agsec_die "$LEGACY already holds a different key, so the current one cannot be kept for rollback — nothing live was changed. If a past rekey is finished, end it first: agent-secrets rekey --finish"
+      _rk_swap_abort "$LEGACY already holds a different key, so the current one cannot be kept for rollback — nothing live was changed. If a past rekey is finished, end it first: agent-secrets rekey --finish"
     fi
-    _rk_copy "$newkey" "$kf" || { agsec_unlock "$lock"; agsec_die "could not write the new key file — the live store still opens with the previous key; re-run: agent-secrets rekey${MODE_SUFFIX:-}"; }
+    _rk_copy "$newkey" "$kf" || _rk_swap_abort "could not write the new key file — the live store still opens with the previous key; re-run: agent-secrets rekey${MODE_SUFFIX:-}"
   fi
   _rk_crash_point key
   # 2. Public keys and .sops.yaml. From here an `add` already encrypts to the new pair.
   printf '%s\n' "$pub" | agsec_atomic_write "$(agsec_age_pub_file)" 600 \
-    || { agsec_unlock "$lock"; agsec_die "could not write $(agsec_age_pub_file); re-run: agent-secrets rekey${MODE_SUFFIX:-}"; }
+    || _rk_swap_abort "could not write $(agsec_age_pub_file); re-run: agent-secrets rekey${MODE_SUFFIX:-}"
   if [ -n "$recpub" ]; then
     printf '%s\n' "$recpub" | agsec_atomic_write "$CFG/recovery.pub" 600 \
-      || { agsec_unlock "$lock"; agsec_die "could not write $CFG/recovery.pub; re-run: agent-secrets rekey${MODE_SUFFIX:-}"; }
+      || _rk_swap_abort "could not write $CFG/recovery.pub; re-run: agent-secrets rekey${MODE_SUFFIX:-}"
   else
     rm -f "$CFG/recovery.pub"
   fi
   _rk_sops_cfg "$recips" | agsec_atomic_write "$(agsec_sops_config)" 600 \
-    || { agsec_unlock "$lock"; agsec_die "could not write $(agsec_sops_config); re-run: agent-secrets rekey${MODE_SUFFIX:-}"; }
+    || _rk_swap_abort "could not write $(agsec_sops_config); re-run: agent-secrets rekey${MODE_SUFFIX:-}"
   _rk_crash_point pub
   # 3. The store, unless it already carries exactly the new pair (an add after step 2, or a resumed run).
   if [ "$(_rk_recips_of "$store")" != "$(_rk_sorted "$recips")" ]; then
     agsec_commit "$staged" "$store" 600 \
-      || { agsec_unlock "$lock"; agsec_die "could not replace the store; it is unchanged — re-run: agent-secrets rekey${MODE_SUFFIX:-}"; }
+      || _rk_swap_abort "could not replace the store; it is unchanged — re-run: agent-secrets rekey${MODE_SUFFIX:-}"
   fi
   rm -f "$staged"
   # 4. Verify the live result with the new key alone.
   if [ "$(_rk_recips_of "$store")" != "$(_rk_sorted "$recips")" ] || ! _rk_digest "$store" "$kf" >/dev/null; then
-    agsec_unlock "$lock"; agsec_die "the swapped store did not verify — run: agent-secrets doctor"
+    _rk_swap_abort "the swapped store did not verify — run: agent-secrets doctor"
   fi
   trap - INT TERM HUP
   agsec_unlock "$lock"
