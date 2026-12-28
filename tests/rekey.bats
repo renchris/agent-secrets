@@ -619,7 +619,8 @@ _killed_at_delete() {  # before|after
   local real; real="$(command -v rm)"; mkdir -p "$AGENT_SECRETS_HOME/rmbin"
   cat >"$AGENT_SECRETS_HOME/rmbin/rm" <<SH
 #!/bin/bash
-case "\${!#}" in */.rekey/recovery.key) ;; *) exec '$real' "\$@" ;; esac
+# Only the delete of a key that is there: the mint clears the same name before it writes the key.
+case "\${!#}" in */.rekey/recovery.key) [ -s "\${!#}" ] || exec '$real' "\$@" ;; *) exec '$real' "\$@" ;; esac
 [ $1 = before ] || '$real' "\$@"
 kill -KILL "\$PPID"
 SH
@@ -631,10 +632,18 @@ if [ -n "$v" ]; then printf '%s' "$v" >"$h/clip"; printf '%s' "$v" | "$h/capbin/
 elif [ ! -e "$h/cleared" ]; then : >"$h/cleared"
 else : >"$h/clip"; fi
 SH
-  chmod +x "$AGENT_SECRETS_HOME/rmbin/rm" "$AGENT_SECRETS_HOME/rmbin/pbcopy"
+  # The clear must come before the marker, or a kill between the two leaves the key there for good.
+  real="$(command -v mv)"
+  cat >"$AGENT_SECRETS_HOME/rmbin/mv" <<SH
+#!/bin/bash
+case "\${!#}" in */.rekey/recovery.saved) [ ! -s "\$AGENT_SECRETS_HOME/clip" ] || : >"\$AGENT_SECRETS_HOME/cleared-late" ;; esac
+exec '$real' "\$@"
+SH
+  chmod +x "$AGENT_SECRETS_HOME/rmbin/"*
   run env PATH="$AGENT_SECRETS_HOME/rmbin:$PATH" RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
   [ "$status" -eq 137 ] || { echo "the kill did not happen: $status $output"; return 1; }
   [ -e "$AGENT_SECRETS_HOME/clip" ] && [ ! -s "$AGENT_SECRETS_HOME/clip" ] || { echo "the key is still on the clipboard"; return 1; }
+  [ ! -e "$AGENT_SECRETS_HOME/cleared-late" ] || { echo "the save was recorded before the clipboard was cleared"; return 1; }
   [ "$(_count "$CFG/secrets.env")" = "2 0" ]
   _answers ''                                                        # nothing to ask again
   run rk
