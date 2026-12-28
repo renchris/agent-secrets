@@ -31,8 +31,11 @@ _try() {
 }
 _guard() { ( "$@" ) >/dev/null 2>&1; }
 
-# (1) Keychain prompt-free read test (exit-code only; value discarded)
-if _guard kc_read; then agsec_ok "keychain read"
+# (1) Keychain prompt-free read test (exit-code only; value discarded). kc_read falls back to the key file, so
+# it alone cannot tell that the Keychain copy is gone. File custody works, so that is a ⚠ here as in doctor.
+if [ "$(kc_status)" = primary ]; then agsec_ok "keychain read"
+elif [ -s "$(agsec_age_key_file)" ] && _guard kc_read; then
+  agsec_attn "keychain read: file only (the key is in its file, not in the Keychain; run: agent-secrets setup --keychain)"
 else agsec_bad "keychain read"; notify "agent-secrets smoke" "Keychain read failed"; fail=1; fi
 
 # (2) sops decrypt self-test — --extract one entry, checked non-empty, never printed

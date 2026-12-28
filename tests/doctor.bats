@@ -501,6 +501,22 @@ _smoke_fixture() {
   local w; for w in claude-agent cursor-agent apiKeyHelper; do ln -sfn "$REPO_ROOT/bin/$w" "$bd/$w"; done
 }
 
+# setup_store keeps the key in its file only; kc_populate_stdin is what puts it in the (mock) Keychain.
+@test "smoke warns when the key is in its file only, passes with the Keychain copy, and fails with neither (F11)" {
+  _smoke_fixture
+  run agsec smoke
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"⚠ keychain read: file only"* && "$output" != *"✓ keychain read"* ]] || { echo "$output"; return 1; }
+  kc_populate_stdin
+  run agsec smoke
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"✓ keychain read"* && "$output" != *"file only"* ]] || { echo "$output"; return 1; }
+  : >"$(agsec_age_key_file)"
+  AGENT_SECRETS_MOCK_KC_FAIL=1 run agsec smoke
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"Keychain read failed"* && "$output" != *"file only"* ]] || { echo "$output"; return 1; }
+}
+
 @test "smoke skips the apiKeyHelper check while no ANTHROPIC_API_KEY is stored, and exits 0 (Q5)" {
   _smoke_fixture
   run agsec smoke
