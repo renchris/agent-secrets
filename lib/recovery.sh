@@ -97,16 +97,16 @@ _recovery_handoff() {  # FILE [RESUME_CMD] [SAVED_FILE SAVED_TEXT]
     was_empty=0; [ -n "$pasted" ] || was_empty=1
     if [ "$pasted" = "$line" ]; then
       unset pasted
+      # The paste-back came from the password manager, so the clipboard holds the key again: clear it first,
+      # so a run killed after the marker has already done so.
+      agsec_have pbcopy && { printf '' | pbcopy 2>/dev/null || true; }
       if [ -n "${3:-}" ] && ! printf '%s\n' "${4:-}" | agsec_atomic_write "$3" 600; then
-        agsec_have pbcopy && { printf '' | pbcopy 2>/dev/null || true; }
         _recovery_restore_traps "$_prev_traps"
         ui_warn "the save is right, but it could not be recorded at $3, so the key stays in its file: $rec"
         return 0
       fi
       ui_ok "recovery key verified saved — removing the on-disk copy (offline is its home)"
       rm -f "$rec"
-      # The paste-back came from the password manager, so the clipboard holds the key again: clear it.
-      agsec_have pbcopy && { printf '' | pbcopy 2>/dev/null || true; }
       _recovery_restore_traps "$_prev_traps"
       return 0
     fi
@@ -152,8 +152,9 @@ _recovery_restore_traps() {  # SAVED
 # leftover of a key pair that a restore replaced (a headless install keeps its unsaved recovery key on
 # disk, and `setup --restore` then puts the saved keys back). Left in place, doctor and setup keep asking
 # the human to save a key that protects nothing. Move it aside, never delete it (a private key), and say
-# where. rc 0 always; a key that IS a store recipient, or one we cannot read, stays where it is.
-recovery_set_aside_stray() {
+# where. LEFT_OUT lists the recipients the restore just took off the store: a recovery.key that is one of them
+# still opens every older copy, so its message never says to delete it. rc 0 always; a key that IS a store recipient, or one we cannot read, stays where it is.
+recovery_set_aside_stray() {  # [LEFT_OUT]
   local rec pub dest recips
   rec="$(agsec_config_dir)/recovery.key"
   [ -s "$rec" ] || return 0
@@ -167,6 +168,10 @@ recovery_set_aside_stray() {
   fi
   dest="$rec.unused"; [ -e "$dest" ] && dest="$rec.unused.$(date +%Y%m%d%H%M%S)"
   mv -f "$rec" "$dest" || { agsec_warn "could not move the unused $rec aside"; return 0; }
-  agsec_warn "the recovery.key on disk opens nothing in your restored store; moved it to $dest — delete it once you are sure"
+  case $'\n'"${1:-}"$'\n' in *$'\n'"$pub"$'\n'*)
+    agsec_warn "the recovery.key on disk is a key this restore left out; moved it to $dest. Keep it: it still opens older copies of this store, and it is the key to paste if you restore one again."
+    return 0 ;;
+  esac
+  agsec_warn "the recovery.key on disk belonged to the keys this restore replaced and opens nothing in your store; moved it to $dest — delete it once you are sure"
   return 0
 }
