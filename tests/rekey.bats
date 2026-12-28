@@ -963,3 +963,27 @@ _rolled_back_mid_swap() {  # a rekey, then a rollback SIGKILLed after its key an
   run env AGSEC_PARSE_ONLY=1 bash "$REPO_ROOT/bin/agent-secrets" rekey --check --finish
   [ "$status" -eq 2 ]
 }
+
+# F3: as for add (tests/store.bats): agsec_die is the window after the unlock, another process takes the lock in
+# it, and a TERM arrives. _rk_swap runs here on its own, with its helpers replaced to fail at three points.
+@test "a signal while a failing swap stops does not remove another process's lock (F3)" {
+  setup_store
+  local at lock; lock="$(agsec_config_dir)/.store.lock"
+  sed -n '/^_rk_swap_abort() {/,/^}/p; /^_rk_swap() {/,/^}/p' "$REPO_ROOT/cmd/rekey.sh" >"$BATS_TEST_TMPDIR/swap.sh"
+  for at in stage copy verify; do
+    # shellcheck disable=SC2016  # expanded by the inner bash
+    run bash -c '. "$REPO_ROOT/lib/common.sh"; . "$REPO_ROOT/lib/store.sh"; . "$1"
+      other="$2"; at="$3"; CFG="$(agsec_config_dir)"; LEGACY="$CFG/age.key.legacy"; new="$CFG/age.key"
+      [ "$at" != copy ] || new="$CFG/age.pub"
+      _rk_recips_of() { [ "$at" = stage ] || echo same; }; _rk_sorted() { echo same; }
+      _rk_stage() { return 1; }; _rk_copy() { return 1; }; _rk_digest() { return 1; }
+      _rk_sops_cfg() { cat "$(agsec_sops_config)"; }; _rk_crash_point() { :; }
+      agsec_die() { echo "stopped: $1"; mkdir "$other" || echo "still locked"; echo other >"$other/pid"; kill -TERM $$; exit 1; }
+      _rk_swap "$new" "$(cat "$CFG/age.pub")" "$(cat "$CFG/recovery.pub")" "$CFG/none" "" ""' \
+      _ "$BATS_TEST_TMPDIR/swap.sh" "$lock" "$at"
+    [ "$status" -ne 0 ]
+    [[ "$output" == "stopped: "* && "$output" != *"still locked"* ]] || { echo "$at: $output"; return 1; }
+    [ "$(cat "$lock/pid" 2>/dev/null)" = other ] || { echo "$at: the other lock is gone"; return 1; }
+    rm -rf "$lock"
+  done
+}
