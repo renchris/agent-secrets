@@ -437,18 +437,21 @@ _rk_run() {
   _rk_sops_cfg "$pub,$recpub" | agsec_atomic_write "$STAGE/.sops.yaml" 600
   ui_ok "staged and verified: a post-quantum copy of your store (both new keys open it, the old ones don't)"
   # The human gate, BEFORE any live change: prove the new recovery key is saved.
-  if [ -s "$STAGE/recovery.key" ]; then
+  # The marker is written before the staged key is deleted, so with it present the save is proven, and a key
+  # still beside it only means a run was killed between the two: finish the delete.
+  if [ "$(cat "$STAGE/recovery.saved" 2>/dev/null)" = "$recpub" ]; then
+    rm -f "$STAGE/recovery.key"
+  elif [ -s "$STAGE/recovery.key" ]; then
     _two_key_model "Your NEW keys (post-quantum), one job each:"
     ui_say ""
     ui_say "Your OLD recovery key still opens backups made before today. Keep it, and"
     ui_say "relabel its entry: \"legacy X25519 — opens backups made before $(cat "$STAGE/started")\"."
-    _recovery_handoff "$STAGE/recovery.key" "agent-secrets rekey"
+    _recovery_handoff "$STAGE/recovery.key" "agent-secrets rekey" "$STAGE/recovery.saved" "$recpub"
     if [ -e "$STAGE/recovery.key" ]; then
       agsec_die "not re-keyed: the new recovery key is not proven saved, so nothing live was changed. The staged keys are kept; re-running reuses them." 1 "agent-secrets rekey" "Resume with"
     fi
-    printf '%s\n' "$recpub" >"$STAGE/recovery.saved"
-  elif [ "$(cat "$STAGE/recovery.saved" 2>/dev/null)" != "$recpub" ]; then
-    # Only a verified paste-back removes the staged recovery key, and it leaves this marker. A key that is
+  else
+    # Only a verified paste-back removes the staged recovery key, and it leaves that marker. A key that is
     # gone (or empty) without it was never proven saved: swapping now would leave no offline way back in.
     agsec_die "the staged recovery key is gone but was never proven saved, so nothing live was changed. Start over with a new key (you will save it again):  rm -rf \"$STAGE\" && agent-secrets rekey"
   fi

@@ -611,6 +611,52 @@ _kc_write_fails() {
   [ "$(_names_with "$AGENT_SECRETS_HOME/old-recovery.key" | grep -c API_TOKEN)" -eq 1 ]
 }
 
+# A kill between the proven paste-back and the end of the staged key's delete: the key the human just saved must
+# stay the one the rekey finishes with. The shim is the delete itself, killing the rekey before or after it.
+_killed_at_delete() {  # before|after
+  _classical
+  _answers 'y\n\n'
+  local real; real="$(command -v rm)"; mkdir -p "$AGENT_SECRETS_HOME/rmbin"
+  cat >"$AGENT_SECRETS_HOME/rmbin/rm" <<SH
+#!/bin/bash
+case "\${!#}" in */.rekey/recovery.key) ;; *) exec '$real' "\$@" ;; esac
+[ $1 = before ] || '$real' "\$@"
+kill -KILL "\$PPID"
+SH
+  chmod +x "$AGENT_SECRETS_HOME/rmbin/rm"
+  run env PATH="$AGENT_SECRETS_HOME/rmbin:$PATH" RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -eq 137 ] || { echo "the kill did not happen: $status $output"; return 1; }
+  [ "$(_count "$CFG/secrets.env")" = "2 0" ]
+  _answers ''                                                        # nothing to ask again
+  run rk
+  [ "$status" -eq 0 ] || { echo "resume: $output"; return 1; }
+  [ "$(_count "$CFG/secrets.env")" = "2 2" ]
+  [ ! -e "$CFG/.rekey/recovery.key" ]
+  [ "$(_names_with "$AGENT_SECRETS_HOME/captured.key" | grep -c API_TOKEN)" -eq 1 ]   # the key just saved
+}
+@test "rekey: killed right after the staged recovery key is deleted, a re-run finishes with the key just saved" {
+  _killed_at_delete after
+}
+@test "rekey: killed right before the staged recovery key is deleted, a re-run finishes without asking again" {
+  _killed_at_delete before
+}
+
+@test "rekey: a proven save that cannot be recorded keeps the staged recovery key and changes nothing live" {
+  _classical
+  _answers 'n\n'
+  run rk
+  [ "$status" -eq 1 ]
+  local real; real="$(command -v mv)"; mkdir -p "$AGENT_SECRETS_HOME/mvbin"
+  printf '#!/usr/bin/env bash\ncase "${!#}" in */recovery.saved) exit 1 ;; esac\nexec "%s" "$@"\n' "$real" >"$AGENT_SECRETS_HOME/mvbin/mv"
+  chmod +x "$AGENT_SECRETS_HOME/mvbin/mv"
+  _answers 'y\n\n'
+  run env PATH="$AGENT_SECRETS_HOME/mvbin:$PATH" RK_AUTOPASTE=1 bash "$REPO_ROOT/bin/agent-secrets" rekey
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"could not be recorded"* ]] || { echo "$output"; return 1; }
+  [ -s "$CFG/.rekey/recovery.key" ]
+  [ "$(_count "$CFG/secrets.env")" = "2 0" ]
+}
+
 @test "rekey: a staged recovery key that vanished without a proven save blocks the swap" {
   _classical
   _answers 'n\n'
