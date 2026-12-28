@@ -112,11 +112,15 @@ fi
 if [ -z "${AGSEC_REEXECED:-}" ] && { [ -z "${BASH_VERSION:-}" ] || shopt -qo posix 2>/dev/null; }; then
   AGSEC_REEXECED=1; export AGSEC_REEXECED
   # Under `curl … | sh` (or `| /bin/sh`), $0 names the SHELL, and a file of that name in the cwd (a
-  # planted ./sh) must never be run as the installer: a shell name always takes the re-fetch. The check is
-  # on the basename, not on a slash, because `sh install.sh` has no slash and `| /bin/sh` has one.
-  case "${0##*/}" in
-    sh|-sh|ash|-ash|dash|-dash|bash|-bash|ksh|-ksh|mksh|zsh|-zsh|busybox) ;;
-    *) if [ -f "$0" ]; then exec bash "$0" "$@"; fi ;;   # file case: re-exec in place, no re-download
+  # planted ./sh) must never be run as the installer. No list of shell names can be complete, so $0 has to
+  # prove it is this script. Without a slash it may be a shell found through PATH, so only a *.sh name
+  # (`sh install.sh`) counts, whatever the file holds. With a slash it is a path the user ran themselves: the
+  # script, or a shell binary, which does not carry the tag line. Anything else takes the re-fetch.
+  case "$0" in
+    */*|*.sh)
+      if [ -f "$0" ] && LC_ALL=C grep -q '^AGSEC_PINNED_TAG=' "$0" 2>/dev/null; then
+        exec bash "$0" "$@"   # file case: re-exec in place, no re-download
+      fi ;;
   esac
   # curl-pipe case: re-fetch from the pinned raw-git channel and hand to bash.
   # Capture first so a failed re-fetch fails LOUD — `bash -c "$(curl…)"` inline would silently run an

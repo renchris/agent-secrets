@@ -419,6 +419,28 @@ _expect_parse_ok() {
   [ ! -s "$log" ]
 }
 
+@test "piped into a shell the installer does not know by name, a file of that name in the cwd never runs (SH-07)" {
+  [ -x /bin/dash ] || skip "needs /bin/dash as the stand-in shell"
+  local d="$BATS_TEST_TMPDIR/cwd" b="$BATS_TEST_TMPDIR/shells" log="$BATS_TEST_TMPDIR/curl.log" sh0
+  mkdir -p "$d" "$b"; ln -s /bin/dash "$b/yash"
+  # The planted file carries the installer's own marker line: its content must not make it trusted.
+  printf 'AGSEC_PINNED_TAG=x\n: >"%s/PLANTED-RAN"\n' "$d" >"$d/yash"
+  # By name through PATH ($0 has no slash), then by path ($0 is the shell's own binary).
+  for sh0 in yash "$b/yash"; do
+    : >"$log"
+    run env -u AGSEC_REEXECED AGSEC_MOCK_KEYS_FILE="$REPO_ROOT/install.sh" AGSEC_MOCK_CURL_LOG="$log" PATH="$PATH:$b" \
+        bash -c 'cd "$1" && "$2" -s -- --dry-run <"$3"' _ "$d" "$sh0" "$REPO_ROOT/install.sh"
+    [ ! -e "$d/PLANTED-RAN" ]
+    [ "$status" -eq 0 ]
+    grep -q -- '/install.sh -o ' "$log"                          # it took the re-fetch
+  done
+  # `sh install.sh` from the script's own folder is still the file case: no fetch.
+  : >"$log"
+  run env -u AGSEC_REEXECED AGSEC_MOCK_CURL_LOG="$log" bash -c 'cd "$1" && sh install.sh --dry-run </dev/null' _ "$REPO_ROOT"
+  [ "$status" -eq 0 ]
+  [ ! -s "$log" ]
+}
+
 @test "a POSIX re-fetch that returns an empty body fails loud instead of running nothing (Q9)" {
   local log="$BATS_TEST_TMPDIR/curl.log" empty="$BATS_TEST_TMPDIR/empty" t="$BATS_TEST_TMPDIR/t"
   : >"$log"; : >"$empty"; mkdir -p "$t"
