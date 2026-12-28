@@ -208,6 +208,20 @@ _as_v013_store() {
   [ ! -e "$CFG" ]
 }
 
+@test "a purge deletes the keys and the store when the config folder itself is a link (SH-06)" {
+  lc_machine_a
+  local real="$LC_A/synced/secrets"
+  mkdir -p "$real" "${CFG%/*}"; chmod 700 "$real"; ln -s "$real" "$CFG"
+  lc_setup
+  [ -s "$real/age.key" ]
+  [ -s "$real/recovery.key" ]
+  [ -s "$real/secrets.env" ]
+  lc_uninstall_tty y
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"store purged"* ]] || { echo "$output"; return 1; }
+  [ -z "$(ls -A "$real")" ] || { ls -A "$real"; return 1; }
+}
+
 @test "LC-08: a purge must not delete a file the user put in the config folder without naming it" {
   lc_machine_a; mkdir -p "$CFG"; echo 'mine, from before the install' >"$CFG/other-tool.conf"
   lc_setup
