@@ -264,6 +264,27 @@ _group_gone() {
   _group_gone
 }
 
+@test "a signal during the sh re-fetch leaves no temp file and no process, and says nothing was changed" {
+  local log="$BATS_TEST_TMPDIR/curl.log" row sig code to
+  _tmpd
+  # Each signal to the whole group, as a terminal sends it; then TERM to the shell alone, which must not wait
+  # for the download. perl undoes the ignored INT that a background job starts with.
+  for row in "INT 130 -" "HUP 129 -" "TERM 143 -" "TERM 143"; do
+    read -r sig code to <<<"$row"; : >"$log"
+    # shellcheck disable=SC2016  # $SIG and @ARGV belong to perl
+    _bg_start AGENT_SECRETS_INSTALL_URL=https://raw.example/install.sh AGSEC_MOCK_CURL_SLEEP=300 AGSEC_MOCK_CURL_LOG="$log" \
+        TMPDIR="$T" perl -e '$SIG{INT} = "DEFAULT"; exec @ARGV' /bin/sh -c "$(cat "$REPO_ROOT/install.sh")" sh
+    _wait_for "$log" . || { _bg_reap; return 1; }
+    kill "-$sig" -- "$to$BG_PID"
+    _bg_reap
+    [ "$BG_STATUS" -eq "$code" ] || { echo "$row: exit $BG_STATUS: $output"; return 1; }
+    [ "$output" = "Canceled. Nothing was changed." ] || { echo "$row: $output"; return 1; }
+    _no_residue
+    _tmp_empty || { echo "$row"; return 1; }
+    _group_gone
+  done
+}
+
 @test "TERM in the unpack window exits 143, removes the fresh tool and says so" {
   local mark="$BATS_TEST_TMPDIR/tar.started"
   _tmpd

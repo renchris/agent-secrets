@@ -129,13 +129,28 @@ if [ -z "${AGSEC_REEXECED:-}" ] && { [ -z "${BASH_VERSION:-}" ] || shopt -qo pos
   # To a fresh temp file with -o and a time budget, read only on success and only when non-empty, so a
   # stalled server cannot hang the install and a failed transfer never reaches `exec bash -c`. No --retry:
   # a retried stall after a partial body can exit 0 with the partial text in the file.
-  _agsec_src=""
+  # A signal must not leave that file behind. curl runs in the background because a shell answers a signal
+  # only between foreground commands: a TERM to this shell alone would otherwise wait for the whole download.
+  # curl is reaped before the rm, so it cannot create the file again. Same words and codes as the main run.
+  _agsec_refetch_stop() {
+    trap '' HUP INT TERM
+    if [ -n "$!" ]; then kill "$!" 2>/dev/null; wait "$!" 2>/dev/null; fi
+    if [ -n "$_agsec_tmp" ]; then rm -f "$_agsec_tmp"; fi
+    ( printf 'Canceled. Nothing was changed.\n' >&2 ) || true
+    exit "$1"
+  }
+  _agsec_src=""; _agsec_tmp=""
+  trap '_agsec_refetch_stop 129' HUP
+  trap '_agsec_refetch_stop 130' INT
+  trap '_agsec_refetch_stop 143' TERM
   if _agsec_tmp="$(mktemp "${TMPDIR:-/tmp}/agent-secrets-install.XXXXXX")"; then
-    if curl -fsSL --connect-timeout 15 --max-time 120 "$_agsec_self_url" -o "$_agsec_tmp" && [ -s "$_agsec_tmp" ]; then
+    curl -fsSL --connect-timeout 15 --max-time 120 "$_agsec_self_url" -o "$_agsec_tmp" &
+    if wait "$!" && [ -s "$_agsec_tmp" ]; then
       _agsec_src="$(cat "$_agsec_tmp")" || _agsec_src=""
     fi
     rm -f "$_agsec_tmp"
   fi
+  trap - HUP INT TERM
   # ASCII only: this runs before any helper, so it cannot pick glyphs.
   if [ -z "$_agsec_src" ]; then
     _agsec_u="$(_agsec_show_url "$_agsec_self_url")"
