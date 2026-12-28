@@ -225,6 +225,38 @@ load test_helper
   [ ! -e "$d" ] || { echo "the stale lock was not removed"; return 1; }
 }
 
+# F2: the right to steal ends with the process that holds it. A killed stealer used to leave DIR.steal behind,
+# and no process could clear the lock after that.
+@test "a stale lock is still taken after a process was killed while it cleared it" {
+  setup_store
+  local d="$BATS_TEST_TMPDIR/x.lock" dead rc=0 start=$SECONDS holder up="$BATS_TEST_TMPDIR/up"
+  sh -c 'exit 0' & dead=$!; wait "$dead"
+  # What an older version leaves when it is killed there.
+  mkdir "$d" "$d.steal"; printf '%s\n' "$dead" >"$d/pid"
+  agsec_lock "$d" 5 || rc=$?
+  [ "$rc" -eq 0 ] || { echo "the lock was refused beside an old .steal"; return 1; }
+  [ "$(cat "$d/pid")" != "$dead" ]
+  [ ! -e "$d.steal" ]
+  agsec_unlock "$d"
+  # A record with NUL bytes, as a crash of the machine leaves it, reads the same to the waiter and the stealer.
+  mkdir "$d"; printf '%s\n' "$dead" >"$d/pid"; printf 'Fri\0\0' >"$d/started"
+  # shellcheck disable=SC2016  # expanded by the inner bash
+  run agsec_bounded 60 bash -c '. "$1/lib/common.sh"; agsec_lock "$2" 5' _ "$REPO_ROOT" "$d"
+  [ "$status" -eq 0 ] || { echo "a lock with NUL bytes in it: $status $output"; return 1; }
+  rm -rf "$d"
+  # This version: while a stealer is at work a second one keeps out, and a killed one is no obstacle.
+  mkdir "$d"; printf '%s\n' "$dead" >"$d/pid"
+  # shellcheck disable=SC2016  # the variables belong to perl
+  /usr/bin/perl -e 'use Fcntl ":flock"; open(my $h, "<", $ARGV[0]) or die; flock($h, LOCK_EX) or die;
+    open(my $u, ">", $ARGV[1]) or die; close $u; sleep 300' "$d" "$up" 3>&- & holder=$!
+  while [ ! -e "$up" ] && [ $((SECONDS - start)) -lt 60 ]; do sleep 0.1; done
+  _agsec_lock_steal "$d" "$dead" "" || rc=$?
+  [ "$rc" -eq 1 ] && [ "$(cat "$d/pid")" = "$dead" ] || { kill -KILL "$holder"; echo "two stealers at once"; return 1; }
+  kill -KILL "$holder"; wait "$holder" 2>/dev/null || true
+  rc=0; agsec_lock "$d" 5 || rc=$?
+  [ "$rc" -eq 0 ] || { echo "the lock was refused after the stealer was killed"; return 1; }
+}
+
 # Q10: a `grep` that stops at the first match (ugrep does; GNU grep with >/dev/null does not) must not
 # turn a stored NAME into "absent" under pipefail. The list is far past a pipe buffer (~360 KB).
 @test "store_has finds a NAME in a long list under pipefail with an early-exit grep" {

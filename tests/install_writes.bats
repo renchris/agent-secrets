@@ -271,11 +271,20 @@ _group_gone() {
   _tmp_empty
 }
 
+@test "install.sh and lib/common.sh clear a stale lock with the same program" {
+  local a b
+  a="$(sed -n "/_AGSEC_STEAL_PL='/,/^  unlink/p" "$REPO_ROOT/lib/common.sh" | sed "s/^.*='//;s/)'.*/)/")"
+  b="$(sed -n "/perl -e 'use Fcntl/,/^  unlink/p" "$REPO_ROOT/install.sh" | sed "s/^.*-e '//;s/)'.*/)/")"
+  [ -n "$a" ]
+  [ "$a" = "$b" ] || { diff <(printf '%s\n' "$a") <(printf '%s\n' "$b"); return 1; }
+}
+
 @test "a lock left by a dead pid is reclaimed, and no lock is left after the run" {
   _vars; _prep
   local dead
   ( exit 0 ) & dead=$!; wait "$dead" || true
   mkdir -p "$STATE/install.lock"; printf '%s\n' "$dead" >"$STATE/install.lock/pid"
+  mkdir "$STATE/install.lock.steal"          # an older installer was killed while it cleared that lock (F2)
   _install
   [ "$status" -eq 0 ]
   [[ "$output" != *"Another agent-secrets install is running"* ]] || return 1

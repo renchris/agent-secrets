@@ -807,15 +807,24 @@ main() {
   # under its sibling; setup's key mint races the same way. So the rest of the run, setup included,
   # holds a lock dir (mkdir is the atomic step). Inline, because lib/common.sh's agsec_lock is not
   # unpacked yet; the steal follows its rules: a dead pid is reclaimed at once, a lock whose pid stays
-  # unreadable for 5 s lost its owner between the mkdir and the pid write, and the .steal mutex stops a
-  # second waiter from removing the lock the first waiter just took. Time is wall clock (SECONDS).
+  # unreadable for 5 s lost its owner between the mkdir and the pid write, and a kernel lock on the dir stops
+  # a second waiter from removing the lock the first waiter just took (the program is lib/common.sh's
+  # _AGSEC_STEAL_PL, word for word). Time is wall clock (SECONDS).
   # The lock is released through the cleanup string, never a second trap.
   local lock="$STATE_DIR/install.lock" holder="" no_pid_since="" said=0 deadline=$((SECONDS + 61))
   _install_lock_steal() {  # SEEN_PID
-    mkdir "$lock.steal" 2>/dev/null || return 1
-    if [ "$(cat "$lock/pid" 2>/dev/null)" = "$1" ]; then rm -f "$lock/pid"; rmdir "$lock" 2>/dev/null || true; fi
-    rmdir "$lock.steal" 2>/dev/null || true
-    return 0
+    rmdir "$lock.steal" 2>/dev/null || true   # left by an older installer that was killed here
+    # shellcheck disable=SC2016  # the variables belong to perl
+    /usr/bin/perl -e 'use Fcntl ":flock"; my ($d, @want) = @ARGV;
+  open(my $h, "<", $d) or exit(-e $d ? 1 : 0);
+  flock($h, LOCK_EX | LOCK_NB) or exit 1;
+  my @mine = stat $h; my @now = stat $d;
+  exit 0 unless @now && $mine[0] == $now[0] && $mine[1] == $now[1];
+  for my $f ("pid", "started") {
+    my $v = ""; if (open(my $r, "<", "$d/$f")) { local $/; $v = <$r>; $v = "" unless defined $v; $v =~ tr/\0//d; $v =~ s/\n+\z//; }
+    exit 0 unless $v eq shift @want;
+  }
+  unlink "$d/pid", "$d/started"; exit(rmdir($d) ? 0 : 1)' "$lock" "$1" "" 2>/dev/null
   }
   while :; do
     mkdir -p "$STATE_DIR" || _die "Couldn't create $STATE_DIR."
