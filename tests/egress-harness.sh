@@ -23,8 +23,13 @@ REPO_ROOT="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 allow="$1"; mode="$2"; shift 2
 proxy_pid=""; up_pid=""; tmp="$(mktemp -d)"
 cleanup() {
-  [ -n "$up_pid" ] && kill "$up_pid" 2>/dev/null
-  if [ -n "$proxy_pid" ]; then pkill -P "$proxy_pid" 2>/dev/null; kill "$proxy_pid" 2>/dev/null; fi
+  # Reaped in here: the bash 3.2 of macOS otherwise prints "Terminated: 15" and the whole command of each one
+  # on stderr, behind the probe's result, where a test that compares the whole output reads it.
+  {
+    [ -n "$up_pid" ] && kill "$up_pid"
+    if [ -n "$proxy_pid" ]; then pkill -P "$proxy_pid"; kill "$proxy_pid"; fi
+    wait $up_pid $proxy_pid
+  } 2>/dev/null
   rm -rf "$tmp"
 }
 trap cleanup EXIT

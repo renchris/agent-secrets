@@ -265,7 +265,10 @@ _as_v013_store() {
   # The user's own link, there before either install, must still come back.
   rm "$LC_A/bin/cursor-agent"; mkdir "$LC_A/mine"; echo x >"$LC_A/mine/cursor"; ln -s "$LC_A/mine/cursor" "$LC_A/bin/cursor-agent"
   lc_setup
-  [ "$(readlink "$LC_A/.local/state/agent-secrets/wrapper-claude-agent.bak")" = "$inst/bin/claude-agent" ]
+  # setup links to its real folder, and a Mac's TMPDIR is reached through the link /var.
+  local bak want; bak="$(readlink "$LC_A/.local/state/agent-secrets/wrapper-claude-agent.bak")"
+  want="$(cd -P "$inst/bin" && pwd -P)/claude-agent"
+  [ "$bak" = "$want" ] || { echo "backup leads to: $bak, not: $want"; return 1; }
   run lc_bin uninstall --dry-run
   [[ "$output" == *"(dry-run) not restored: $LC_A/bin/claude-agent"* ]] || { echo "$output"; return 1; }
   run lc_bin uninstall </dev/null

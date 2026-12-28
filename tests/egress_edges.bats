@@ -166,13 +166,13 @@ _probe() {
 @test "redirect: a plain-HTTP hop to an unlisted host is refused by the proxy (403)" {
   _probe '127.0.0.1:UPPORT' curl -sS -o /dev/null -w '%{http_code}' -L 'http://127.0.0.1:UPPORT/r?http://localhost:UPPORT/final'
   [ "$status" -eq 0 ]
-  [ "$output" = 403 ]
+  [ "$output" = 403 ] || { echo "got: $output"; return 1; }
 }
 
 @test "redirect: a hop to the allowlisted host on an unlisted port is refused (403)" {
   _probe '127.0.0.1:UPPORT' curl -sS -o /dev/null -w '%{http_code}' -L 'http://127.0.0.1:UPPORT/r?http://127.0.0.1:1/final'
   [ "$status" -eq 0 ]
-  [ "$output" = 403 ]
+  [ "$output" = 403 ] || { echo "got: $output"; return 1; }
 }
 
 @test "redirect: an HTTPS hop to an unlisted host fails at CONNECT (403), before any TLS" {
@@ -184,7 +184,7 @@ _probe() {
 @test "redirect: a hop that stays on the allowlisted host:port is followed (control)" {
   _probe '127.0.0.1:UPPORT' curl -sS -w ' %{http_code}' -L 'http://127.0.0.1:UPPORT/r?http://127.0.0.1:UPPORT/final'
   [ "$status" -eq 0 ]
-  [ "$output" = "upstream-ok /final 200" ]
+  [ "$output" = "upstream-ok /final 200" ] || { echo "got: $output"; return 1; }
 }
 
 @test "redirect: end to end, a run child following a redirect off the allowlist is refused" {
