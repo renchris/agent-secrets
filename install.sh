@@ -235,7 +235,7 @@ main() {
   # It is empty on `main` (unreleased): the default production URL then REFUSES to install (a same-origin
   # .sha256 is no defense against a swapped asset); only a dev/mirror (AGENT_SECRETS_BASE_URL) falls back
   # to the sibling .sha256 for transport integrity. See the SHA-256 gate below.
-  local EXPECTED_SHA256=""
+  local EXPECTED_SHA256="9164c09df6f5f9999ca80eb1b7b11f34ad16c70f76323119c917b964c887da48"
 
   local HOME_DIR="${AGENT_SECRETS_HOME:-$HOME}"
   local INSTALL_DIR="$HOME_DIR/.agent-secrets"
