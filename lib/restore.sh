@@ -107,8 +107,8 @@ _restore_prove_other() {  # OTHERS
   ui_say "This store is also encrypted to another key. It should be your"
   ui_say "RECOVERY key, but a backup someone changed could name theirs."
   ui_say "It is kept only if it matches the recovery key you saved."
-  ui_say "(Was the key you just pasted your recovery key? Then the other one is"
-  ui_say "your old Mac's: press Enter to leave it out.)"
+  ui_say "(Was the key you just pasted your recovery key? Then the other one should"
+  ui_say "be your old Mac's: press Enter twice to leave it out.)"
   _restore_read_paste "Paste your saved RECOVERY key, then press Enter (Enter alone = leave the other key out):" skip <"$src"
   # Asked twice: an Enter that belonged to the first paste can arrive late, and must not drop a recovery key.
   [ -n "${key//[[:space:]]/}" ] \
@@ -147,20 +147,24 @@ _restore_say_left_out() {  # OTHERS WHY
 # Re-encrypt the live store to exactly RECIPIENTS, opened with the restored key alone; the caller holds the
 # store lock. No plaintext file, and nothing replaces the store until the new copy has been checked: the
 # recipients asked for, ciphertext for every entry, and the same contents. rc 1 = the store is unchanged.
+# An entry with no value, or a bare comment mark, stays as it is in a sops file and hides nothing, so it is taken
+# out of the copy the ciphertext check reads: it must not make a store impossible to restore.
 _restore_reencrypt() {  # RECIPIENTS (comma-separated)
-  local store kf tmp names d0
+  local store kf tmp chk names d0
   store="$(agsec_store_file)"; kf="$(agsec_age_key_file)"
   d0="$(_restore_digest "$kf" "$store")" && [ -n "$d0" ] || return 1
   names="$(set -o pipefail; store_decrypt_with "$kf" "$store" 2>/dev/null \
-    | LC_ALL=C sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1=/p')" || return 1
+    | LC_ALL=C sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=..*/\1=/p')" || return 1
   tmp="$(agsec_tmp_sibling "$store")" || return 1
+  chk="$(agsec_tmp_sibling "$store")" || { rm -f "$tmp"; return 1; }
   if ( set -o pipefail; store_decrypt_with "$kf" "$store" 2>/dev/null | _store_reencrypt "$1" "$tmp" 2>/dev/null ) \
      && [ "$(LC_ALL=C sed -n 's/^sops_age__list_[0-9]*__map_recipient=//p' "$tmp" | LC_ALL=C sort)" \
           = "$(printf '%s\n' "$1" | tr ',' '\n' | LC_ALL=C sort)" ] \
-     && _store_assert_ciphertext <(printf '%s\n' "$names") "$tmp" \
+     && LC_ALL=C sed -e '/^[A-Za-z_][A-Za-z0-9_]*=$/d' -e '/^#$/d' "$tmp" >"$chk" \
+     && _store_assert_ciphertext <(printf '%s\n' "$names") "$chk" \
      && [ "$(_restore_digest "$kf" "$tmp")" = "$d0" ] \
-     && agsec_commit "$tmp" "$store" 600; then return 0; fi
-  rm -f "$tmp"
+     && rm -f "$chk" && agsec_commit "$tmp" "$store" 600; then return 0; fi
+  rm -f "$tmp" "$chk"
   return 1
 }
 _restore_digest() {  # KEYFILE STORE — sha256 of the plaintext, or rc 1
@@ -174,7 +178,7 @@ _restore_digest() {  # KEYFILE STORE — sha256 of the plaintext, or rc 1
 # person proved is theirs (_restore_prove_other). Without that proof there is none, and the store is
 # re-encrypted to the restored key alone; store_init then rewrites .sops.yaml to match.
 _restore_repair_pubkeys() {
-  local cfg pub rec mine others lock keep="" why=""
+  local cfg pub rec mine others lock named foreign keep="" why=""
   cfg="$(agsec_config_dir)"; pub="$(agsec_age_pub_file)"; rec="$cfg/recovery.pub"
   mine="$(age-keygen -y "$(agsec_age_key_file)" 2>/dev/null)" && [ -n "$mine" ] \
     || { agsec_warn "restore: cannot derive the public key from the restored key"; return 1; }
@@ -186,13 +190,15 @@ _restore_repair_pubkeys() {
   # age.key. The other order left the restored age.pub beside this Mac's unrelated recovery.pub, and the
   # next add dropped the backup's recovery recipient.
   lock="$(_store_lock_dir)"; _store_lock "agent-secrets setup --restore"
-  # Any other key named, of whatever kind, means a rewrite, also when it is kept: the paste proves the key is
-  # the person's, not that the copy's own entry for it opens, and another restore may have run meanwhile.
-  if [ -n "$others" ] || [ "$(store_foreign_key_groups)" -gt 0 ]; then
+  # Anything but one entry, the restored key's, means a rewrite: a key of another kind, a second entry under the
+  # same name, and also a key that is kept. The paste proves that key is the person's, not that the copy's own
+  # entry for it opens, and another restore may have run meanwhile.
+  named="$(store_recorded_recipients | LC_ALL=C sort)"; foreign="$(store_foreign_key_groups)"
+  if [ -n "$others" ] || [ "$named" != "$mine" ] || [ "$foreign" -gt 0 ]; then
     _restore_reencrypt "$mine${keep:+,$keep}" \
       || { agsec_unlock "$lock"; agsec_warn "restore: could not re-encrypt the store to your own keys only; the store is unchanged"; return 1; }
     if [ -n "$others" ] && [ -z "$keep" ]; then _restore_say_left_out "$others" "$why"
-    elif [ "$others" != "$keep" ] || [ -z "$others" ]; then
+    elif [ "$foreign" -gt 0 ] || [ "$named" != "$(printf '%s\n' "$mine" ${keep:+"$keep"} | LC_ALL=C sort)" ]; then
       agsec_warn "the restored store was also encrypted to keys that are not proven yours; they were left out"
     fi
   fi
@@ -207,7 +213,7 @@ _restore_repair_pubkeys() {
   # is one), so the unfinished-restore marker that makes every add refuse goes now, under the lock.
   rm -f "$cfg/.restore-pending"
   agsec_unlock "$lock"
-  recovery_set_aside_stray "$others"
+  recovery_set_aside_stray
   store_init >/dev/null
 }
 

@@ -660,8 +660,35 @@ _forged_store() {  # → $old/age.key (victim), $atk/attacker.key, store at $cfg
   run env AGSEC_CONFIRM_SRC="$BATS_TEST_TMPDIR/no-terminal" bash -c "$(declare -f _restore_cli); _restore_cli <'$old/age.key'"
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   cmp -s "$cfg/recovery.key.unused" "$old/recovery.key"
-  [[ "$output" == *"Keep it: it still opens older copies"* ]] || { echo "$output"; return 1; }
+  [[ "$output" == *"Keep it unless you know"* ]] || { echo "$output"; return 1; }
   [[ "$output" != *"delete it once you are sure"* ]] || return 1
+}
+
+@test "restore still works on a store with an empty entry and a bare comment, and keeps both" {
+  local old k1 r1 cfg="$AGENT_SECRETS_HOME/.config/secrets"
+  _old_mac_store
+  mkdir -p "$cfg"
+  printf 'AWS_BACKUP_ACCESS_KEY_ID=canary-old\nEMPTY=\n#\nOLD_SECRET=fake-old-value\n' >"$old/plain"
+  sops --config /dev/null -e --input-type dotenv --output-type dotenv --age "$k1,$r1" "$old/plain" >"$cfg/secrets.env"
+  run env AGSEC_CONFIRM_SRC="$BATS_TEST_TMPDIR/no-terminal" bash -c "$(declare -f _restore_cli); _restore_cli <'$old/age.key'"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  _restored_to "$k1"
+  [ "$(_opens "$old/age.key")" = "$(cat "$old/plain")" ]
+  [ -z "$(find "$cfg" -name '.secrets.env.*')" ]
+}
+
+@test "restore takes a second entry under the restored key's own name off the store" {
+  local old atk apub cfg="$AGENT_SECRETS_HOME/.config/secrets" v
+  _forged_store
+  v="$(age-keygen -y "$old/age.key")"
+  sed "s/^\(sops_age__list_[0-9]*__map_recipient=\)$apub\$/\1$v/" "$cfg/secrets.env" >"$BATS_TEST_TMPDIR/dup.env"
+  cp "$BATS_TEST_TMPDIR/dup.env" "$cfg/secrets.env"
+  [ -n "$(_opens "$atk/attacker.key")" ]
+  run bash -c "$(declare -f _restore_cli); _restore_cli <'$old/age.key'"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"left out"* ]] || { echo "$output"; return 1; }
+  _restored_to "$v"
+  [ -z "$(_opens "$atk/attacker.key")" ]
 }
 
 # The recipient text proves nothing about the entry beside it: here the copy names the real recovery key, but the

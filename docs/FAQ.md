@@ -19,7 +19,7 @@ If the store is also encrypted to a second key, restore asks you to paste the **
 and keeps the second key only if it matches. Anyone who can change your backup could have put their own
 key there. If you press Enter twice, paste something else, or run it with no terminal, that key is left out and
 the store is encrypted to the key you restored with alone. If you restored with the recovery key itself,
-just press Enter: the second key is your old Mac's. To keep a recovery key that was left out, copy the
+just press Enter twice: the second key should be your old Mac's. To keep a recovery key that was left out, copy the
 backup into place again before you add anything, run the restore in a terminal, and paste it.
 `agent-secrets doctor` shows a "recovery key" line while the store has none.
 

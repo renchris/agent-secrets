@@ -152,9 +152,9 @@ _recovery_restore_traps() {  # SAVED
 # leftover of a key pair that a restore replaced (a headless install keeps its unsaved recovery key on
 # disk, and `setup --restore` then puts the saved keys back). Left in place, doctor and setup keep asking
 # the human to save a key that protects nothing. Move it aside, never delete it (a private key), and say
-# where. LEFT_OUT lists the recipients the restore just took off the store: a recovery.key that is one of them
-# still opens every older copy, so its message never says to delete it. rc 0 always; a key that IS a store recipient, or one we cannot read, stays where it is.
-recovery_set_aside_stray() {  # [LEFT_OUT]
+# where. It may be a key the restore just left out, which still opens every older copy, so the message never says
+# to delete it. rc 0 always; a key that IS a store recipient, or one we cannot read, stays where it is.
+recovery_set_aside_stray() {
   local rec pub dest recips
   rec="$(agsec_config_dir)/recovery.key"
   [ -s "$rec" ] || return 0
@@ -168,10 +168,6 @@ recovery_set_aside_stray() {  # [LEFT_OUT]
   fi
   dest="$rec.unused"; [ -e "$dest" ] && dest="$rec.unused.$(date +%Y%m%d%H%M%S)"
   mv -f "$rec" "$dest" || { agsec_warn "could not move the unused $rec aside"; return 0; }
-  case $'\n'"${1:-}"$'\n' in *$'\n'"$pub"$'\n'*)
-    agsec_warn "the recovery.key on disk is a key this restore left out; moved it to $dest. Keep it: it still opens older copies of this store, and it is the key to paste if you restore one again."
-    return 0 ;;
-  esac
-  agsec_warn "the recovery.key on disk belonged to the keys this restore replaced and opens nothing in your store; moved it to $dest — delete it once you are sure"
+  agsec_warn "the recovery.key on disk opens nothing in your restored store; moved it to $dest. Keep it unless you know that no backup or older copy of a store needs it: if you restore one again, it is the key to paste."
   return 0
 }
