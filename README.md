@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/renchris/agent-secrets/actions/workflows/ci.yml/badge.svg)](https://github.com/renchris/agent-secrets/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-d4af37?style=flat-square)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.1.5-58a6ff?style=flat-square)](VERSION)
+[![Version](https://img.shields.io/badge/version-0.1.6-58a6ff?style=flat-square)](VERSION)
 [![Tests](https://img.shields.io/badge/bats-passing-3fb950?style=flat-square)](tests)
 [![Security](https://img.shields.io/badge/values-names--only-3fb950?style=flat-square)](SECURITY.md)
 [![Crypto](https://img.shields.io/badge/crypto-sops%20%2B%20age-d4af37?style=flat-square)](https://github.com/getsops/sops)
@@ -55,7 +55,7 @@ questions; the installer chains straight into the setup wizard, which mints your
 first secret, and wires your tools:
 
 ```sh
-f="$(mktemp "${TMPDIR:-/tmp}/agent-secrets-install.XXXXXX")" && curl -fsSL https://raw.githubusercontent.com/renchris/agent-secrets/v0.1.5/install.sh -o "$f" && bash "$f"
+f="$(mktemp "${TMPDIR:-/tmp}/agent-secrets-install.XXXXXX")" && curl -fsSL https://raw.githubusercontent.com/renchris/agent-secrets/v0.1.6/install.sh -o "$f" && bash "$f"
 ```
 
 <details>
@@ -125,7 +125,7 @@ touching your store.
 **Prefer to read it first?** A co-equal path:
 
 ```sh
-curl -fsSLO …/v0.1.5/install.sh
+curl -fsSLO …/v0.1.6/install.sh
 less install.sh     # read every line
 bash install.sh
 ```

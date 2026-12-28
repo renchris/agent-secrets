@@ -42,7 +42,7 @@ If `agent-secrets` is not on this machine (`command -v agent-secrets` fails and 
 is absent), **install it yourself** — one command, no human step, safe inside your session:
 
 ```sh
-f="$(mktemp "${TMPDIR:-/tmp}/agent-secrets-install.XXXXXX")" && curl -fsSL https://raw.githubusercontent.com/renchris/agent-secrets/v0.1.5/install.sh -o "$f" && bash "$f"
+f="$(mktemp "${TMPDIR:-/tmp}/agent-secrets-install.XXXXXX")" && curl -fsSL https://raw.githubusercontent.com/renchris/agent-secrets/v0.1.6/install.sh -o "$f" && bash "$f"
 ```
 
 The script stays at `"$f"`, a fresh private file, so parallel sessions never share a path. Inside a
