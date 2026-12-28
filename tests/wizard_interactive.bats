@@ -305,7 +305,10 @@ set fh [open $env(SAVED_KEY) r]; set content [read -nonewline $fh]; close $fh
 spawn bash --norc --noprofile -c {cd "$REPO_ROOT"; ( . lib/common.sh; . lib/ui.sh; . lib/keychain.sh; . lib/store.sh; . lib/restore.sh; restore_flow ); echo "RC=$?"}
 # A terminal paste sends CR line ends; the tty's ICRNL turns them into newlines for the reader.
 expect "then press Enter" { sleep 1; send -- "[string map [list "\n" "\r"] $content]\r" }
-expect "RC=" { }
+expect {
+  "leave the other key out" { sleep 1; send "\r"; exp_continue }
+  "RC=" { }
+}
 expect eof { }
 catch wait result
 if {[llength $result] > 4} { puts "\nDRIVE-KILLED $result"; exit 92 }
@@ -329,7 +332,10 @@ after ${2:-900000} { puts "\nDESYNC-TIMEOUT"; exit 90 }
 set fh [open \$env(PASTE) r]; set content [read \$fh]; close \$fh
 spawn bash --norc --noprofile -c {cd "\$REPO_ROOT"; ( . lib/common.sh; . lib/ui.sh; . lib/keychain.sh; . lib/store.sh; . lib/restore.sh; restore_flow ); echo "RC=\$?"; IFS= read -r -t 2 x; echo "LEFTOVER=\${#x}"}
 expect "then press Enter" { sleep 1; send -- [string map [list "\n" "\r"] \$content] }
-expect "LEFTOVER=" { }
+expect {
+  "leave the other key out" { sleep 1; send "\r"; exp_continue }
+  "LEFTOVER=" { }
+}
 expect eof { }
 catch wait result
 if {[llength \$result] > 4} { puts "\nDRIVE-KILLED \$result"; exit 92 }
@@ -361,6 +367,42 @@ EXP
   [[ "$output" == *"RC=0"* ]] || { echo "$output"; return 1; }
   [[ "$output" == *"LEFTOVER=0"* ]] || return 1
   [[ "$output" != *"AGE-SECRET-KEY-PQ-1"* ]] || return 1
+}
+
+# The second question, on a real terminal: the first paste's closing Enter comes late (while sops still runs) and
+# must not answer it; then a whole key file, whose comment line is over 1024 bytes, is pasted and stays hidden.
+@test "restore asks for the recovery key on the terminal: a late Enter does not answer it, and a pasted key file is kept, unechoed" {
+  command -v expect >/dev/null 2>&1 || skip "expect not available"
+  setup_store
+  local cfg k r real; cfg="$(agsec_config_dir)"
+  age-keygen -pq -o "$BATS_TEST_TMPDIR/recovery.key" 2>/dev/null
+  k="$(cat "$cfg/age.pub")"; r="$(age-keygen -y "$BATS_TEST_TMPDIR/recovery.key")"
+  printf 'AWS_BACKUP_ACCESS_KEY_ID=canary\n' >"$BATS_TEST_TMPDIR/plain"
+  sops --config /dev/null -e --input-type dotenv --output-type dotenv --age "$k,$r" "$BATS_TEST_TMPDIR/plain" >"$cfg/secrets.env"
+  cp "$cfg/age.key" "$BATS_TEST_TMPDIR/first"; rm -f "$cfg/age.key" "$cfg/recovery.pub"
+  real="$(command -v sops)"; mkdir -p "$BATS_TEST_TMPDIR/slow"
+  printf '#!/bin/bash\n[ -e "%s/slept" ] || { : >"%s/slept"; sleep 4; }\nexec "%s" "$@"\n' "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR" "$real" >"$BATS_TEST_TMPDIR/slow/sops"
+  chmod +x "$BATS_TEST_TMPDIR/slow/sops"
+  cat >"$AGENT_SECRETS_HOME/second.exp" <<'EXP'
+set timeout -1
+after 900000 { puts "\nDESYNC-TIMEOUT"; exit 90 }
+set fh [open $env(FIRST) r]; set first [read $fh]; close $fh
+set fh [open $env(SECOND) r]; set second [read $fh]; close $fh
+spawn env -u CLAUDECODE -u CLAUDE_CODE -u CURSOR_AGENT -u CURSOR_TRACE_ID -u TERM_PROGRAM -u AGENT_SECRETS_NONINTERACTIVE PATH=$env(SLOW):$env(PATH) bash --norc --noprofile -c {cd "$REPO_ROOT"; ( . lib/common.sh; . lib/ui.sh; . lib/keychain.sh; . lib/store.sh; . lib/restore.sh; restore_flow ); echo "RC=$?"; IFS= read -r -t 2 x; echo "LEFTOVER=${#x}"}
+expect "then press Enter" { sleep 1; send -- [string map [list "\n" "\r"] $first]; sleep 2; send "\r" }
+expect "leave the other key out" { sleep 1; send -- [string map [list "\n" "\r"] $second] }
+expect "LEFTOVER=" { }
+expect eof { }
+catch wait result
+if {[llength $result] > 4} { puts "\nDRIVE-KILLED $result"; exit 92 }
+exit [lindex $result 3]
+EXP
+  run env FIRST="$BATS_TEST_TMPDIR/first" SECOND="$BATS_TEST_TMPDIR/recovery.key" SLOW="$BATS_TEST_TMPDIR/slow" expect "$AGENT_SECRETS_HOME/second.exp"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"RC=0"* ]] || { echo "$output"; return 1; }
+  [[ "$output" == *"LEFTOVER=0"* ]] || return 1
+  [[ "$output" != *"AGE-SECRET-KEY-PQ-1"* ]] || return 1
+  [ "$(cat "$cfg/recovery.pub")" = "$r" ] || { echo "$output"; return 1; }
 }
 
 @test "a paste with no private key ends at Enter instead of waiting forever" {
@@ -410,7 +452,10 @@ after 900000 { puts "\nDESYNC-TIMEOUT"; exit 90 }
 set fh [open $env(PASTE) r]; set content [read $fh]; close $fh
 spawn bash --norc --noprofile -c {cd "$REPO_ROOT"; ( . lib/common.sh; . lib/ui.sh; . lib/keychain.sh; . lib/store.sh; . lib/restore.sh; restore_flow ); echo "RC=$?"; IFS= read -r -t 2 x; echo "LEFTOVER=${#x}"}
 expect "then press Enter" { sleep 1; send "\r"; sleep 2; send -- [string map [list "\n" "\r"] $content] }
-expect "LEFTOVER=" { }
+expect {
+  "leave the other key out" { sleep 1; send "\r"; exp_continue }
+  "LEFTOVER=" { }
+}
 expect eof { }
 catch wait result
 if {[llength $result] > 4} { puts "\nDRIVE-KILLED $result"; exit 92 }
@@ -442,7 +487,10 @@ expect "Stopped" { send "fg\r" }
 set timeout -1
 sleep 2
 send -- [string map [list "\n" "\r"] $content]
-expect "RC=" { }
+expect {
+  "leave the other key out" { sleep 1; send "\r"; exp_continue }
+  "RC=" { }
+}
 expect "READY>" { send "exit\r" }
 expect eof { }
 catch wait result

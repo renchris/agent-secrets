@@ -41,83 +41,169 @@ _restore_pick_key() {  # KEYFILE
   return "$rc"
 }
 
-# 0 iff a human at a real terminal, shown PUBKEY, says it is the recovery key they saved. Never in an agent
-# session or a non-interactive run, and never from STDIN (it may hold the pasted key): the answer comes from
-# ${AGSEC_CONFIRM_SRC:-/dev/tty}, which must be a terminal (agsec_src_is_tty; the bats seam as elsewhere).
-_restore_confirm_recipient() {  # PUBKEY [former-primary]
-  local src="${AGSEC_CONFIRM_SRC:-/dev/tty}" ans=""
-  agsec_in_agent_session && return 1
-  agsec_noninteractive_requested && return 1
-  agsec_src_is_tty "$src" || return 1
-  ui_say "The restored store is also encrypted to this public key:"
-  ui_say "  $1"
-  if [ "${2:-}" = former-primary ]; then
-    ui_say "The store lists it first, so it should be the primary key of the Mac the store came from. Keep it only if you recognise it (that Mac's age.pub shows the same text). Every later add and backup encrypts to it."
-    printf 'Keep encrypting to it? [y/N] ' >&2
-  else
-    ui_say "Keep it only if it is the recovery key you saved: its key file's '# public key:' line shows the same text. Every later add and backup encrypts to it."
-    printf 'Keep it as your recovery key? [y/N] ' >&2
+# Read a hidden paste of key material from the terminal on STDIN into the CALLER's `key`. With `skip`, Enter
+# alone ends the read with nothing. (A plain file on STDIN, the suite's seam, is read the same way.)
+# The read is NON-canonical, line by line. A canonical read cannot take a post-quantum key file: its "# public key:"
+# comment line is 1973 bytes, and macOS discards everything past MAX_CANON (1024) on a line — the identity
+# and Ctrl-D included — so the read hung. ISIG stays on, so Ctrl-C still interrupts.
+_restore_read_paste() {  # PROMPT [skip]
+  local line _stty; _stty="$(stty -g 2>/dev/null || true)"
+  # A signal mid-paste must not leave the terminal without echo. The handlers live in this function so
+  # they see the local _stty; EXIT is not trapped because setup.sh owns that trap.
+  trap '[ -n "$_stty" ] && stty "$_stty" 2>/dev/null; printf "\n" >&2; exit 130' INT
+  trap '[ -n "$_stty" ] && stty "$_stty" 2>/dev/null; printf "\n" >&2; exit 143' TERM
+  trap '[ -n "$_stty" ] && stty "$_stty" 2>/dev/null; printf "\n" >&2; exit 129' HUP
+  trap '[ -n "$_stty" ] && stty "$_stty" 2>/dev/null; printf "\n" >&2; exit 131' QUIT
+  trap '' TSTP    # Ctrl-Z ignored: after a stop and `fg` the terminal echoes again, and the key would show
+  if [ "${2:-}" = skip ] && [ -t 0 ]; then
+    # Drop what is still queued from the paste before this one: its closing Enter, pressed late, would
+    # otherwise answer this prompt with "nothing".
+    stty -echo -icanon min 0 time 3 2>/dev/null || true
+    while IFS= read -r line || [ -n "$line" ]; do :; done
   fi
-  IFS= read -r ans <"$src" 2>/dev/null || ans=""
-  case "$ans" in [Yy] | [Yy][Ee][Ss]) return 0 ;; esac
-  return 1
+  stty -echo -icanon min 1 time 0 2>/dev/null || true
+  # Suspend characters off too (restored with the rest from $_stty): a parent that runs setup as a child
+  # (the installer) does not ignore Ctrl-Z, and a stopped job resumes with echo on.
+  stty susp undef 2>/dev/null || true; stty dsusp undef 2>/dev/null || true
+  # Prompt after echo is off and the handlers are set, so nothing typed at the prompt is shown.
+  ui_say "$1"
+  key=""
+  # The read ends at a line holding a whole identity, or at an empty line once something was pasted (a
+  # paste that held no key would otherwise never end). An Enter pressed BEFORE the paste is ignored, unless
+  # the caller takes it as an answer (skip): ending the read there handed the paste that followed to the
+  # shell, with echo back on.
+  local _whole='AGE-SECRET-KEY-(PQ-)?1[0-9A-Z]{50,}'
+  while IFS= read -r line; do
+    key="$key$line"$'\n'
+    [[ $line =~ $_whole ]] && break
+    if [ -z "${line//[[:space:]]/}" ] && { [ "${2:-}" = skip ] || [ -n "${key//[[:space:]]/}" ]; }; then break; fi
+  done
+  # Then take in whatever the paste still holds (a leading blank line, more key-file lines, a second
+  # key, the closing Enter) until it has been quiet for 0.3 s. Left queued, the shell that runs after
+  # setup would echo it, run it as a command and write it to its history.
+  stty -icanon min 0 time 3 2>/dev/null || true
+  while IFS= read -r line || [ -n "$line" ]; do key="$key$line"$'\n'; done
+  unset line
+  [ -n "$_stty" ] && stty "$_stty" 2>/dev/null || true
+  trap - INT TERM HUP QUIT TSTP
+  printf '\n' >&2
 }
 
-# After a VERIFIED restore, make the public keys match the store (R§4.8). The installer runs setup, which
+# Which of OTHERS (the store's recipients besides the restored key, one per line) to go on encrypting to: only
+# the one whose PRIVATE key the person pastes, which is the recovery key they saved. The store's list proves
+# nothing: sops does not authenticate it, and whoever can write the copy being restored (the backup repo)
+# needs only public keys to put their own on it (SH-04). recovery.pub is no proof either, because it travels
+# with that same copy. Sets the CALLER's `keep` (empty = none) and `why` (why none).
+# Never asked in an agent session or a non-interactive run, and never from STDIN (it may hold the pasted
+# key): the paste comes from ${AGSEC_CONFIRM_SRC:-/dev/tty}, which must be a terminal (agsec_src_is_tty; the
+# bats seam as elsewhere). The pasted key stays in this shell and a pipe: no argv, output or file.
+_restore_prove_other() {  # OTHERS [former-primary]
+  local src="${AGSEC_CONFIRM_SRC:-/dev/tty}" key="" id pub
+  keep=""
+  if agsec_in_agent_session || agsec_noninteractive_requested || ! agsec_src_is_tty "$src"; then
+    why="there was no terminal to ask you for your recovery key"; return 0
+  fi
+  ui_say ""
+  if [ "${2:-}" = former-primary ]; then
+    ui_say "This store is also encrypted to another key."
+    ui_say "It looks like you restored with your RECOVERY key, so the other one"
+    ui_say "should be your old Mac's. Press Enter to leave it out."
+  else
+    ui_say "This store is also encrypted to another key. It should be your"
+    ui_say "RECOVERY key, but a backup someone changed could name theirs."
+    ui_say "It is kept only if it matches the recovery key you saved."
+  fi
+  _restore_read_paste "Paste your saved RECOVERY key, then press Enter (Enter alone = leave the other key out):" skip <"$src"
+  why="no recovery key was pasted"
+  [ -z "${key//[[:space:]]/}" ] || why="the key you pasted does not match it"
+  while IFS= read -r id; do
+    [ -n "$id" ] || continue
+    pub="$(printf '%s\n' "$id" | age-keygen -y 2>/dev/null | tr -d '[:space:]')" || pub=""
+    [ -n "$pub" ] || continue
+    case $'\n'"$1"$'\n' in *$'\n'"$pub"$'\n'*) keep="$pub"; break ;; esac
+  done < <(printf '%s' "$key" | _restore_identities)
+  unset key id
+  return 0
+}
+
+# Say that OTHERS were left out, why, and what to do next.
+_restore_say_left_out() {  # OTHERS WHY [former-primary]
+  local k; k="$(printf '%s\n' "$1" | head -n 1 | LC_ALL=C tr -cd 'a-z0-9')"   # the copy's own text: no escapes
+  [ "${#k}" -le 40 ] || k="$(printf '%.20s' "$k")…${k:$((${#k} - 8))}"
+  [ "$(printf '%s\n' "$1" | grep -c .)" -le 1 ] || k="$k and others"
+  agsec_warn "the restored store was also encrypted to another key ($k), and $2. That key was left out: the store is now encrypted only to the key you restored with."
+  if [ "${3:-}" = former-primary ]; then
+    ui_say "  It should be your old Mac's key, and it still opens older copies of this store."
+    ui_say "  If that Mac is lost or stolen, rotate the secrets that matter at their provider."
+    ui_say "  The key you restored with is now this Mac's only key: keep your saved copy of it."
+    return 0
+  fi
+  ui_say "  This store now has no recovery key. To keep yours, before you add anything:"
+  ui_say "  copy your backup into place again, run agent-secrets setup --restore in a"
+  ui_say "  terminal, and paste your recovery key when it asks."
+  case "$2" in *"not match"*)
+    ui_say "  If you pasted the right key, someone may have changed the backup: check who can write to it." ;;
+  esac
+}
+
+# Re-encrypt the live store to exactly RECIPIENTS, opened with the restored key alone; the caller holds the
+# store lock. No plaintext file, and nothing replaces the store until the new copy has been checked: the
+# recipients asked for, ciphertext for every entry, and the same contents. rc 1 = the store is unchanged.
+_restore_reencrypt() {  # RECIPIENTS (comma-separated)
+  local store kf tmp names d0
+  store="$(agsec_store_file)"; kf="$(agsec_age_key_file)"
+  d0="$(_restore_digest "$kf" "$store")" && [ -n "$d0" ] || return 1
+  names="$(set -o pipefail; store_decrypt_with "$kf" "$store" 2>/dev/null \
+    | LC_ALL=C sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1=/p')" || return 1
+  tmp="$(agsec_tmp_sibling "$store")" || return 1
+  if ( set -o pipefail; store_decrypt_with "$kf" "$store" 2>/dev/null | _store_reencrypt "$1" "$tmp" 2>/dev/null ) \
+     && [ "$(LC_ALL=C sed -n 's/^sops_age__list_[0-9]*__map_recipient=//p' "$tmp" | LC_ALL=C sort)" \
+          = "$(printf '%s\n' "$1" | tr ',' '\n' | LC_ALL=C sort)" ] \
+     && _store_assert_ciphertext <(printf '%s\n' "$names") "$tmp" \
+     && [ "$(_restore_digest "$kf" "$tmp")" = "$d0" ] \
+     && agsec_commit "$tmp" "$store" 600; then return 0; fi
+  rm -f "$tmp"
+  return 1
+}
+_restore_digest() {  # KEYFILE STORE — sha256 of the plaintext, or rc 1
+  ( set -o pipefail; store_decrypt_with "$1" "$2" 2>/dev/null | shasum -a 256 | awk '{print $1}' )
+}
+
+# After a VERIFIED restore, make the store and the public keys agree (R§4.8). The installer runs setup, which
 # mints a fresh pair; a store copied in afterwards still decrypts with the restored key, but the next
 # `add` re-encrypted it to that fresh pair — stranding it from the restored key AND the saved recovery
-# key. age.pub is re-derived from the restored identity; recovery.pub becomes the store's one other
-# recorded recipient (or is dropped); store_init then rewrites .sops.yaml to match.
-# That recipient is never adopted on the store's word alone (SH-04): anyone who can write the copy being
-# restored (the backup repo) needs only public keys to wrap it to [you, them], and every later add would
-# then encrypt to them too. It is kept when it is this Mac's own recovery key, or when a human at a terminal
-# confirms it after seeing it; otherwise it is dropped with a warning that names it.
+# key. age.pub is re-derived from the restored identity; recovery.pub becomes the one other recipient the
+# person proved is theirs (_restore_prove_other). Without that proof there is none, and the store is
+# re-encrypted to the restored key alone; store_init then rewrites .sops.yaml to match.
 _restore_repair_pubkeys() {
-  local cfg pub rec mine others n cur lock c
+  local cfg pub rec mine others lock fp kind="" keep="" why=""
   cfg="$(agsec_config_dir)"; pub="$(agsec_age_pub_file)"; rec="$cfg/recovery.pub"
   mine="$(age-keygen -y "$(agsec_age_key_file)" 2>/dev/null)" && [ -n "$mine" ] \
     || { agsec_warn "restore: cannot derive the public key from the restored key"; return 1; }
-  others="$(store_recorded_recipients | grep -vxF -- "$mine" || true)"
-  n="$(printf '%s' "$others" | grep -c . || true)"
-  # A recovery key this Mac already has (recovery.pub, else recovery.key) that is one of the others.
-  cur=""
-  for c in "$( [ -s "$rec" ] && tr -d '[:space:]' <"$rec")" \
-           "$(age-keygen -y "$cfg/recovery.key" 2>/dev/null | tr -d '[:space:]')"; do
-    if [ -n "$c" ] && grep -qxF -- "$c" <<<"$others"; then cur="$c"; break; fi
-  done
-  # One other recipient that is not already this Mac's: asked BEFORE the lock, so a prompt never holds it.
-  local adopt=""
-  if [ "$n" = 1 ]; then
-    local kind=""
-    [ "$others" != "$(tr -d '[:space:]' <"$cfg/former-primary.pub" 2>/dev/null)" ] || kind=former-primary
-    if [ -n "$cur" ] || _restore_confirm_recipient "$others" $kind; then
-      adopt="$others"
-    else
-      agsec_warn "the store is also encrypted to $others, which is not this Mac's recovery key and was not confirmed — not kept, so the next add encrypts to your key only. If you recognise it, re-run agent-secrets setup --restore in a terminal and confirm it before any add."
-    fi
+  others="$(store_recorded_recipients | LC_ALL=C grep -vxF -- "$mine" | LC_ALL=C sort -u || true)"
+  # Asked BEFORE the lock, so a prompt never holds it.
+  if [ -n "$others" ]; then
+    fp="$(tr -d '[:space:]' <"$cfg/former-primary.pub" 2>/dev/null)" || fp=""
+    [ -z "$fp" ] || case $'\n'"$others"$'\n' in *$'\n'"$fp"$'\n'*) kind=former-primary ;; esac
+    _restore_prove_other "$others" $kind
   fi
-  # Under the store lock, recovery.pub first and age.pub last: interrupted in between, age.pub still does
-  # not derive from age.key, which every add refuses (rc 3). The other order left the restored age.pub
-  # beside this Mac's unrelated recovery.pub, and the next add dropped the backup's recovery recipient.
+  # Under the store lock: the store, then recovery.pub, and age.pub last. Interrupted in between, the
+  # unfinished-restore marker makes every add refuse, and so does an age.pub that does not derive from
+  # age.key. The other order left the restored age.pub beside this Mac's unrelated recovery.pub, and the
+  # next add dropped the backup's recovery recipient.
   lock="$(_store_lock_dir)"; _store_lock "agent-secrets setup --restore"
-  case "$n" in
-    0) rm -f "$rec" ;;
-    1) if [ -n "$adopt" ]; then
-         printf '%s\n' "$adopt" | agsec_atomic_write "$rec" \
-           || { agsec_unlock "$lock"; agsec_warn "restore: cannot write $rec"; return 1; }
-       else
-         rm -f "$rec"
-       fi ;;
-    *) # Keep a recovery key this Mac already has when it is one of them (recovery.pub, else recovery.key).
-       if [ -n "$cur" ]; then
-         printf '%s\n' "$cur" | agsec_atomic_write "$rec" \
-           || { agsec_unlock "$lock"; agsec_warn "restore: cannot write $rec"; return 1; }
-         agsec_warn "the store lists $n recipients besides your key; kept your recovery key, so the next add encrypts to your key and that one only"
-       else
-         rm -f "$rec"
-         agsec_warn "the store lists $n recipients besides your key — recovery.pub not rebuilt; the next add encrypts to your key only"
-       fi ;;
-  esac
+  if [ -n "$others" ] && [ "$others" != "$keep" ]; then
+    _restore_reencrypt "$mine${keep:+,$keep}" \
+      || { agsec_unlock "$lock"; agsec_warn "restore: could not re-encrypt the store without the key that is not proven yours; the store is unchanged"; return 1; }
+    if [ -z "$keep" ]; then _restore_say_left_out "$others" "$why" $kind
+    else agsec_warn "the restored store was encrypted to other keys besides yours and your recovery key; they were left out"; fi
+  fi
+  if [ -n "$keep" ]; then
+    printf '%s\n' "$keep" | agsec_atomic_write "$rec" \
+      || { agsec_unlock "$lock"; agsec_warn "restore: cannot write $rec"; return 1; }
+  else
+    rm -f "$rec"
+  fi
   printf '%s\n' "$mine" | agsec_atomic_write "$pub" || { agsec_unlock "$lock"; agsec_warn "restore: cannot write $pub"; return 1; }
   # Both public keys now match the store: from here an add may re-encrypt (store_init's canary seed below
   # is one), so the unfinished-restore marker that makes every add refuse goes now, under the lock.
@@ -131,45 +217,9 @@ _restore_repair_pubkeys() {
 # existing store decrypts. Age private key: STDIN if piped (testable), else a hidden terminal read.
 restore_flow() {
   agsec_secure_umask
-  local key line ids cand
+  local key="" ids cand
   if agsec_stdin_is_tty; then
-    # Read the paste NON-canonically, line by line. A canonical read
-    # cannot take a post-quantum key file: its "# public key:" comment line is 1973 bytes, and macOS
-    # discards everything past MAX_CANON (1024) on a line — the identity and Ctrl-D included — so the
-    # read hung. ISIG stays on, so Ctrl-C still interrupts.
-    local _stty; _stty="$(stty -g 2>/dev/null || true)"
-    # A signal mid-paste must not leave the terminal without echo. The handlers live in this function so
-    # they see the local _stty; EXIT is not trapped because setup.sh owns that trap.
-    trap '[ -n "$_stty" ] && stty "$_stty" 2>/dev/null; printf "\n" >&2; exit 130' INT
-    trap '[ -n "$_stty" ] && stty "$_stty" 2>/dev/null; printf "\n" >&2; exit 143' TERM
-    trap '[ -n "$_stty" ] && stty "$_stty" 2>/dev/null; printf "\n" >&2; exit 129' HUP
-    trap '[ -n "$_stty" ] && stty "$_stty" 2>/dev/null; printf "\n" >&2; exit 131' QUIT
-    trap '' TSTP    # Ctrl-Z ignored: after a stop and `fg` the terminal echoes again, and the key would show
-    stty -echo -icanon min 1 time 0 2>/dev/null || true
-    # Suspend characters off too (restored with the rest from $_stty): a parent that runs setup as a child
-    # (the installer) does not ignore Ctrl-Z, and a stopped job resumes with echo on.
-    stty susp undef 2>/dev/null || true; stty dsusp undef 2>/dev/null || true
-    # Prompt after echo is off and the handlers are set, so nothing typed at the prompt is shown.
-    ui_say "Paste your saved age private key (the AGE-SECRET-KEY-… line, or the whole key file), then press Enter (Ctrl-C cancels):"
-    key=""
-    # The read ends at a line holding a whole identity, or at an empty line once something was pasted (a
-    # paste that held no key would otherwise never end). An Enter pressed BEFORE the paste is ignored:
-    # ending the read there handed the paste that followed to the shell, with echo back on.
-    local _whole='AGE-SECRET-KEY-(PQ-)?1[0-9A-Z]{50,}'
-    while IFS= read -r line; do
-      key="$key$line"$'\n'
-      [[ $line =~ $_whole ]] && break
-      if [ -z "${line//[[:space:]]/}" ] && [ -n "${key//[[:space:]]/}" ]; then break; fi
-    done
-    # Then take in whatever the paste still holds (a leading blank line, more key-file lines, a second
-    # key, the closing Enter) until it has been quiet for 0.3 s. Left queued, the shell that runs after
-    # setup would echo it, run it as a command and write it to its history.
-    stty -icanon min 0 time 3 2>/dev/null || true
-    while IFS= read -r line || [ -n "$line" ]; do key="$key$line"$'\n'; done
-    unset line
-    [ -n "$_stty" ] && stty "$_stty" 2>/dev/null || true
-    trap - INT TERM HUP QUIT TSTP
-    printf '\n' >&2
+    _restore_read_paste "Paste your saved age private key (the AGE-SECRET-KEY-… line, or the whole key file), then press Enter (Ctrl-C cancels):"
   else
     key="$(cat)"   # a bare identity line or a whole key file (comment lines + identity)
   fi
