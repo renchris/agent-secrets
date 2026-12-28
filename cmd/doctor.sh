@@ -391,6 +391,21 @@ check_store() {
   _scan_rotate
 }
 
+# A lock whose owner is gone: a command was killed while it held it. The next command that needs the lock takes
+# it over, so the row explains a leftover and is not a fault. It names no command: by the time someone deletes the
+# lock by hand it may be held again. One with no pid yet may have been taken just now.
+check_locks() {
+  local lk st; st="$(agsec_state_dir)"
+  for lk in "$(agsec_config_dir)/.store.lock" "$(agsec_config_dir)/.rekey.lock" \
+      "$st/.install-manifest.lock" "$st/.settings.lock" "$st/install.lock"; do
+    [ -d "$lk" ] || continue
+    if [ -s "$lk/pid" ]; then agsec_lock_owner_alive "$lk" && continue
+    else [ -n "$(/usr/bin/find "$lk" -maxdepth 0 -mmin +1 2>/dev/null)" ] || continue; fi
+    [ -d "$lk" ] || continue                           # released while we looked
+    _row store attn "stale lock" "a command was killed and left ${lk##*/}; the next command that needs it clears it" optional
+  done
+}
+
 check_injection() {
   local bd w akh out; bd=$(agsec_bin_dir)
   for w in claude-agent cursor-agent; do
@@ -593,6 +608,7 @@ run_checks() {
   check_custody
   check_toolchain
   check_store
+  check_locks
   check_backup
   check_injection
   check_discovery

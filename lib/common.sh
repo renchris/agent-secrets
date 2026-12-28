@@ -539,17 +539,29 @@ agsec_atomic_write() {  # TARGET [MODE]
   agsec_commit "$tmp" "${1:-}" "${2:-}"
 }
 
-# Removes a stale lock only if it still holds the pid and start time its caller judged dead. The mutex stops
-# a second waiter from deleting the fresh lock of the waiter that just stole it, which would let both hold
-# it; the start time keeps that true when the fresh owner was handed the dead owner's pid.
+# Removes a stale lock only if it still holds the pid and start time its caller judged dead. Only one waiter
+# at a time may do that, or a second one could delete the fresh lock of the waiter that just stole it; the start
+# time keeps that true when the fresh owner was handed the dead owner's pid. "One at a time" is a kernel lock
+# (flock) on the lock dir itself, which ends with the process that holds it. It was a second dir, DIR.steal, and
+# a process killed between its mkdir and its rmdir left that behind and blocked the lock for good; one left by
+# an older version is ignored and removed. A waiter that opened the dir before it was replaced sees another inode.
+# rc 0 = removed, or no longer the lock that was judged: look again. 1 = another waiter is at it, or it cannot go.
+# The files are read as $(cat) reads them (no NUL, no line end at the end), or the two could disagree forever.
+# install.sh holds a copy of the program, because it runs before this file is unpacked.
+# shellcheck disable=SC2016  # the variables belong to perl
+_AGSEC_STEAL_PL='use Fcntl ":flock"; my ($d, @want) = @ARGV;
+  open(my $h, "<", $d) or exit(-e $d ? 1 : 0);
+  flock($h, LOCK_EX | LOCK_NB) or exit 1;
+  my @mine = stat $h; my @now = stat $d;
+  exit 0 unless @now && $mine[0] == $now[0] && $mine[1] == $now[1];
+  for my $f ("pid", "started") {
+    my $v = ""; if (open(my $r, "<", "$d/$f")) { local $/; $v = <$r>; $v = "" unless defined $v; $v =~ tr/\0//d; $v =~ s/\n+\z//; }
+    exit 0 unless $v eq shift @want;
+  }
+  unlink "$d/pid", "$d/started"; exit(rmdir($d) ? 0 : 1)'
 _agsec_lock_steal() {  # DIR SEEN_PID SEEN_STARTED
-  mkdir "${1:-}.steal" 2>/dev/null || return 1
-  if [ "$(cat "${1:-}/pid" 2>/dev/null)" = "${2:-}" ] && [ "$(cat "${1:-}/started" 2>/dev/null)" = "${3:-}" ]; then
-    rm -f "${1:-}/pid" "${1:-}/started"
-    rmdir "${1:-}" 2>/dev/null || true
-  fi
   rmdir "${1:-}.steal" 2>/dev/null || true
-  return 0
+  /usr/bin/perl -e "$_AGSEC_STEAL_PL" "${1:-}" "${2:-}" "${3:-}" 2>/dev/null
 }
 
 # A process's start time, read with the C locale and in UTC so every reader gets the same string whatever

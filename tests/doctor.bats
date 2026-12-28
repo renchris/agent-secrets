@@ -501,6 +501,34 @@ _smoke_fixture() {
   local w; for w in claude-agent cursor-agent apiKeyHelper; do ln -sfn "$REPO_ROOT/bin/$w" "$bd/$w"; done
 }
 
+@test "doctor names a lock whose owner is gone, and stays quiet about one that is held or was just taken (F2)" {
+  setup_store
+  local cfg state dead l one; cfg="$(agsec_config_dir)"; state="$(agsec_state_dir)"; one="$cfg/.store.lock"; mkdir -p "$state"
+  sh -c 'exit 0' & dead=$!; wait "$dead"
+  for l in "$one" "$cfg/.rekey.lock" "$state/.install-manifest.lock" "$state/.settings.lock" "$state/install.lock"; do
+    mkdir "$l"; printf '%s\n' "$dead" >"$l/pid"
+  done
+  run agsec doctor --json
+  [ "$(jq -r '.checks[] | select(.check == "stale lock") | .status' <<<"$output" | sort | uniq -c | tr -s ' ')" = " 5 attn" ] || { echo "$output"; return 1; }
+  for l in .store.lock .rekey.lock .install-manifest.lock .settings.lock install.lock; do
+    [[ "$output" == *"left $l;"* ]] || { echo "$l: $output"; return 1; }
+  done
+  rm -r "$cfg/.rekey.lock" "$state/.install-manifest.lock" "$state/.settings.lock"
+  mv "$cfg/secrets.env" "$cfg/kept"                              # a first install killed before it made a store
+  run agsec doctor --json
+  [[ "$output" == *"left install.lock;"* ]] || { echo "$output"; return 1; }
+  mv "$cfg/kept" "$cfg/secrets.env"; rm -r "$state/install.lock"
+  printf '%s\n' "$$" >"$one/pid"                                 # held
+  run agsec doctor --json
+  [[ "$output" != *"stale lock"* ]] || { echo "$output"; return 1; }
+  rm "$one/pid"                                                  # just taken, its pid not written yet
+  run agsec doctor --json
+  [[ "$output" != *"stale lock"* ]] || { echo "$output"; return 1; }
+  touch -t 202001010000 "$one"                                   # killed before it wrote its pid
+  run agsec doctor --json
+  [[ "$output" == *"stale lock"* ]] || { echo "$output"; return 1; }
+}
+
 # setup_store keeps the key in its file only; kc_populate_stdin is what puts it in the (mock) Keychain.
 @test "smoke warns when the key is in its file only, passes with the Keychain copy, and fails with neither (F11)" {
   _smoke_fixture
