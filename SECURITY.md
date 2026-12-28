@@ -243,8 +243,8 @@ recipient) is what makes a full-machine restore possible — the `agent-secrets 
 **A restore does not trust the backup's list of keys.** `sops` does not authenticate the recipients a file
 names, so whoever can write the copy you restore (the backup repository) can add their own public key to
 it. When the restored store names any key besides the one you restored with, `setup --restore` asks you to
-paste the recovery key you saved, and keeps only the key that matches it. With no terminal, an agent
-session, an empty answer or a mismatch, every other key is left out and the store is re-encrypted to the
+paste the recovery key you saved, keeps only the key that matches it, and re-encrypts the store. With no terminal, an agent
+session, an empty answer or a mismatch, every other key is left out: the store is encrypted to the
 restored key alone, before any `add`. This holds even if a `recovery.pub` is already there, since it may have
 come with the same copy. The pasted key is read hidden and is never on argv, in the output or in a file. A
 store left with no recovery key gets a `recovery key` row in `doctor`. What a changed copy already gave

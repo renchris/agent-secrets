@@ -97,23 +97,22 @@ _restore_read_paste() {  # PROMPT [skip]
 # Never asked in an agent session or a non-interactive run, and never from STDIN (it may hold the pasted
 # key): the paste comes from ${AGSEC_CONFIRM_SRC:-/dev/tty}, which must be a terminal (agsec_src_is_tty; the
 # bats seam as elsewhere). The pasted key stays in this shell and a pipe: no argv, output or file.
-_restore_prove_other() {  # OTHERS [former-primary]
+_restore_prove_other() {  # OTHERS
   local src="${AGSEC_CONFIRM_SRC:-/dev/tty}" key="" id pub
   keep=""
   if agsec_in_agent_session || agsec_noninteractive_requested || ! agsec_src_is_tty "$src"; then
     why="there was no terminal to ask you for your recovery key"; return 0
   fi
   ui_say ""
-  if [ "${2:-}" = former-primary ]; then
-    ui_say "This store is also encrypted to another key."
-    ui_say "It looks like you restored with your RECOVERY key, so the other one"
-    ui_say "should be your old Mac's. Press Enter to leave it out."
-  else
-    ui_say "This store is also encrypted to another key. It should be your"
-    ui_say "RECOVERY key, but a backup someone changed could name theirs."
-    ui_say "It is kept only if it matches the recovery key you saved."
-  fi
+  ui_say "This store is also encrypted to another key. It should be your"
+  ui_say "RECOVERY key, but a backup someone changed could name theirs."
+  ui_say "It is kept only if it matches the recovery key you saved."
+  ui_say "(Was the key you just pasted your recovery key? Then the other one is"
+  ui_say "your old Mac's: press Enter to leave it out.)"
   _restore_read_paste "Paste your saved RECOVERY key, then press Enter (Enter alone = leave the other key out):" skip <"$src"
+  # Asked twice: an Enter that belonged to the first paste can arrive late, and must not drop a recovery key.
+  [ -n "${key//[[:space:]]/}" ] \
+    || _restore_read_paste "Nothing was pasted. Paste it now, or press Enter again to leave the other key out:" skip <"$src"
   why="no recovery key was pasted"
   [ -z "${key//[[:space:]]/}" ] || why="the key you pasted does not match it"
   while IFS= read -r id; do
@@ -126,23 +125,22 @@ _restore_prove_other() {  # OTHERS [former-primary]
   return 0
 }
 
-# Say that OTHERS were left out, why, and what to do next.
-_restore_say_left_out() {  # OTHERS WHY [former-primary]
-  local k; k="$(printf '%s\n' "$1" | head -n 1 | LC_ALL=C tr -cd 'a-z0-9')"   # the copy's own text: no escapes
+# Say that OTHERS were left out, why, and what to do next. Which key it was is said both ways: the only record
+# of that is the restored copy itself, which someone may have changed.
+_restore_say_left_out() {  # OTHERS WHY
+  local k; k="$(printf '%s' "${1%%$'\n'*}" | LC_ALL=C tr -cd 'a-z0-9')"   # the copy's own text: no escapes
   [ "${#k}" -le 40 ] || k="$(printf '%.20s' "$k")…${k:$((${#k} - 8))}"
   [ "$(printf '%s\n' "$1" | grep -c .)" -le 1 ] || k="$k and others"
-  agsec_warn "the restored store was also encrypted to another key ($k), and $2. That key was left out: the store is now encrypted only to the key you restored with."
-  if [ "${3:-}" = former-primary ]; then
-    ui_say "  It should be your old Mac's key, and it still opens older copies of this store."
-    ui_say "  If that Mac is lost or stolen, rotate the secrets that matter at their provider."
-    ui_say "  The key you restored with is now this Mac's only key: keep your saved copy of it."
-    return 0
-  fi
-  ui_say "  This store now has no recovery key. To keep yours, before you add anything:"
-  ui_say "  copy your backup into place again, run agent-secrets setup --restore in a"
-  ui_say "  terminal, and paste your recovery key when it asks."
+  agsec_warn "the restored store was also encrypted to another key ($k), and $2. That key was left out: the store is now encrypted only to the key you restored with, and has no recovery key."
+  ui_say "  To keep a recovery key you saved, do this before you add anything:"
+  ui_say "  copy your backup into place again, then run in a terminal"
+  ui_say "  agent-secrets setup --restore and paste the recovery key when it asks."
+  ui_say "  If you restored WITH your recovery key, the key left out should be your old"
+  ui_say "  Mac's. It still opens older copies of this store: if that Mac is lost or"
+  ui_say "  stolen, rotate the secrets that matter at their provider."
   case "$2" in *"not match"*)
-    ui_say "  If you pasted the right key, someone may have changed the backup: check who can write to it." ;;
+    ui_say "  If you pasted the right key, someone may have changed the backup: check"
+    ui_say "  who can write to it." ;;
   esac
 }
 
@@ -176,27 +174,27 @@ _restore_digest() {  # KEYFILE STORE — sha256 of the plaintext, or rc 1
 # person proved is theirs (_restore_prove_other). Without that proof there is none, and the store is
 # re-encrypted to the restored key alone; store_init then rewrites .sops.yaml to match.
 _restore_repair_pubkeys() {
-  local cfg pub rec mine others lock fp kind="" keep="" why=""
+  local cfg pub rec mine others lock keep="" why=""
   cfg="$(agsec_config_dir)"; pub="$(agsec_age_pub_file)"; rec="$cfg/recovery.pub"
   mine="$(age-keygen -y "$(agsec_age_key_file)" 2>/dev/null)" && [ -n "$mine" ] \
     || { agsec_warn "restore: cannot derive the public key from the restored key"; return 1; }
   others="$(store_recorded_recipients | LC_ALL=C grep -vxF -- "$mine" | LC_ALL=C sort -u || true)"
   # Asked BEFORE the lock, so a prompt never holds it.
-  if [ -n "$others" ]; then
-    fp="$(tr -d '[:space:]' <"$cfg/former-primary.pub" 2>/dev/null)" || fp=""
-    [ -z "$fp" ] || case $'\n'"$others"$'\n' in *$'\n'"$fp"$'\n'*) kind=former-primary ;; esac
-    _restore_prove_other "$others" $kind
-  fi
+  [ -z "$others" ] || _restore_prove_other "$others"
   # Under the store lock: the store, then recovery.pub, and age.pub last. Interrupted in between, the
   # unfinished-restore marker makes every add refuse, and so does an age.pub that does not derive from
   # age.key. The other order left the restored age.pub beside this Mac's unrelated recovery.pub, and the
   # next add dropped the backup's recovery recipient.
   lock="$(_store_lock_dir)"; _store_lock "agent-secrets setup --restore"
-  if [ -n "$others" ] && [ "$others" != "$keep" ]; then
+  # Any other key named, of whatever kind, means a rewrite, also when it is kept: the paste proves the key is
+  # the person's, not that the copy's own entry for it opens, and another restore may have run meanwhile.
+  if [ -n "$others" ] || [ "$(store_foreign_key_groups)" -gt 0 ]; then
     _restore_reencrypt "$mine${keep:+,$keep}" \
-      || { agsec_unlock "$lock"; agsec_warn "restore: could not re-encrypt the store without the key that is not proven yours; the store is unchanged"; return 1; }
-    if [ -z "$keep" ]; then _restore_say_left_out "$others" "$why" $kind
-    else agsec_warn "the restored store was encrypted to other keys besides yours and your recovery key; they were left out"; fi
+      || { agsec_unlock "$lock"; agsec_warn "restore: could not re-encrypt the store to your own keys only; the store is unchanged"; return 1; }
+    if [ -n "$others" ] && [ -z "$keep" ]; then _restore_say_left_out "$others" "$why"
+    elif [ "$others" != "$keep" ] || [ -z "$others" ]; then
+      agsec_warn "the restored store was also encrypted to keys that are not proven yours; they were left out"
+    fi
   fi
   if [ -n "$keep" ]; then
     printf '%s\n' "$keep" | agsec_atomic_write "$rec" \
@@ -209,7 +207,7 @@ _restore_repair_pubkeys() {
   # is one), so the unfinished-restore marker that makes every add refuse goes now, under the lock.
   rm -f "$cfg/.restore-pending"
   agsec_unlock "$lock"
-  recovery_set_aside_stray
+  recovery_set_aside_stray "$others"
   store_init >/dev/null
 }
 

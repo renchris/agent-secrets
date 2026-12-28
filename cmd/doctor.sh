@@ -324,7 +324,7 @@ _check_key_class() {
   # restored from a rollback that never had one, encrypts to the primary alone and said so once (core F5).
   # Mid-rekey or mid-restore the recipients are in flux and the rows above already name the resume.
   if [ "$n" -eq 1 ] && [ -z "$rkp" ] && [ "$(store_rekey_state)" = none ]; then
-    _row store attn "recovery key" "the store is encrypted to this Mac's key only — no recovery key; if this Mac is lost, nothing can open it (a backup cannot either)" core
+    _row store attn "recovery key" "the store is encrypted to this Mac's key only — no recovery key; if this Mac is lost, only a copy of that key saved somewhere else opens the store or a backup of it" core
   fi
   # An add that died uncatchably leaves a whole-store PLAINTEXT temp (R8-R1); the next add sweeps it. Not
   # while a LIVE process holds the store lock: that temp belongs to an add still running (R9-R1). A lock

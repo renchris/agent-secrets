@@ -635,15 +635,57 @@ _forged_store() {  # → $old/age.key (victim), $atk/attacker.key, store at $cfg
   _restored_to "$(age-keygen -y "$old/age.key")"
 }
 
-@test "restoring with the RECOVERY key and pressing Enter takes the old Mac's key off the store and says what it still opens" {
+# The only record of which key was the old Mac's is the restored copy, so the messages never state it as a fact:
+# a forged copy that lists the attacker first must not be explained away as "your old Mac's key".
+@test "a restore that leaves a key out says it has no recovery key, how to keep one, and what the old Mac's key still opens" {
+  local old k1 r1 cfg="$AGENT_SECRETS_HOME/.config/secrets" order
+  _old_mac_store
+  mkdir -p "$cfg"
+  printf '\n' >"$BATS_TEST_TMPDIR/enter"; _paste_other "$BATS_TEST_TMPDIR/enter"
+  for order in age recovery; do                                     # restored with the first-listed key, then the second
+    cp "$old/secrets.env" "$cfg/secrets.env"
+    run bash -c "$(declare -f _restore_cli); _restore_cli <'$old/$order.key'"
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"has no recovery key"*"copy your backup into place again"*"If you restored WITH your recovery key"*"rotate the secrets that matter"* ]] \
+      || { echo "$output"; return 1; }
+    [[ "$output" != *"It looks like"* ]] || return 1
+    _restored_to "$(age-keygen -y "$old/$order.key")" || return 1
+  done
+}
+
+@test "a recovery.key on disk that restore leaves out is moved aside and kept, never called safe to delete" {
   local old k1 r1 cfg="$AGENT_SECRETS_HOME/.config/secrets"
   _old_mac_store
-  mkdir -p "$cfg"; cp "$old/secrets.env" "$cfg/secrets.env"
-  printf '\n' >"$BATS_TEST_TMPDIR/enter"; _paste_other "$BATS_TEST_TMPDIR/enter"
-  run bash -c "$(declare -f _restore_cli); _restore_cli <'$old/recovery.key'"
+  mkdir -p "$cfg"; cp "$old/secrets.env" "$cfg/secrets.env"; cp "$old/recovery.key" "$cfg/recovery.key"
+  run env AGSEC_CONFIRM_SRC="$BATS_TEST_TMPDIR/no-terminal" bash -c "$(declare -f _restore_cli); _restore_cli <'$old/age.key'"
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
-  [[ "$output" == *"your old Mac's key"*"rotate the secrets that matter"* ]] || { echo "$output"; return 1; }
-  _restored_to "$r1"
+  cmp -s "$cfg/recovery.key.unused" "$old/recovery.key"
+  [[ "$output" == *"Keep it: it still opens older copies"* ]] || { echo "$output"; return 1; }
+  [[ "$output" != *"delete it once you are sure"* ]] || return 1
+}
+
+# The recipient text proves nothing about the entry beside it: here the copy names the real recovery key, but the
+# data key under that name is wrapped to someone else. And a key group that is not age is a key all the same.
+@test "restore rewrites the store so the kept recovery key really opens it, and a PGP key group is gone" {
+  local old k1 r1 cfg="$AGENT_SECRETS_HOME/.config/secrets" x
+  _old_mac_store
+  mkdir -p "$cfg"
+  age-keygen -pq -o "$BATS_TEST_TMPDIR/x.key" 2>/dev/null; x="$(age-keygen -y "$BATS_TEST_TMPDIR/x.key")"
+  sops --config /dev/null -e --input-type dotenv --output-type dotenv --age "$k1,$x" "$old/plain" >"$BATS_TEST_TMPDIR/swap.env"
+  sed "s/^\(sops_age__list_[0-9]*__map_recipient=\)$x\$/\1$r1/" "$BATS_TEST_TMPDIR/swap.env" >"$cfg/secrets.env"
+  _restored_to "$k1" "$r1"; [ -z "$(_opens "$old/recovery.key")" ]   # named, but it opens nothing
+  _paste_other "$old/recovery.key"
+  run bash -c "$(declare -f _restore_cli); _restore_cli <'$old/age.key'"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [ "$(_opens "$old/recovery.key")" = "$(cat "$old/plain")" ] || { echo "$output"; return 1; }
+  [ -z "$(_opens "$BATS_TEST_TMPDIR/x.key")" ]
+  # The restored key alone, and a PGP entry beside it.
+  sops --config /dev/null -e --input-type dotenv --output-type dotenv --age "$k1" "$old/plain" >"$cfg/secrets.env"
+  printf 'sops_pgp__list_0__map_%s\n' 'created_at=2026-12-27T00:00:00Z' 'enc=x' 'fp=0000000000000000000000000000000000000001' >>"$cfg/secrets.env"
+  run bash -c "$(declare -f _restore_cli); _restore_cli <'$old/age.key'"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  ! grep -q '^sops_pgp' "$cfg/secrets.env" || { echo "$output"; return 1; }
+  [[ "$output" == *"left out"* ]] || return 1
 }
 
 # ---- re-audit round 1 (restore) -------------------------------------------------------------------------

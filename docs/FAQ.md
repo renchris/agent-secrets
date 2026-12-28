@@ -17,7 +17,7 @@ saved key — your store decrypts. (There's a tested "restore drill" for exactly
 
 If the store is also encrypted to a second key, restore asks you to paste the **recovery key you saved**,
 and keeps the second key only if it matches. Anyone who can change your backup could have put their own
-key there. If you press Enter, paste something else, or run it with no terminal, that key is left out and
+key there. If you press Enter twice, paste something else, or run it with no terminal, that key is left out and
 the store is encrypted to the key you restored with alone. If you restored with the recovery key itself,
 just press Enter: the second key is your old Mac's. To keep a recovery key that was left out, copy the
 backup into place again before you add anything, run the restore in a terminal, and paste it.
