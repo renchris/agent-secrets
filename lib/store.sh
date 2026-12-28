@@ -278,6 +278,9 @@ store_init() {
 # that name. In lower case only: SOPS_X is an ordinary name to it.
 _STORE_RESERVED_NAME="names that start with sops_ are used by the encrypted store itself (sops), so a secret cannot have one. Nothing was stored. Choose another name."
 
+# The longest value store_add takes, in bytes.
+_STORE_VALUE_MAX=65536
+
 # Upsert NAME with a one-line value from STDIN. Value never touches argv; plaintext is staged
 # only in a 0600 temp under the config dir and shredded. Manifest row appended if absent.
 store_add() {
@@ -290,17 +293,23 @@ store_add() {
   # $(…) strips nothing from it. A line that ended in CRLF loses its CR (a stored trailing CR breaks any HTTP
   # header it lands in); a value read at EOF with no newline is kept byte for byte.
   # Fail CLOSED on a multi-line value too: storing only its first line would be a silent truncation. perl
-  # stops at the second line, so an endless input is refused, not read.
+  # stops at the second line or past the size limit, so an endless input is refused, not read.
+  # The limit: the system caps a program's arguments and environment together (about 1 MB on a Mac), so one
+  # huge value, usually the wrong file on the pipe, would make every later `run` fail to start anything.
   local value="" vrc=0
-  # shellcheck disable=SC2016  # $l belongs to perl
-  value="$(/usr/bin/perl -e 'binmode STDIN; binmode STDOUT; my $l = <STDIN>; exit 0 unless defined $l;
-    exit 3 if defined(getc STDIN); exit 4 if $l =~ /\0/; $l =~ s/\r?\n\z//; print $l' 2>/dev/null)" || vrc=$?
+  # shellcheck disable=SC2016  # $l, $c and $max belong to perl
+  value="$(/usr/bin/perl -e 'binmode STDIN; binmode STDOUT; my ($max, $l, $c) = (shift, "");
+    while (defined($c = getc STDIN)) { $l .= $c; last if $c eq "\n"; exit 5 if length($l) > $max + 1 }
+    exit 3 if $l =~ /\n\z/ && defined(getc STDIN); exit 4 if $l =~ /\0/; $l =~ s/\r?\n\z//;
+    exit 5 if length($l) > $max; print $l' "$_STORE_VALUE_MAX" 2>/dev/null)" || vrc=$?
   case "$vrc" in
     0) ;;
     3) unset value
        agsec_die "add takes a SINGLE-LINE value (received more than one line). A single-line value is what 'run' can inject as an env var; multi-line secrets are not supported yet, and share and receive refuse them too." 2 ;;
     4) unset value
        agsec_die "add cannot store a value containing a NUL byte: an environment variable cannot hold one, so the value would be stored changed. Nothing was stored." 2 ;;
+    5) unset value
+       agsec_die "add cannot store a value of more than $((_STORE_VALUE_MAX / 1024)) KB: 'run' puts every stored value in the environment of the program it starts, which has a size limit. Nothing was stored. Check that the right file or variable is on the pipe." 2 ;;
     *) unset value; agsec_die "store_add: could not read the value from stdin (perl exit $vrc). Nothing was stored." ;;
   esac
   # Fail CLOSED on the two characters `\n`: sops's dotenv parser turns them into a real newline, and dotenv
