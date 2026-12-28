@@ -68,7 +68,7 @@ add	reads	STDIN (the value, if piped)
 add	writes	~/.config/secrets/secrets.env, ~/.config/secrets/manifest.toml, ~/.claude/settings.json (apiKeyHelper, only for ANTHROPIC_API_KEY)
 add	exit	0	stored
 add	exit	1	no store yet (run setup), the store can't be decrypted, another write holds the store lock, or encrypt failed
-add	exit	2	usage error (missing or invalid NAME, an unexpected argument, or an empty or multi-line value)
+add	exit	2	usage error (missing or invalid NAME, an unexpected argument, or an empty, multi-line or over-64-KB value)
 add	namesonly	the value is never printed, logged, or placed on argv
 list	synopsis	agent-secrets list [--json]   (alias: ls)
 list	summary	List secret NAMES (and rotation dates). Never values. Alias: `ls`.

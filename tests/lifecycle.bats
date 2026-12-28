@@ -268,6 +268,27 @@ _spy_argv() {
   [ "$(lc_value SOPS_TOKEN)" = "$LC_MARK-2" ]
 }
 
+@test "add takes a value of 64 KB, and refuses a longer or endless one without storing or showing it (F7)" {
+  lc_machine_a; lc_setup
+  local v="$BATS_TEST_TMPDIR/v" n before
+  /usr/bin/perl -e 'print "k" x 65536' >"$v"
+  # The limit counts the value, not the line end after it.
+  { cat "$v"; printf '\r\n'; } | lc_bin add AT_LIMIT >/dev/null 2>&1
+  lc_child_value AT_LIMIT "$BATS_TEST_TMPDIR/got"
+  cmp "$v" "$BATS_TEST_TMPDIR/got"
+  before="$(shasum "$CFG/secrets.env" "$CFG/manifest.toml")"
+  for n in 65537 1500000; do
+    /usr/bin/perl -e 'print "k" x shift' "$n" >"$v"
+    run lc_bin add TOO_BIG <"$v"
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"more than 64 KB"* && "$output" != *kkkk* ]] || { echo "$output" | cut -c1-300; return 1; }
+  done
+  # One line with no end: refused at the limit, never read until memory runs out.
+  run agsec_bounded 60 bash "$REPO_ROOT/bin/agent-secrets" add TOO_BIG < <(yes | tr -d '\n')
+  [ "$status" -eq 2 ]
+  [ "$(shasum "$CFG/secrets.env" "$CFG/manifest.toml")" = "$before" ]
+}
+
 @test "LC-11: add's multi-line refusal must not send the user to share/receive, which refuse multi-line values too" {
   lc_machine_a; lc_setup
   run lc_bin add TWO_LINES <<<"$LC_MARK-1"$'\n'"$LC_MARK-2"
