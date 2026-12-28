@@ -507,6 +507,12 @@ _import_env_valid() {
   [ "$count" -gt 0 ]
 }
 
+# Stops with exit 2 on a list --import-env cannot take. The list is never echoed: it may be a value.
+_import_env_check() {
+  _import_env_valid "$1" || agsec_die "--import-env: bad NAME list (letters, digits, underscore; comma-separated)" 2
+  case ",$(printf '%s' "$1" | tr ' ' ',')" in *,sops_*) agsec_die "--import-env: $_STORE_RESERVED_NAME" 2 ;; esac
+}
+
 # The one place setup decides whether a human can be prompted (tests/install parity reads it).
 # HEADLESS whenever there is nobody to prompt: a coding-agent session (its pty is transcript-captured,
 # so a hidden prompt there is not hidden — M2), no terminal that could be attached (ssh -T, cron), an
@@ -536,10 +542,10 @@ main() {
       --import-env)
         # Never echo the token back: a value pasted where a NAME belongs would land in a transcript.
         [ -n "${2:-}" ] || agsec_die "--import-env needs <NAME>[,<NAME>…] (env-var names — never a value)" 2
-        _import_env_valid "$2" || agsec_die "--import-env: bad NAME list (letters, digits, underscore; comma-separated)" 2
+        _import_env_check "$2"
         IMPORT_ENV="$2"; HEADLESS="${HEADLESS:-1}"; HEADLESS_WHY="${HEADLESS_WHY:---import-env}"; shift ;;
       --import-env=*)
-        _import_env_valid "${1#--import-env=}" || agsec_die "--import-env: bad NAME list (letters, digits, underscore; comma-separated)" 2
+        _import_env_check "${1#--import-env=}"
         IMPORT_ENV="${1#--import-env=}"; HEADLESS="${HEADLESS:-1}"; HEADLESS_WHY="${HEADLESS_WHY:---import-env}" ;;
       -*) agsec_unknown_option setup "$1" ;;
       *) agsec_unexpected_argument setup ;;   # a stray positional may be a value: never echoed
