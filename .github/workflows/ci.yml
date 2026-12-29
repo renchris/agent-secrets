@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Install toolchain
-        run: brew install shellcheck bats-core age sops
+        run: brew install shellcheck bats-core age sops parallel
 
       - name: ShellCheck (all shell sources)
         run: |
@@ -26,7 +26,14 @@ jobs:
         run: scripts/telemetry-gate.sh
 
       - name: Bats behavior suite (synthetic-HOME isolated)
-        run: bats -r tests
+        # One file per core. Files share nothing: each test has its own HOME, temp paths come from
+        # mktemp and every listener takes port 0. Tests inside a file still run in order.
+        # ui.bats runs by itself: under --jobs it never finished (run 52470632236, hung for 2.5 hours).
+        timeout-minutes: 40
+        run: |
+          bats --jobs "$(sysctl -n hw.ncpu)" --no-parallelize-within-files \
+            $(find tests -name '*.bats' ! -path tests/ui.bats | sort)
+          bats tests/ui.bats
 
       - name: Visual assets present
         run: |
